@@ -140,9 +140,13 @@ public sealed class DragonAreas(World world)
         catch (Exception e) when (e is InvalidDataException or IOException) { return (null, $"dragonarea.xml not read: {e.Message}"); }
         if (data.Entrance(typeName) is not var (type, index)) return (null, $"no entrance type {typeName} ({string.Join(", ", data.EntranceTypes.Select(t => t.Name))})");
         if (add && map.Grid is null) return (null, $"{map.Cluster} is not loaded");
+        var clusterName = map.Template?.Name
+            ?? (world.Clusters?.WorldIfLoaded?.Find(map.Cluster) is { } info ? ClusterName.Parse(info.File) : null);
+        if (clusterName is null || EntranceTile(clusterName, type) is not { } tile)
+            return (null, $"{map.Cluster}: no dragon area entrance portal tile for this cluster biome");
         var spawn = new DragonAreaEntranceSpawn
         {
-            Key = new SpawnKey(map.Cluster, "dragonentrance", map.CustomSpawns++), Tile = type.Tile, Position = at, Direction = direction,
+            Key = new SpawnKey(map.Cluster, "dragonentrance", map.CustomSpawns++), Tile = tile, Position = at, Direction = direction,
             Component = new System.Xml.Linq.XElement("dragonareaentrance"),
         };
         var now = world.Clock.Now;
@@ -157,6 +161,22 @@ public sealed class DragonAreas(World world)
         _entrances.Add(entrance);
         Log.Info("world", $"{entrance} on {map.Cluster} at ({at.X:0.#}, {at.Y:0.#}): open for {type.LifeSeconds:0} s");
         return (entrance, null);
+    }
+
+    /// <summary>
+    /// The concrete client tile for an entrance type: DRAGON_AREA_ENTRANCE_SMALL/LARGE in dragonarea.xml is only a size
+    /// marker. The placement uses the cluster biome and sub-biome, for example FOREST_RED_DRAGON_AREA_ENTRANCE_PORTAL.
+    /// </summary>
+    public static string? EntranceTile(Map map, DragonEntranceType type) =>
+        map.Template is { } template ? EntranceTile(template.Name, type) : null;
+
+    public static string? EntranceTile(ClusterName name, DragonEntranceType type)
+    {
+        var large = type.Tile.EndsWith("_LARGE", StringComparison.OrdinalIgnoreCase) ? "_LARGE" : "";
+        if (string.Equals(name.Biome, "Roads", StringComparison.OrdinalIgnoreCase))
+            return $"ROADS_DRAGON_AREA_ENTRANCE_PORTAL{large}";
+        if (name.Biome is null or "Dragon" or "Hell" or "Crystal" || name.TemplateFolder == "NONE") return null;
+        return $"{name.Biome.ToUpperInvariant()}_{name.TemplateFolder}_DRAGON_AREA_ENTRANCE_PORTAL{large}";
     }
 
     /// <summary>

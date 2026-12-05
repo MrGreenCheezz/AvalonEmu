@@ -16,6 +16,9 @@
   tracks party dragon energy and teleporter keys from kills, unlocks the fire-drake reward and the eight main-quest exits on
   the boss kill, and supports opening that reward through the existing loot-chest protocol. The always-active exit remains
   available as the emergency way out.
+- **Dragon entrance tiles**: the `dragonarea.xml` SMALL/LARGE references are size markers, not client tiles. Entrances now map
+  them through the cluster biome and sub-biome to names such as `FOREST_RED_DRAGON_AREA_ENTRANCE_PORTAL`, fixing the client's
+  `DragonAreaEntranceObject: Tile not found` error and the invisible GM/natural entrance.
 - The regression covers the boss/reward/exit sequence in the real `DRAGON_001` instance, all effect rows, marker targeting,
   hideout guards, standing and premium awards, forced movement, dragon turn and teleport-home.
 - Still not modelled: the official DragonArea quest packets (687-691), the client's Dragon Energy/runestone protocol

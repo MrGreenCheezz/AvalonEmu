@@ -49,7 +49,7 @@ public sealed class DragonAreaEntrance(long id, DragonAreaEntranceSpawn spawn, D
         edv = TypeIndex,          // [1] bzm.abo(int): the entrance type
         edw = Position,           // [2]
         edx = Direction,          // [3]
-        edy = Type.Tile,          // [4] the tile to place
+        edy = Spawn.Tile,         // [4] the concrete tile to place
         edz = (int)State,         // [5]
         ed0 = StateEnd,           // [6]
     };

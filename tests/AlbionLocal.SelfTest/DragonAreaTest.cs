@@ -54,8 +54,9 @@ public static class DragonAreaTest
         var map = world.Maps.Find(Cluster)!;
         var start = s.Player!.PositionAt(DateTime.UtcNow);
         var (entrance, why) = world.DragonAreas.Spawn(map, start + new Vector2(0, 4), 0, "DRAGON_AREA_ORANGE_SMALL");
-        Check(entrance is not null && s.Player.Visibility.Known.Contains(entrance) && entrance.Event() is { edv: 0, edy: "DRAGON_AREA_ENTRANCE_SMALL", edz: 1 } e && e.ed0 > world.GameNow,
-              $"an open entrance next to the player, in view: 694 {{1 type 0, 4 its tile, 5 Open, 6 the state's end}} (got {why})");
+        Check(entrance is not null && s.Player.Visibility.Known.Contains(entrance)
+              && entrance.Event() is { edv: 0, edy: "STEPPE_RED_DRAGON_AREA_ENTRANCE_PORTAL", edz: 1 } e && e.ed0 > world.GameNow,
+              $"an open entrance next to the player, in view: 694 {{1 type 0, 4 STEPPE_RED_DRAGON_AREA_ENTRANCE_PORTAL, 5 Open, 6 the state's end}} (got {why})");
 
         clock.Advance(TimeSpan.FromSeconds(601));
         world.DragonAreas.Update();
@@ -188,8 +189,9 @@ public static class DragonAreaTest
         for (var i = 0; i < 40 && drawn is null; i++)
             drawn = world.DragonAreas.Populate(new Map(yellow!.Id), yellow).OfType<DragonAreaEntrance>().FirstOrDefault();
         var spots = yellow!.Resources!.Placements.Where(p => p.Name == ClusterTemplate.TrackingPrefab).Select(p => p.Position).ToList();
-        Check(drawn is not null && drawn.Type.Name.StartsWith("DRAGON_AREA_ORANGE_", StringComparison.Ordinal) && spots.Contains(drawn.Position) && drawn.Origin is not null,
-              $"an orange entrance drawn on one of the {spots.Count} tracking spots (got {drawn?.Type.Name})");
+        Check(drawn is not null && drawn.Type.Name.StartsWith("DRAGON_AREA_ORANGE_", StringComparison.Ordinal) && spots.Contains(drawn.Position) && drawn.Origin is not null
+              && drawn.Event().edy == DragonAreas.EntranceTile(yellow.Name, drawn.Type),
+              $"an orange entrance drawn on one of the {spots.Count} tracking spots with the biome/sub-biome portal tile (got {drawn?.Type.Name}, {drawn?.Event().edy})");
         var off = new World(new ServerConfig { JoinByCharacterId = true, DragonAreaNaturalSpawn = false }, characters, Client.Items) { Sync = new object(), Clusters = Store };
         Check(Enumerable.Range(0, 20).All(_ => !off.DragonAreas.Populate(new Map(yellow.Id), yellow).Any()), "DragonAreas:NaturalSpawn false: none");
         off.Dispose();
