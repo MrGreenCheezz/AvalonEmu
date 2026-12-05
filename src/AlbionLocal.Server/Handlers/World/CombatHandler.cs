@@ -20,6 +20,12 @@ public sealed partial class WorldSession
     public const short AttackOutOfRange = 922;
 
     /// <summary>
+    /// Extra auto-attack distance allowed for network interpolation beyond the normal one-metre range tolerance. The check uses
+    /// the request's timestamp, but this margin covers residual movement and position quantization at the client's range edge.
+    /// </summary>
+    public const float AttackRangeTolerance = 0.5f;
+
+    /// <summary>
     /// The ReturnCode of a refused CastStart: the first value of the client's cast error range 960-984 (SPEC §5b.6). Which
     /// member means what is open (§9 Q5: obfuscated enum, localisation keys not traced), so every refusal uses this one.
     /// </summary>
@@ -61,14 +67,16 @@ public sealed partial class WorldSession
             return new GenericResponse { ReturnCode = AttackInvalidTarget };
         }
         var weapon = Combat.WeaponOf(player);
-        var distance = Combat.EdgeDistance(player, player.PositionAt(DateTime.UtcNow), mob);
-        if (distance > weapon.Range + SpellCasts.RangeTolerance)
+        var start = SpellCasts.StartOf(world, req.wf);
+        var at = player.PositionAt(new DateTime(start, DateTimeKind.Utc));
+        var distance = Combat.EdgeDistance(player, at, mob, start);
+        if (distance > weapon.Range + SpellCasts.RangeTolerance + AttackRangeTolerance)
         {
             Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
-                $"'{player.Character.Name}' AttackStart on {mob}: {distance:0.0} m, attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
+                $"'{player.Character.Name}' AttackStart on {mob}: {distance:0.0} m at request time, attackrange {weapon.Range}, "
+                + $"refused ({AttackOutOfRange})"));
             return new GenericResponse { ReturnCode = AttackOutOfRange };
         }
-        var start = SpellCasts.StartOf(world, req.wf);
         var last = player.Combat.LastSwing;
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks)
         {
@@ -91,14 +99,16 @@ public sealed partial class WorldSession
             return new GenericResponse { ReturnCode = AttackInvalidTarget };
         }
         var weapon = Combat.WeaponOf(player);
-        var distance = Pvp.EdgeDistance(player, player.PositionAt(DateTime.UtcNow), victim);
-        if (distance > weapon.Range + SpellCasts.RangeTolerance)
+        var start = SpellCasts.StartOf(world, req.wf);
+        var at = player.PositionAt(new DateTime(start, DateTimeKind.Utc));
+        var distance = Pvp.EdgeDistance(player, at, victim, start);
+        if (distance > weapon.Range + SpellCasts.RangeTolerance + AttackRangeTolerance)
         {
             Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
-                $"'{player.Character.Name}' AttackStart on '{victim.Character.Name}': {distance:0.0} m, attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
+                $"'{player.Character.Name}' AttackStart on '{victim.Character.Name}': {distance:0.0} m at request time, "
+                + $"attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
             return new GenericResponse { ReturnCode = AttackOutOfRange };
         }
-        var start = SpellCasts.StartOf(world, req.wf);
         var last = player.Combat.LastSwing;
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks) return null; // too early: dropped
         Knockdown.Acted(player, "attacks");

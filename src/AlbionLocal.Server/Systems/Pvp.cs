@@ -338,6 +338,10 @@ public static class Pvp
     public static float EdgeDistance(Player p, Vector2 at, Player target) =>
         Math.Max(0, Vector2.Distance(at, target.PositionAt(DateTime.UtcNow)) - 2 * p.World.CollisionRadius);
 
+    /// <summary>Distance between the edges of two players at a historical GameTimeStamp.</summary>
+    public static float EdgeDistance(Player p, Vector2 at, Player target, long ticks) =>
+        Math.Max(0, Vector2.Distance(at, target.PositionAt(new DateTime(ticks, DateTimeKind.Utc))) - 2 * p.World.CollisionRadius);
+
     /// <summary>
     /// The PvP-only factor on damage that reached <paramref name="target"/> (SPEC §3.3 [infer: the client never computes PvP
     /// damage]): × 1 / (1 + Σ bonusdefensevsplayers) of its buffs and its worn items (<see cref="Player.Defense"/>: a shield's
@@ -426,10 +430,21 @@ public static class Pvp
         AlbionEvent? hit = null, bool reflectable = true) =>
         DamageCore(attacker, target, amount, type, origin, spell, ticks, hit, reflectable, linked: false);
 
-    /// <summary>A SOUL_LINK transfer: it bypasses the relation check, resilience and the second target's resistances; shields, the
-    /// health floor and the normal knockdown/death path still apply. It never transfers again.</summary>
-    public static void LinkDamage(Player source, Player target, double amount, EffectType type, short spell, long ticks) =>
-        DamageCore(source, target, amount, type, HitOrigin.Reflected, spell, ticks, null, reflectable: false, linked: true);
+    /// <summary>A SOUL_LINK transfer: it bypasses the relation check, resilience and the target's resistances; shields and the
+    /// normal health path still apply. Players keep their health floor and knockdown/death rules; mobs use their ordinary lethal
+    /// path. It never transfers again.</summary>
+    public static void LinkDamage(Player source, IUnit target, double amount, EffectType type, short spell, long ticks)
+    {
+        switch (target)
+        {
+            case Player player:
+                DamageCore(source, player, amount, type, HitOrigin.Reflected, spell, ticks, null, reflectable: false, linked: true);
+                break;
+            case Mob mob:
+                Combat.LinkDamageMob(source, mob, amount, type, spell, ticks);
+                break;
+        }
+    }
 
     private static void DamageCore(Player attacker, Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks,
         AlbionEvent? hit, bool reflectable, bool linked)

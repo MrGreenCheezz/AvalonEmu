@@ -374,6 +374,7 @@ public static class SpellEffects
         var now = world.GameNow;
         unit.Effects.Prune(now);
         unit.SendAround(Update(unit.Id, unit.Effects.Spells, now));
+        SoulLinks.SendLinks(world, unit);
         SyncTransformation(world, unit);
     }
 
@@ -497,7 +498,7 @@ public static class SpellEffects
         var list = unit.Effects;
         list.Prune(world.GameNow);
         var entry = list.Find(spell.Id, caster);
-        if (entry is not null && unit is Player oldOwner) SoulLinks.Disconnect(world, oldOwner, entry, start, send: false);
+        if (entry is not null) SoulLinks.Disconnect(world, unit, entry, start, send: false);
         var isNew = entry is null;
         var before = entry?.Stacks ?? 0;
         if (entry is null)
@@ -524,7 +525,7 @@ public static class SpellEffects
             if (i < planned.Length && planned[i] is { } plannedSub) entry.Subs[i].Take(plannedSub);
             else entry.Subs[i].Active = false;
         }
-        if (unit is Player linkOwner && SoulLinks.IsLink(spell)) SoulLinks.Connect(world, linkOwner, entry, start);
+        if (SoulLinks.IsLink(spell)) SoulLinks.Connect(world, unit, entry, start);
         if (unit.Map is { } map)
             foreach (var end in entry.Subs.Where(s => s.Active && s.DurationMs > 0).Select(entry.EndOf).Distinct())
                 WatchExpiry(world, unit, end);
@@ -563,7 +564,11 @@ public static class SpellEffects
                 s.Stacks -= (byte)charges;
                 world.Modules.BuffStacks(unit, s, before); // the modules' Buffs.OnStackChange
             }
-            else list.Remove(s);
+            else
+            {
+                if (SoulLinks.IsLink(s.Spell)) SoulLinks.Disconnect(world, unit, s, world.GameNow, send: false);
+                list.Remove(s);
+            }
         }
         if (changed && unit is Player { Combat.Toggles.Count: > 0 } owner) SpellCasts.ToggleEntriesGone(owner);
         return changed;

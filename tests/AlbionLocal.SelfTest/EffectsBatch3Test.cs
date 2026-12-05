@@ -29,6 +29,7 @@ public static class EffectsBatch3Test
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("day 3: playertracking/storage/link list as active, carriables drop/set, decorative silver, lore and emote awards registered, cannotuseexit blocks 1671", Day3Effects),
         ("day 5: SOUL_LINK waits 8 s for its second target, then copies damage/healing by ally/enemy pair, true damage and distance/timeout breaks", SoulLinkTransfers),
+        ("day 5: SOUL_LINK hostile mobs copy 50% as true damage, mixed player/mob pairs redirect damage and healing, and mob distance breaks", SoulLinkHostileMobs),
     ];
 
     private static void StoredTargets()
@@ -137,12 +138,89 @@ public static class EffectsBatch3Test
         EnemyPair();
     }
 
+    private static void SoulLinkHostileMobs()
+    {
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, casterPeer, caster) = arena.Join("MobLinker", new InventoryItem("T4_MAIN_SWORD"));
+            var a = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(4, 0));
+            var b = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(7, 0));
+            var linkMark = casterPeer.Events.Count;
+            Link(arena, caster, a, "SOUL_LINK");
+            Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
+            Check(LinkEnd(a, caster.Id)?.LinkPartner == b.Id && LinkEnd(b, caster.Id)?.LinkPartner == a.Id,
+                "two hostile mobs form an enemy/enemy link");
+            var linked = Since(casterPeer, linkMark).Where(e => e.Code == EventCodes.LinkedToObject).ToList();
+            Check(linked.Count(e => L(e.P, 0) == a.Id && L(e.P, 1) == b.Id && Convert.ToInt32(e.P[4]) == 2) == 1
+                  && linked.Count(e => L(e.P, 0) == b.Id && L(e.P, 1) == a.Id && Convert.ToInt32(e.P[4]) == 2) == 1,
+                "both mob ends send LinkedToObject to their observers");
+
+            a.Health.Set(a.Health.Max * 0.7f, world.GameNow);
+            b.Health.Set(b.Health.Max * 0.7f, world.GameNow);
+            var (beforeA, beforeB) = (a.Health.At(world.GameNow), b.Health.At(world.GameNow));
+            lock (world.Sync) Combat.Damage(caster, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+            var (lostA, lostB) = (beforeA - a.Health.At(world.GameNow), beforeB - b.Health.At(world.GameNow));
+            Check(lostA > 0 && Math.Abs(lostB - Combat.Rounded(lostA * 0.5)) <= 1,
+                $"a hostile mob's damage sends 50% to the linked mob as true damage ({lostA:0.#} -> {lostB:0.#})");
+
+            a.Health.Set(100, world.GameNow);
+            b.Health.Set(100, world.GameNow);
+            beforeB = b.Health.At(world.GameNow);
+            lock (world.Sync) MobCasts.Heal(a, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+            Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f, "two linked enemy mobs do not transfer healing");
+
+            b.Motion.MoveTo(a.Position + new Vector2(20, 0), speed: 200);
+            arena.Run(0.1);
+            a.Health.Set(500, world.GameNow);
+            b.Health.Set(500, world.GameNow);
+            beforeB = b.Health.At(world.GameNow);
+            var breakMark = casterPeer.Events.Count;
+            lock (world.Sync) Combat.Damage(caster, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+            var broken = Since(casterPeer, breakMark).Where(e => e.Code == EventCodes.LinkToObjectBroken).ToList();
+            Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f
+                  && LinkEnd(a, caster.Id)?.LinkPartner is null && LinkEnd(b, caster.Id)?.LinkPartner is null
+                  && broken.Count(e => L(e.P, 0) == a.Id && L(e.P, 1) == b.Id) == 1
+                  && broken.Count(e => L(e.P, 0) == b.Id && L(e.P, 1) == a.Id) == 1,
+                "a linked mob pair beyond 15 m breaks without copying damage and sends LinkToObjectBroken");
+        }
+
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, _, caster) = arena.Join("MixedLinker", new InventoryItem("T4_MAIN_SWORD"));
+            var (_, _, ally) = arena.Join("MixedAlly", new InventoryItem("T4_MAIN_SWORD"));
+            var enemy = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+            Link(arena, caster, ally, "SOUL_LINK");
+            Link(arena, caster, enemy, "SOUL_LINK_MULTISPELL2");
+            Check(LinkEnd(ally, caster.Id)?.LinkPartner == enemy.Id && LinkEnd(enemy, caster.Id)?.LinkPartner == ally.Id,
+                "a player and a hostile mob form a mixed link");
+
+            ally.Health.Set(ally.Health.Max * 0.7f, world.GameNow);
+            enemy.Health.Set(enemy.Health.Max * 0.7f, world.GameNow);
+            var (allyBefore, enemyBefore) = (ally.Health.At(world.GameNow), enemy.Health.At(world.GameNow));
+            lock (world.Sync) Combat.DamagePlayer(enemy, ally, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+            var (allyLost, enemyLost) = (allyBefore - ally.Health.At(world.GameNow), enemyBefore - enemy.Health.At(world.GameNow));
+            Check(allyLost > 0 && Math.Abs(enemyLost - Combat.Rounded(allyLost * 0.1)) <= 1,
+                $"an ally's damage sends 10% to its linked mob ({allyLost:0.#} -> {enemyLost:0.#})");
+
+            ally.Health.Set(100, world.GameNow);
+            enemy.Health.Set(100, world.GameNow);
+            allyBefore = ally.Health.At(world.GameNow);
+            enemyBefore = enemy.Health.At(world.GameNow);
+            lock (world.Sync) MobCasts.Heal(enemy, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+            var (enemyHeal, allyHeal) = (enemy.Health.At(world.GameNow) - enemyBefore, ally.Health.At(world.GameNow) - allyBefore);
+            Check(enemyHeal > 0 && Math.Abs(allyHeal - Combat.Rounded(enemyHeal * 0.5)) <= 1,
+                $"a hostile mob's healing sends 50% to its linked ally ({enemyHeal:0.#} -> {allyHeal:0.#})");
+        }
+    }
+
     private static void AlliesAndTimeouts()
     {
         using var arena = new Arena();
         var world = arena.World;
         var (_, _, caster) = arena.Join("Linker", new InventoryItem("T4_MAIN_SWORD"));
-        var (_, _, a) = arena.Join("AllyA", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, aPeer, a) = arena.Join("AllyA", new InventoryItem("T4_MAIN_SWORD"));
         var (_, _, b) = arena.Join("AllyB", new InventoryItem("T4_MAIN_SWORD"));
         Link(arena, caster, a, "SOUL_LINK");
         var first = LinkEnd(a, caster.Id);
@@ -177,13 +255,15 @@ public static class EffectsBatch3Test
         Check(healA > 0 && Math.Abs(healB - Combat.Rounded(healA * 0.75)) <= 1,
             $"two allies copy 75% of healing received ({healA:0.#} -> {healB:0.#})");
 
+        var timeoutMark = aPeer.Events.Count;
         arena.Run(5.1);
         a.Health.Set(500, world.GameNow);
         b.Health.Set(500, world.GameNow);
         beforeB = b.Health.At(world.GameNow);
         lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
-        Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f && LinkEnd(a, caster.Id) is null && LinkEnd(b, caster.Id) is null,
-            "the connected link has ended and both entries pruned after its 5 s");
+        Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f && LinkEnd(a, caster.Id) is null && LinkEnd(b, caster.Id) is null
+              && Since(aPeer, timeoutMark).Any(e => e.Code == EventCodes.LinkToObjectBroken && L(e.P, 0) == a.Id && L(e.P, 1) == b.Id),
+            "the connected link has ended, both entries pruned and LinkToObjectBroken sent after its 5 s");
 
         Link(arena, caster, a, "SOUL_LINK");
         Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
@@ -260,15 +340,21 @@ public static class EffectsBatch3Test
         Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f, "two enemies do not transfer healing");
     }
 
-    private static void Link(Arena arena, Player caster, Player target, string spellName)
+    private static void Link(Arena arena, Player caster, IUnit target, string spellName)
     {
         var spell = T(spellName);
+        var at = target switch
+        {
+            Player player => player.PositionAt(DateTime.UtcNow),
+            Mob mob => mob.Position,
+            _ => caster.PositionAt(DateTime.UtcNow),
+        };
         lock (arena.World.Sync)
             SpellCasts.Execute(new SpellCasts.SpellContext(caster, target.Map!, spell, 1, 100, target,
-                target.PositionAt(DateTime.UtcNow), arena.World.GameNow), spell);
+                at, arena.World.GameNow), spell);
     }
 
-    private static ActiveSpell? LinkEnd(Player owner, long caster) =>
+    private static ActiveSpell? LinkEnd(IUnit owner, long caster) =>
         owner.Effects.Spells.FirstOrDefault(s => s.Caster == caster && s.Spell.Name is "SOUL_LINK" or "SOUL_LINK_MULTISPELL2");
 
     private static SpellTemplate T(string name) => Client.Spells!.Template(name) ?? throw new Exception($"{name} not in spells.xml");

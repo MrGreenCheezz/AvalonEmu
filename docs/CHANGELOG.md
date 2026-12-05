@@ -1,15 +1,27 @@
 # Changelog
 
+## 2026-12-06 — Auto-attack range at request time
+
+- **Client/server edge margin**: `AttackStart` now measures both units at the request timestamp instead of their positions after
+  network delivery. Auto-attacks also get a dedicated `0.5 m` interpolation margin on top of the existing `1 m` tolerance.
+- The global spell and interaction tolerance is unchanged. A request outside `attackrange + 1.5 m` still returns `922`, and
+  the regression covers a moving target that is outside range on arrival but inside range when the client attacked.
+
 ## 2026-12-05 — Day 5 SOUL_LINK transfers
 
 - **Two-target link**: the first `SOUL_LINK` cast leaves one end for the client's 8 s `unconnectedtimeout`; the
   `SOUL_LINK_MULTISPELL2` cast connects it to the second target and starts the 5 s `connectiontime`. The pair breaks beyond
   `maxlinkedtargetsdistance` (15 m).
+- **Beam protocol**: each connected end now sends `LinkedToObject` (463) after its active spell list, with the partner,
+  caster, spell and friendly/hostile relationship. `LinkToObjectBroken` (464) is sent on manual removal, distance break and
+  timeout; new observers receive the link event after the endpoint's active spell list.
 - **Allies**: 50% of damage received by one end is copied to the other, and 75% of healing received is copied.
 - **Ally and enemy**: 10% of the ally's damage received is copied to the enemy, and 50% of the enemy's healing received is
   copied to the ally.
 - **Enemies**: 50% of damage received after the source's own mitigation is dealt to the other enemy as true damage, bypassing
   resilience and the second target's resistances.
+- **Mob endpoints**: hostile, targetable, unmounted mobs are valid link ends just like players and bots. Damage on a linked mob
+  and self-healing by a linked mob use the same three pairings; the transfer reaches either a mob or a player.
 - Transfers use the amount that actually changed health, respect the destination's damage shields and health floor, and do not
   recursively propagate through another link. The rules come from the client's `@SPELLS_SOUL_LINK_V2_DESC` localization and
   the two `link` nodes, rather than being guessed from the effect tag.

@@ -26,6 +26,7 @@ public static class CombatTest
     [
         ("combat: formulas (resistance, IP and AP scaling, heal exponent, rounding, energy, fame) and their data (spells.xml, gamedata, danger type)", Formulas),
         ("combat: silver appearance follows premium eligibility without changing pickup ownership", SilverAppearance),
+        ("combat: auto-attack range uses positions at the request timestamp and a narrow 0.5 m network margin; 11 m still returns 922", AttackRangeAtRequestTime),
         ("combat: T4 axe at IP 945 on a ghoul: auto 39, AXESMASH 201 after 0.4 s, observer events, refusals, instant spell, kill batch, loot bag, corpse, respawn", AxeFight),
         ("combat: fire staff at IP 1050: FIRESTAFFBOLT2 after 0.8 s with energy 8, projectile hit, 4 ticks over time, CastCancel, combat timeout", FireStaff),
         ("loot: shift+click from a bag into stacks, a full inventory and a freed slot (InventoryMoveGivenItems counts)", LootIntoStacks),
@@ -34,6 +35,37 @@ public static class CombatTest
     ];
 
     private static ClusterStore Store => Client.Clusters!;
+
+    private static void AttackRangeAtRequestTime()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = arena.Join("RangeTester", new InventoryItem("T8_MAIN_NATURESTAFF_AVALON"));
+        var weapon = Combat.WeaponOf(me);
+        var radius = world.CollisionRadius + Store.Mobs.Find("T4_MOB_UNDEAD_SOLDIER_VETERAN")!.CollisionRadius;
+        var moving = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(8.7f + radius, 0));
+        var from = moving.Position;
+        moving.Motion.Forced(from, from + new Vector2(2, 0), speed: 2, facing: 0);
+        arena.Run(1);
+
+        var current = Combat.EdgeDistance(me, me.PositionAt(new DateTime(world.GameNow, DateTimeKind.Utc)), moving);
+        var requestTime = world.GameNow - TimeSpan.TicksPerSecond;
+        var requested = Combat.EdgeDistance(me, me.PositionAt(new DateTime(requestTime, DateTimeKind.Utc)), moving, requestTime);
+        var responses = peer.Responses.Count;
+        var mark = peer.Events.Count;
+        Send(session, new AttackStartRequest { wf = requestTime, co = moving.Id, cp = 0 });
+        Check(current > weapon.Range + SpellCasts.RangeTolerance + WorldSession.AttackRangeTolerance
+              && requested <= weapon.Range + SpellCasts.RangeTolerance + WorldSession.AttackRangeTolerance,
+            $"the moving target is outside attack range now ({current:0.##} m) but inside it at request time ({requested:0.##} m)");
+        Check(peer.Responses.Count == responses && Since(peer, mark).Any(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == moving.Id),
+            "the request-time position accepts the edge attack and produces damage despite the target being farther now");
+
+        var far = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(11.2f + radius, 0));
+        responses = peer.Responses.Count;
+        Send(session, new AttackStartRequest { wf = world.GameNow, co = far.Id, cp = 0 });
+        Check(peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == WorldSession.AttackOutOfRange,
+            "an attack beyond range + 1.5 m still returns 922");
+    }
 
     private static void SilverAppearance()
     {

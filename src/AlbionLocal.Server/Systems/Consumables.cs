@@ -557,6 +557,7 @@ public static class Consumables
     {
         var now = p.World.GameNow;
         if (SpellEffects.ForNewObserver(p, now) is { } list) yield return list;
+        foreach (var link in SoulLinks.ForNewObserver(p, now)) yield return link;
         foreach (var e in between ?? []) yield return e;
         var pending = p.Combat.SlotCooldowns.Where(kv => kv.Value.End > now).OrderBy(kv => kv.Key).ToList();
         if (pending.Count == 0) yield break;

@@ -384,7 +384,8 @@ seconds; see Rates).
 Stages 5b and 5c (SPEC §5b, §5c): mobs take damage and die. Auto-attack (AttackStart) swings every 1 / attackspeed and
 hits after characters.xml's attack damage time (melee 0.25 s, ranged 0.32 s, magic 0.36 s, × the weapon's
 attackdamagetimefactor; ranged and magic add the projectile's flight at `AutoAttackProjectileSpeed` of
-`content/combat.json`, 20 m/s); the spells chosen in the item slots are cast with their cast time, charged energy at the
+`content/combat.json`, 20 m/s). Its range check uses both units at the request timestamp and allows the weapon's
+`attackrange` + 1 m plus a 0.5 m movement-interpolation margin; a request beyond that still returns 922. The spells chosen in the item slots are cast with their cast time, charged energy at the
 end (round(energyusage × 1.0918^(IP/100)) of the granting item), and hit after hitdelay and the projectile's flight.
 Damage is attackdamage × attackdamageprogression^(IP/100) for autos and change × abilitypower ×
 abilitypowerprogression^(IP/100) / 100 for spells, times 100 / (100 + armor or magic resistance) of the mob; a T4 axe
@@ -507,10 +508,15 @@ by the client. SOUL_LINK's first cast now holds an unconnected end for 8 s; the 
 both ends then last 5 s, and the pair breaks beyond 15 m. Two allies copy 50% of damage received and 75% of healing received.
 An ally/enemy pair copies 10% of the ally's damage to the enemy and 50% of the enemy's healing to the ally. Two enemies copy
 50% of damage received, after the source's mitigation, as true damage that ignores the second target's resistance and
-resilience. The transfer uses the actual health change, respects the receiving target's shield and health floor, and does not
-recurse through another link. Still not done: `drag` (TRIPLE_KICK), premium days, smugglers/other standings, the fire dragon and map-owner kinds (`turn`,
+resilience. Hostile, targetable, unmounted mobs are endpoints too: damage and self-healing on a mob follow the same pairings
+and either side of a mixed pair may be a player or a mob. The transfer uses the actual health change, respects the receiving
+target's shield and health floor, and does not recurse through another link. Still not done: `drag` (TRIPLE_KICK), premium days, smugglers/other standings, the fire dragon and map-owner kinds (`turn`,
 `teleporttohome`, `killmob`, `destroybuilding`, `hideharvestable`), town portals and the remaining hideout markers. Not
 checked in the client yet.
+
+The beam itself is driven by `LinkedToObject` (463), sent to each endpoint after its `ActiveSpellEffectsUpdate` with the partner,
+link spell, caster and `RelationShipStatus`; `LinkToObjectBroken` (464) is sent in both directions on distance, timeout or
+manual removal. A client that first sees an already-linked unit receives 463 immediately after that unit's active spell list.
 
 Shapeshift forms now send the protocol's `Transformation` (547) and `TransformationEnd` (548) events in addition to
 the active spell list. Event field 1 is not the spell or entity id: it is the client definition id from the shared
