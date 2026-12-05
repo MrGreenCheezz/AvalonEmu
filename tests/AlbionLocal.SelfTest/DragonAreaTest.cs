@@ -113,9 +113,12 @@ public static class DragonAreaTest
         var channel = Of(peer, EventCodes.UsingDragonAreaEntranceStateUpdate).LastOrDefault();
         MistsTest.Tick(world, clock, 3.1);
         var waiting = Of(peer, EventCodes.UsingDragonAreaEntranceStateUpdate).LastOrDefault();
+        var binding = Of(peer, EventCodes.DragonAreaEntranceBindingStateUpdate).LastOrDefault();
         Check(used.ReturnCode == 0 && Convert.ToInt32(channel?.Parameters[2]) == 1 && Convert.ToInt64(channel!.Parameters[3]) == entrance.Id
-              && Convert.ToInt32(waiting?.Parameters[2]) == 2 && world.DragonAreas.UsingOf(s.Player) is { State: 2 },
-              $"549: RC 0, 699 {{2 Channeling, 3 the entrance}}, after the channel 699 WaitingToEnter (got {used.ReturnCode})");
+              && Convert.ToInt32(waiting?.Parameters[2]) == 2 && world.DragonAreas.UsingOf(s.Player) is { State: 2 }
+              && Convert.ToBoolean(binding?.Parameters[1]) && binding.Parameters[2] is byte[] { Length: 16 } idBytes && new Guid(idBytes) == hero.Id,
+              $"549: RC 0, 699 {{2 Channeling, 3 the entrance}}, after the channel 699 WaitingToEnter and 700 {{bound, [the character]}} "
+              + $"(got {used.ReturnCode}; binding {binding?.Parameters.GetValueOrDefault((byte)1)}, {binding?.Parameters.GetValueOrDefault((byte)2)})");
 
         lock (world.Sync) s.OnRequest(Request(new EnterDragonAreaEntranceRequest { wf = world.GameNow, j2 = entrance.Id }, 3), encrypted: false);
         var entered = peer.Responses[^1];
@@ -123,7 +126,9 @@ public static class DragonAreaTest
         MistsTest.Tick(world, clock, 0.1);
         var push = peer.Responses[^1];
         var instance = world.DragonAreas.Instances.SingleOrDefault();
-        Check(entered.ReturnCode == 0 && instance is not null && Convert.ToInt32(push.Parameters[ReservedKeys.OperationCode]) == (int)OperationCodes.ChangeCluster
+        Check(entered.ReturnCode == 0 && entered.Parameters.GetValueOrDefault((byte)0) is true
+              && entered.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 16 } enterBinding && new Guid(enterBinding) == hero.Id
+              && instance is not null && Convert.ToInt32(push.Parameters[ReservedKeys.OperationCode]) == (int)OperationCodes.ChangeCluster
               && push.Parameters.Keys.Where(k => k < 250).Order().SequenceEqual(new byte[] { 0, 3, 4, 5 }) && push.Parameters[0] is string pid && pid == instance.Id
               && pid.StartsWith(DragonAreaIds.Prefix, StringComparison.Ordinal) && push.Parameters[4] is "DRAGON_AREA_1_TO_1_ORANGE" && Convert.ToInt32(push.Parameters[5]) == 6
               && push.Parameters[3] is byte[] bytes && DragonAreaLayout.Read(bytes).Map == instance.Map.Id && s.Status == SessionStatus.Transferring,

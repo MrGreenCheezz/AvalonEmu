@@ -342,6 +342,7 @@ public sealed class DragonAreas(World world)
         if (!_using.Remove(p, out var u)) return false;
         u.State = StateInvalid;
         Tell699(p, u, UpdateCanceled);
+        TellBinding700(p, u.Entrance, false, []);
         Log.Info("world", $"'{p.Character.Name}' stops using {u.Entrance} ({why})");
         return true;
     }
@@ -350,6 +351,13 @@ public sealed class DragonAreas(World world)
     {
         ddn = p.Id, b3t = update, b3u = u.State, b3v = u.Entrance.Id, b3w = u.Start, b3x = u.End,
     });
+
+    /// <summary>
+    /// 700 for the matchmaking window: the bound team (the character itself when solo). Without it the client's
+    /// DragonAreaEntranceJoinModule has no binding and shows the minimum-team-size cross even for a one-player mode.
+    /// </summary>
+    private static void TellBinding700(Player p, DragonAreaEntrance entrance, bool bound, IReadOnlyList<Guid> members) =>
+        p.Session.Send(new DragonAreaEntranceBindingStateUpdateEvent { ddn = entrance.Id, edf = bound, edg = [.. members] });
 
     /// <summary>The mode of entrance type <paramref name="type"/> for a team of <paramref name="size"/> (minteamsize ≤ size ≤ maxteamsize) [infer: 549 names no mode].</summary>
     public static DragonAreaMode? ModeFor(DragonAreaData data, DragonEntranceType type, int size) =>
@@ -412,6 +420,7 @@ public sealed class DragonAreas(World world)
             {
                 u.State = StateWaiting;
                 Tell699(p, u, UpdateSucceeded);
+                TellBinding700(p, u.Entrance, false, []);
             }
             p.Character.DungeonReturn = new DungeonReturn(instance.Back.Cluster, instance.Back.Position.X, instance.Back.Position.Y, instance.Back.Direction);
             Send(p, instance);
@@ -558,6 +567,7 @@ public sealed class DragonAreas(World world)
                 u.Start = world.GameNow;
                 u.End = u.Entrance.StateEnd;
                 Tell699(p, u, UpdateActive);
+                TellBinding700(p, u.Entrance, true, [p.Character.Id]);
             }
         }
         foreach (var entry in _pending.Where(x => x.Build.IsCompleted).ToList())

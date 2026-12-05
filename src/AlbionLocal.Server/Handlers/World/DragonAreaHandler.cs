@@ -58,6 +58,7 @@ public sealed partial class WorldSession
     private EnterDragonAreaEntranceResponse? EnterDragonAreaEntrance(EnterDragonAreaEntranceRequest req)
     {
         if (Player is not { } player) return null;
+        Log.Info(Name, $"'{player.Character.Name}' enters dragon area entrance {req.j2}: binding {req.j3}, {req.j4?.Length ?? 0} member(s)");
         if (DragonEntranceRefusal(player, req.j2) is { } refused)
             return new EnterDragonAreaEntranceResponse { ReturnCode = refused.ReturnCode == DragonUseBlockedFor ? DragonEnterFailed : refused.ReturnCode };
         if (world.DragonAreas.Enter(player, (DragonAreaEntrance)player.Map!.Objects[req.j2]) is { } why)
@@ -66,7 +67,7 @@ public sealed partial class WorldSession
             Expeditions.Tell(player, $"The Ancient Lands cannot be entered: {why}.");
             return new EnterDragonAreaEntranceResponse { ReturnCode = DragonEnterFailed };
         }
-        return new EnterDragonAreaEntranceResponse { bnq = world.GameNow };
+        return new EnterDragonAreaEntranceResponse { bno = true, bnp = [player.Character.Id], bnq = world.GameNow };
     }
 
     /// <summary>The entrance checks: an Open entrance of the player's map in reach, the player up and not under the entrance's blocker debuff.</summary>

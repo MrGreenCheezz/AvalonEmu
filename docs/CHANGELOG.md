@@ -19,6 +19,9 @@
 - **Dragon entrance tiles**: the `dragonarea.xml` SMALL/LARGE references are size markers, not client tiles. Entrances now map
   them through the cluster biome and sub-biome to names such as `FOREST_RED_DRAGON_AREA_ENTRANCE_PORTAL`, fixing the client's
   `DragonAreaEntranceObject: Tile not found` error and the invisible GM/natural entrance.
+- **Dragon matchmaking binding**: after the entrance channel reaches `WaitingToEnter`, the server now sends
+  `DragonAreaEntranceBindingStateUpdate` (700) with the bound character list. This fixes the client showing the party-size
+  requirement cross and a disabled Enter button even in a valid one-player mode.
 - The regression covers the boss/reward/exit sequence in the real `DRAGON_001` instance, all effect rows, marker targeting,
   hideout guards, standing and premium awards, forced movement, dragon turn and teleport-home.
 - Still not modelled: the official DragonArea quest packets (687-691), the client's Dragon Energy/runestone protocol
