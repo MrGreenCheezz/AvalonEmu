@@ -134,6 +134,6 @@ public static class SpellKindsTest
         Check(SpellEffects.Listed.Contains("transparency"), "transparency is listed (the client's own effect)");
         var tags = Client.Spells!.EffectTags();
         var run = tags.Keys.Count(t => SpellCasts.Supported.Contains(t) && !SpellCasts.NoOps.Contains(t));
-        Check(run >= 95, $"the start-up report: {run} of {tags.Count} kinds run (82 before stageR)");
+        Check(run == 123, $"the start-up report: {run} of {tags.Count} kinds run; Day 6 closes the remaining gameplay kinds");
     }
 }

@@ -71,6 +71,7 @@ public sealed partial class Hideouts
     {
         if (p.Combat.Down is { } down) return $"knocked down ({down.Kind})";
         if (_channels.ContainsKey(p)) return "already entering";
+        if (target is HideoutObject && SpellEffects.CannotEnterHideout(p, world.GameNow)) return "a spell prevents entering a hideout";
         var at = p.PositionAt(DateTime.UtcNow);
         if (Vector2.Distance(at, target.Position) > EntryReach) return "too far from it";
         string next;
@@ -88,10 +89,11 @@ public sealed partial class Hideouts
         }
         world.PrefetchCluster(next);
         var now = world.GameNow;
-        var length = TimeSpan.FromSeconds(Data.EnterChannelSeconds);
+        var seconds = target is HideoutObject ? SpellEffects.EnterDuration(p, "hideout", world.GameNow) ?? Data.EnterChannelSeconds : Data.EnterChannelSeconds;
+        var length = TimeSpan.FromSeconds(seconds);
         _channels[p] = new Channel(target, world.Now + length, at, p.Health.At(now));
         p.SendToObservers(new ExitEnterStartEvent { ddn = p.Id, b5w = now, b5x = now + length.Ticks, b5y = target.Id });
-        Log.Info("world", $"'{p.Character.Name}' channels at {target} ({Data.EnterChannelSeconds:0.#} s)");
+        Log.Info("world", $"'{p.Character.Name}' channels at {target} ({seconds:0.#} s)");
         return null;
     }
 

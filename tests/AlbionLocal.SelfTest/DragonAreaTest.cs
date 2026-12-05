@@ -7,6 +7,7 @@ using AlbionLocal.Server.Data;
 using AlbionLocal.Server.Entities;
 using AlbionLocal.Server.Network;
 using AlbionLocal.Server.Protocol;
+using AlbionLocal.Server.Systems;
 using static AlbionLocal.SelfTest.AlbionTests;
 
 namespace AlbionLocal.SelfTest;
@@ -131,8 +132,29 @@ public static class DragonAreaTest
         var inside = s2.Player!.Map!;
         var exits = Of(peer2, EventCodes.NewDragonAreaExit);
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
-        Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10,
-              $"the Join in the instance: {exits.Count} exit(s) in view leading to {Cluster} (695 key 2), {mobs} mobs");
+        var chests = inside.Objects.Values.OfType<LootChest>().ToList();
+        var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
+        var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
+        var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
+        var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
+        Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
+              && chests.Count >= 40 && boss?.Template.Name == instance.Mode.BossMob && sameBoss == 1 && keyBearer?.Template.Name.Contains("KEY") == true
+              && reward?.LockState == RandomDungeons.BossLocked
+              && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
+              $"the Join in the instance: {exits.Count} exit(s), {mobs} mobs, {chests.Count} chest(s), boss {boss?.Template.Name} x{sameBoss}, key {keyBearer?.Template.Name}, locked reward {reward?.Id} (695 key 2)");
+
+        lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
+        Check(instance.TeleporterKeys.GetValueOrDefault(hero.Id) == 1, "the key bearer adds a teleporter key");
+        lock (world.Sync) world.DragonAreas.Killed(inside, boss!, s2.Player!, [s2.Player!]);
+        Check(instance.BossDefeated && instance.Energy.GetValueOrDefault(hero.Id) > 0
+              && instance.QuestExits.All(e => e.State == DragonAreaExitState.Active)
+              && inside.Objects.Values.OfType<LootChest>().Where(c => instance.RewardChests.Contains(c.Id)).All(c => c.LockState == 6),
+              $"boss {boss!.Template.Name} killed: energy {instance.Energy.GetValueOrDefault(hero.Id)}, main exits active, the fire-drake reward unlocked");
+
+        lock (world.Sync) s2.Player!.Teleport(reward!.Position, reward.Direction, DateTime.UtcNow);
+        var opened = world.Dungeons.UseChest(s2.Player!, reward);
+        Check(opened is null && reward.Rolled && reward.LockState is 7 or 8,
+              $"the boss reward chest opens and rolls: {opened ?? "RC 0"}, state {reward.LockState}, {reward.Items.Count} item(s)");
 
         var exit = inside.Objects.Values.OfType<DragonAreaExit>().Where(x => x.State == DragonAreaExitState.Active).MinBy(x => Vector2.Distance(x.Position, s2.Player.PositionAt(DateTime.UtcNow)))!;
         MistsTest.Move(world, s2, exit.Position);

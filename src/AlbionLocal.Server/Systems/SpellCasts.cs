@@ -123,6 +123,11 @@ public static partial class SpellCasts
         // charge and lore-scroll awards, the exit block, dropped or set carriables, and the decorative silver spells.
         "playertracking", "storage", "link", "addvanityconsumablecharges", "claimloresnippet", "cannotuseexit",
         "dropcarriableobject", "setcarriable", "silverspawn",
+        // Day 6: the remaining normal-play effects, plus the cheat movement spell which is intentionally client-side here.
+        "drag", "turn", "awardstanding", "triggerpvpchallenge", "awardpremiumdays", "cannotenterhideout",
+        "enterobjecttimeoverride", "useamplifiedzergdebuff", "marker", "targetableonlyfrommarker", "movefreely",
+        "settargetforcasterownedmobs", "destroybuilding", "killmob", "hideharvestable", "teleporttohome",
+        "leaveisland", "townportal", "smartclusterqueuejoin",
     };
 
     /// <summary>
@@ -1071,6 +1076,31 @@ public static partial class SpellCasts
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
                     break;
+                case "drag":
+                    Drag(c, spell, node, i);
+                    break;
+                case "turn":
+                    Turn(c, spell, node, i);
+                    break;
+                case "awardstanding" or "triggerpvpchallenge" or "awardpremiumdays":
+                    AwardProgress(c, node);
+                    break;
+                case "settargetforcasterownedmobs":
+                    CommandSummons(c, node);
+                    break;
+                case "destroybuilding" or "killmob" or "hideharvestable":
+                    AlterWorld(c, spell, node);
+                    break;
+                case "teleporttohome":
+                    foreach (var target in Targets(c, node))
+                        if (UnitOf(c, target) is Mob mob && !Blocked(plan, c, spell, mob)) TeleportHome(c, mob);
+                    break;
+                case "leaveisland" or "townportal" or "smartclusterqueuejoin":
+                    Journey(c, spell);
+                    break;
+                case "cannotenterhideout" or "enterobjecttimeoverride" or "useamplifiedzergdebuff"
+                    or "marker" or "targetableonlyfrommarker" or "movefreely":
+                    break; // listed from the first pass; their state is read by the systems that enforce it
                 case var _ when OwnSystems.Contains(tag):
                     break; // stageR: their spells are cast by their own systems (OwnSystems)
                 case "nop":

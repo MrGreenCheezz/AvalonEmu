@@ -304,6 +304,9 @@ public static class SpellEffects
         // Day 3 carried objects and links: the carry buff identifies the object to the client, links are drawn from their active
         // client indices, and cannotuseexit is enforced by WorldSession.ChangeCluster.
         "playertracking", "storage", "link", "cannotuseexit",
+        // Day 6: hideout entry guards and overrides, the amplified zerg marker, spell markers, and the cheat-only free movement.
+        "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff", "marker", "targetableonlyfrommarker",
+        "movefreely", "drag", "turn",
     };
 
     private static EffectSettings Settings(World world) => world.GameData?.Effects ?? EffectSettings.Default;
@@ -455,6 +458,8 @@ public static class SpellEffects
             "attributechangeovertime" or "pulsingspell" =>
                 SpellTemplate.Float(node, "initialinterval") + (Math.Max(1, (int)SpellTemplate.Float(node, "count", 1)) - 1) * SpellTemplate.Float(node, "interval", 1),
             "link" => SoulLinks.IdleSeconds(node),
+            "drag" => DragSeconds(node),
+            "turn" => Math.Max(0.05, SpellTemplate.Float(node, "turnduration") + SpellTemplate.Float(node, "standtime")),
             _ => SpellTemplate.Float(node, "time"),
         };
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
@@ -1011,7 +1016,38 @@ public static class SpellEffects
     }
 
     /// <summary>notselectable / nothittable: not a valid target (the target scans of areas and auras skip it).</summary>
-    public static bool NotTargetable(IUnit unit, long now) => unit.Effects.Count > 0 && (unit.Effects.Has("notselectable", now) || NotHittable(unit, now));
+    public static bool NotTargetable(IUnit unit, long now, IUnit? viewer = null)
+    {
+        if (unit.Effects.Count == 0) return false;
+        if (unit.Effects.Has("notselectable", now) || NotHittable(unit, now)) return true;
+        foreach (var (_, sub) in unit.Effects.On(now).Where(x => x.Sub.Tag == "targetableonlyfrommarker"))
+        {
+            var marker = (string?)sub.Node.Attribute("marker");
+            if (marker is { Length: > 0 } && viewer is not null
+                && viewer.Effects.On(now).Any(x => x.Sub.Tag == "marker" && string.Equals((string?)x.Sub.Node.Attribute("id"), marker, StringComparison.Ordinal)))
+                return false;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>cannotenterhideout: the unit may not start a hideout entry channel.</summary>
+    public static bool CannotEnterHideout(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("cannotenterhideout", now);
+
+    /// <summary>enterobjecttimeoverride type="hideout": the channel length to use while it runs; null = the normal enterchanneltime.</summary>
+    public static double? EnterDuration(Player p, string type, long now)
+    {
+        if (p.Effects.Count == 0) return null;
+        var found = p.Effects.On(now)
+            .Where(x => x.Sub.Tag == "enterobjecttimeoverride"
+                && string.Equals((string?)x.Sub.Node.Attribute("type"), type, StringComparison.OrdinalIgnoreCase))
+            .Select(x => (double?)SpellTemplate.Float(x.Sub.Node, "enterdurationsec"))
+            .LastOrDefault();
+        return found;
+    }
+
+    private static double DragSeconds(XElement node) =>
+        Math.Max(0.05, SpellTemplate.Float(node, "mindistance") / Math.Max(0.01f, SpellTemplate.Float(node, "movespeed", 10)));
 
     // ---- damage shields (SPEC §3.4) ----
 

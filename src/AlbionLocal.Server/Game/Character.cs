@@ -224,6 +224,9 @@ public sealed class Character
     /// <summary>StageR smugglers (SPEC §3.5): the smugglers standing (StandingType Smugglers, a7m raw: UpdateStanding 87 key 1, the den trader's gates); table character_standings.</summary>
     public long SmugglerStanding { get; set; }
 
+    /// <summary>Day 6 dragon ritual standing (StandingType Dragons 3, a7m raw); table character_standings.</summary>
+    public long DragonStanding { get; set; }
+
     /// <summary>StageN qol (SPEC §2): the saved loadouts (LoadoutCreate/Update 425/428), in no order (<see cref="Loadout.Position"/>); schema v29.</summary>
     public List<Loadout> Loadouts { get; set; } = [];
 
@@ -288,7 +291,7 @@ public sealed class Character
         Goals = Goals?.Clone(),
         BlackMarket = BlackMarket,
         Infamy = Infamy?.Clone(),
-        MistStanding = MistStanding, MistFavor = MistFavor, SmugglerStanding = SmugglerStanding,
+        MistStanding = MistStanding, MistFavor = MistFavor, SmugglerStanding = SmugglerStanding, DragonStanding = DragonStanding,
         Loadouts = [.. Loadouts],
         FactionStanding = [.. FactionStanding], FactionPoints = [.. FactionPoints], FactionChangedAt = FactionChangedAt,
         Vanity = Vanity?.Clone(),
@@ -472,6 +475,9 @@ public sealed class GoalLog
     /// </summary>
     public HashSet<string> Lore { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>UTC ticks bought by awardpremiumdays spells; kept in the goals JSON so no schema step is needed.</summary>
+    public long PremiumUntil { get; set; }
+
     public GoalLog Clone() => new()
     {
         Journal = new(Journal, StringComparer.Ordinal), Done = new(Done, StringComparer.Ordinal), Claimed = new(Claimed, StringComparer.Ordinal),
@@ -485,6 +491,7 @@ public sealed class GoalLog
         Conqueror = Conqueror?.Clone(),
         Gold = Gold?.Clone(),
         Lore = new(Lore ?? [], StringComparer.Ordinal),
+        PremiumUntil = PremiumUntil,
     };
 }
 

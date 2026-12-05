@@ -152,11 +152,16 @@ instance off the world thread (the a88 layout of DRAGON_001: the map's rolled mo
 the DRAKE_ISLAND slots; the client builds exactly these templates) and pushes ChangeCluster {0 "@DRAGONAREA@guid", 3 a88, 4 the mode's
 clustertype, 5 the tier}. Inside: the templates' mobs, the exits (NewDragonAreaExit 695, ExitEnterStart 237, 2 s) back in front of the
 entrance, a relog keeps the layout, an instance that is gone sends the character back, the shutdown (clustershutdowntime, an alert
-60 s before) and an empty instance (300 s) push everyone out. A death respawns as elsewhere (the city). Keys: `DragonAreas:Enabled`,
-`DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). GM: `.dragon entrance [type]`, `.dragon list`, `.dragon close`.
-Not done (no capture, no client code that defines them): the main quest (687-691), dragon energy (697), teleporter keys and runestones
-(698), the boss and the treasures, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item power requirement, the exact
-error codes. Not checked in the client yet: the matchmaking window after 699, the instance as the client builds it, the exits.
+60 s before) and an empty instance (300 s) push everyone out. A death respawns as elsewhere (the city). Day 6 adds the first complete
+loop: the mode's boss stands at the fire-drake island, all active loot-chest points are populated, and killing that boss unlocks the
+fire-drake reward chest and the eight `MainQuestLocked` exits. Kills tracked by the instance add dragon energy and key-mob kills add
+teleporter keys per character; `.dragon list` shows both totals. The AlwaysActive way out remains available. Keys:
+`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). GM: `.dragon entrance [type]`,
+`.dragon list`, `.dragon close`.
+Still not modelled: the official quest packets (687-691), Dragon Energy and runestone messages (697/698), interactive
+`teleporternode` routing, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item-power requirement and the exact error
+codes. The first loop uses server-side energy/key progress and the existing loot and exit events. Not checked in the client yet:
+the matchmaking window after 699, the instance as the client builds it, the new boss placement and the reward/exit unlock.
 
 **Abyssal Depths** ("hell dungeons" in the client; `../analysis/work/stageR/abyss/SPEC.md`). `helldungeons.xml` and
 `helldungeonstemplatemetadata.xml` are read. The six Hell Dens ("Antiquarian's Den") show their entrance (NewHellDungeonStaticEntrance
@@ -487,7 +492,7 @@ around), the bosses' `<AI>` onDeath effects, the mobs' changeaggro (alarm traps 
 mammoths drop their target) and the tracking mobs' EscapeSpellSequence (`.mob escape`; the hunts that trigger it are not
 there yet). The two-step weapon spells that recast at a stored target work: AFTER_IMAGE's return, the knuckles' punch and
 counter dash, the ice sculpture's explosion, the spider thread's pull, the holy shield's second cast.
-StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 104 of 125 kinds run, 82 before):
+StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report said 104 of 125 kinds before Day 6):
 the cloth and leather shoes' FROSTWALK, DEMONWALK and AFTER_IMAGE and the infernal staff's HUMAN_TORCH cast their follow-up
 spell every few metres moved (castspellafterdistancemoved; also every 1 s or 1.5 s standing); the bow's SPEEDARCHER_KITE
 debuffs its archer while enemy players stand within 6 m and the panther form turns invisible after 1 s with no enemy within
@@ -510,9 +515,16 @@ An ally/enemy pair copies 10% of the ally's damage to the enemy and 50% of the e
 50% of damage received, after the source's mitigation, as true damage that ignores the second target's resistance and
 resilience. Hostile, targetable, unmounted mobs are endpoints too: damage and self-healing on a mob follow the same pairings
 and either side of a mixed pair may be a player or a mob. The transfer uses the actual health change, respects the receiving
-target's shield and health floor, and does not recurse through another link. Still not done: `drag` (TRIPLE_KICK), premium days, smugglers/other standings, the fire dragon and map-owner kinds (`turn`,
-`teleporttohome`, `killmob`, `destroybuilding`, `hideharvestable`), town portals and the remaining hideout markers. Not
-checked in the client yet.
+target's shield and health floor, and does not recurse through another link.
+
+Day 6 closes the remaining effect kinds: 123 of 125 run and the two unlock effects are explicit no-ops. `TRIPLE_KICK` drags
+hostile players with ForcedMovement kind 6; the dragon turn spells send kind 7 and update facing; summons can be repositioned;
+`killmob`, `destroybuilding` and `hideharvestable` clean up map objects; the dragon reset teleports its boss home. Item spells
+award persisted smuggler/dragon standing, Conqueror objectives and premium days. Hideout entry now honours
+`cannotenterhideout` and `enterobjecttimeoverride`; marker-only targeting checks the attacker's matching marker. Town portals,
+leaving an island and the smart-queue command are accepted. `movefreely` is exposed as the client-side cheat state the data
+declares. `JOIN_SMART_CLUSTER_QUEUE` does not create a cross-cluster queue because this server has no matchmaking queue; it
+logs that limitation and completes. These paths are covered by the self-test but still need in-client visual checks.
 
 The beam itself is driven by `LinkedToObject` (463), sent to each endpoint after its `ActiveSpellEffectsUpdate` with the partner,
 link spell, caster and `RelationShipStatus`; `LinkToObjectBroken` (464) is sent in both directions on distance, timeout or

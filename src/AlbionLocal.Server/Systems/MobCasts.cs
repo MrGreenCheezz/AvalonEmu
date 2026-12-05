@@ -473,6 +473,21 @@ public static class MobCasts
                 if (Holds(plan, c, node, c.Caster)) ChangeAggro(c, node);
                 continue;
             }
+            if (tag == "turn")
+            {
+                if (Holds(plan, c, node, c.Caster)) SpellCasts.TurnForMob(c.Caster, spell, node, i, c.Ticks);
+                continue;
+            }
+            if (tag is "killmob" or "destroybuilding" or "hideharvestable")
+            {
+                if (Holds(plan, c, node, c.Caster)) SpellCasts.AlterWorldForMob(c.Caster, c.Map, node, c.Ticks);
+                continue;
+            }
+            if (tag == "teleporttohome")
+            {
+                if (Holds(plan, c, node, c.Caster)) SpellCasts.TeleportHomeForMob(c.Caster);
+                continue;
+            }
             foreach (var unit in Targets(c, node))
             {
                 if (!Holds(plan, c, node, unit) || plan.Blocked.Contains((spell.Id, unit.Id))) continue;

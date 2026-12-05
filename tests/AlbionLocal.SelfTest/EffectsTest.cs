@@ -53,9 +53,9 @@ public static class EffectsTest
               $"effect lists: FIRESTAFFBOLT2 2, FLAMEDASH {flame.Effects.Count} (dash at 1), THROWINGBLADES {blades.Effects.Count} (areas at 1-3), ACID_BOMB without its 3 projectiles");
         var tags = Client.Spells!.EffectTags();
         var run = tags.Keys.Count(SpellCasts.Supported.Contains);
-        Check(tags.Keys.All(SpellTemplate.Registered.Contains) && SpellTemplate.Registered.Count == 131 && SpellTemplate.Timed.Count == 59 && tags.Count == 125 && run == 104
+        Check(tags.Keys.All(SpellTemplate.Registered.Contains) && SpellTemplate.Registered.Count == 131 && SpellTemplate.Timed.Count == 59 && tags.Count == 125 && run == 123
               && tags.Keys.Count(SpellCasts.NoOps.Contains) == 2,
-              $"only registered tags (131) are listed, 59 timed; the start-up report: {run} of {tags.Count} kinds run (95 before Day 3 plus carried-object/link state, lore/emote awards, exit blocks, carriable setters/drops and silver spawns), the 2 unlocks as no-ops");
+              $"only registered tags (131) are listed, 59 timed; the start-up report: {run} of {tags.Count} kinds run after Day 6, the 2 unlocks as no-ops");
         var e = Client.GameData!.Effects;
         Check(e.CcFactorPlayers == 0.7 && e.CcFactorMobs == 0.5 && e.DiminishingMax == 0.8 && e.Diminishing["stun"] == (0.3, 5) && e.Diminishing["knockback"] == (0.08, 10)
               && e.Diminishing["slow"] == (0.3, 10) && Math.Abs(e.HitPointProgression - 0.663445601) < 1e-12 && e.BaseLoad == 25,

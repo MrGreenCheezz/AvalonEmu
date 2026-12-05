@@ -1,4 +1,5 @@
 using AlbionLocal.Server.Entities;
+using AlbionLocal.Server.Game;
 using AlbionLocal.Server.Protocol;
 
 namespace AlbionLocal.Server.Systems;
@@ -21,7 +22,8 @@ public static class Premium
     public static readonly TimeSpan RefreshBefore = TimeSpan.FromDays(30);
 
     /// <summary>Whether <paramref name="p"/> is premium: the GM's switch of its session, else Premium:Mode.</summary>
-    public static bool Is(Player p) => p.PremiumOverride ?? p.World.Config.PremiumMode == PremiumMode.Free;
+    public static bool Is(Player p) =>
+        p.PremiumOverride ?? (p.World.Config.PremiumMode == PremiumMode.Free || GrantEnd(p) > DateTime.UtcNow.Ticks);
 
     /// <summary>Whether the character <paramref name="character"/> is premium: its player's state when it is online, else Premium:Mode.</summary>
     public static bool Is(World world, Guid character) =>
@@ -35,14 +37,20 @@ public static class Premium
     public static long ListDays(ServerConfig config) => config.PremiumMode == PremiumMode.Free ? (long)FreeSpan.TotalDays : 0;
 
     /// <summary>The premium end of <paramref name="p"/> (Join key 90, 286 key 1): <paramref name="now"/> + <see cref="FreeSpan"/> while premium, else 0 (left out).</summary>
-    public static long End(Player p, long now) => Is(p) ? now + FreeSpan.Ticks : 0;
+    public static long End(Player p, long now) =>
+        !Is(p) ? 0 : p.PremiumOverride is null && GrantEnd(p) > now ? GrantEnd(p) : now + FreeSpan.Ticks;
 
     /// <summary>
     /// The premium days of <paramref name="p"/> (Join key 91, 286 key 2; ctp+0x3D0): Islands:PremiumDays (31 as captured; the island merchant
     /// sells from 7 on and the season's boughtpremium rewards need more than 6) while premium or with Islands:BuyWithoutPremium (the temporary
     /// rule of both presets: no premium can be had yet), else 0 (left out: the merchant offers no purchase); whether islands are on or not.
     /// </summary>
-    public static int Days(Player p) => Is(p) || p.World.Config.IslandsBuyWithoutPremium ? p.World.Config.IslandsPremiumDays : 0;
+    public static int Days(Player p) =>
+        Is(p) || p.World.Config.IslandsBuyWithoutPremium
+            ? p.PremiumOverride is null && GrantEnd(p) > DateTime.UtcNow.Ticks
+                ? Math.Max(1, (int)Math.Ceiling((GrantEnd(p) - DateTime.UtcNow.Ticks) / (double)TimeSpan.TicksPerDay))
+                : p.World.Config.IslandsPremiumDays
+            : 0;
 
     /// <summary>The destiny board's factor on a kill's or harvest's fame (UpdateFame key 5 sources; premiumdestinyboardprogressionfactor 1.5, Premium:FameFactor), 1 without premium.</summary>
     public static double FameFactor(Player p) => Is(p) ? p.World.Config.PremiumFameFactor ?? Defaults(p.World).PremiumFameFactor : 1;
@@ -92,6 +100,20 @@ public static class Premium
         Changed(p, now);
         return true;
     }
+
+    /// <summary>Adds purchased premium days, persisted in <see cref="GoalLog.PremiumUntil"/>, and tells the client.</summary>
+    public static int GrantDays(Player p, int days, long now)
+    {
+        if (days <= 0) return 0;
+        var goals = p.Character.Goals ??= new GoalLog();
+        var start = Math.Max(now, goals.PremiumUntil);
+        goals.PremiumUntil = start + TimeSpan.FromDays(days).Ticks;
+        p.World.Saves.MarkChanged(p.Character);
+        Changed(p, now);
+        return days;
+    }
+
+    private static long GrantEnd(Player p) => p.Character.Goals?.PremiumUntil ?? 0;
 
     /// <summary>The events of a live premium change (see <see cref="Set"/>): 94, 83 and 286.</summary>
     public static void Changed(Player p, long now)

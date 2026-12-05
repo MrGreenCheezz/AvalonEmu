@@ -40,6 +40,13 @@ public sealed class DragonAreaInstance(DragonAreaBuild build)
 
     public HashSet<Guid> Entered { get; } = [];
     public Dictionary<Guid, TimeSpan> Arriving { get; } = [];
+    public Dictionary<Guid, long> Energy { get; } = [];
+    public Dictionary<Guid, int> TeleporterKeys { get; } = [];
+    public HashSet<long> RewardChests { get; } = [];
+    public List<DragonAreaExit> QuestExits { get; } = [];
+    public long BossId { get; set; }
+    public long KeyBearerId { get; set; }
+    public bool BossDefeated { get; set; }
     public TimeSpan? EmptySince { get; set; }
     public bool Closed { get; set; }
     public bool WarnedAlert { get; set; }
@@ -160,13 +167,84 @@ public sealed class DragonAreas(World world)
     {
         if (Find(map.Cluster) is { } instance)
         {
-            var exits = template.Critical.Where(m => m.Type == "dragonareareexit").Select(m => (WorldObject)new DragonAreaExit(world.ObjectIds.Next(), m, instance.Back.Cluster)).ToList();
+            var objects = new List<WorldObject>();
             if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
                 map.Difficulty = group.GetValueOrDefault(instance.Map.Level);
-            Log.Info("world", $"{instance}: {exits.Count} exit(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
-            return exits;
+            foreach (var m in template.Critical.Where(m => m.Type == "dragonareareexit"))
+            {
+                var exit = new DragonAreaExit(world.ObjectIds.Next(), m, instance.Back.Cluster);
+                objects.Add(exit);
+                if (m.Attr("type") == "MainQuestLocked") instance.QuestExits.Add(exit);
+            }
+            objects.AddRange(SpawnChests(instance, map, template));
+            Log.Info("world", $"{instance}: {objects.OfType<DragonAreaExit>().Count()} exit(s), {objects.OfType<LootChest>().Count()} chest(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
+            return objects;
         }
         return DragonAreaIds.IsInstance(map.Cluster) ? [] : Natural(map, template);
+    }
+
+    private IEnumerable<LootChest> SpawnChests(DragonAreaInstance instance, Map map, ClusterTemplate template)
+    {
+        if (!world.DungeonSettings.Chests || world.Clusters?.LootChestsIfLoaded is not { } data) yield break;
+        foreach (var point in template.LootChests.Where(p => p.Behaviour is not null))
+        {
+            var bossReward = point.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase);
+            if (world.Dungeons.MakeChest(map, point, data, bossReward ? RandomDungeons.BossLocked : (byte)6,
+                    lootTier: instance.Tier, lootFactor: map.Difficulty?.Loot ?? 1) is not { } chest) continue;
+            if (bossReward) instance.RewardChests.Add(chest.Id);
+            yield return chest;
+        }
+    }
+
+    /// <summary>
+    /// Ensures the mode's boss exists after the map's ordinary spawn points: an already spawned copy is adopted, otherwise one is
+    /// placed at the fire-drake island. Called by <see cref="MapSpawner"/> before the map takes its objects.
+    /// </summary>
+    public void EnsureBoss(Map map, ClusterTemplate template, List<WorldObject> objects)
+    {
+        if (Find(map.Cluster) is not { BossDefeated: false } instance) return;
+        var keyBearer = objects.OfType<Mob>().FirstOrDefault(m => m.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase));
+        if (keyBearer is null && world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_RD_KEEPER_FANATIC_DRAGON_SHAMAN_KEY_VETERAN_CHAMPION") is { } keyTemplate)
+        {
+            var keyPoint = template.LootChests.FirstOrDefault(p => p.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase));
+            var keyAt = keyPoint is null ? Transfers.DefaultSpawn(template) + new Vector2(10, 0) : keyPoint.Position + new Vector2(10, 8);
+            keyBearer = MobAt(map, template, keyTemplate, keyAt, "dragon-key");
+            SpawnManager.LevelBuff(map, keyBearer, world);
+            objects.Add(keyBearer);
+            Log.Info("world", $"{instance}: key bearer {keyTemplate.Name} at ({keyAt.X:0.##}, {keyAt.Y:0.##})");
+        }
+        if (keyBearer is not null) instance.KeyBearerId = keyBearer.Id;
+        var copies = objects.OfType<Mob>().Where(m => m.Template.Name == instance.Mode.BossMob).ToList();
+        if (copies.Count > 1)
+            foreach (var extra in copies.Skip(1))
+                SpawnManager.Despawn(extra, world, respawn: false);
+        if (copies.Count > 1) objects.RemoveAll(m => m is Mob { Removed: true });
+        var existing = copies.FirstOrDefault();
+        if (existing is not null)
+        {
+            instance.BossId = existing.Id;
+            Log.Info("world", $"{instance}: boss {existing.Template.Name} adopted from its spawn point");
+            return;
+        }
+        if (world.Clusters?.Mobs.Find(instance.Mode.BossMob) is not { } boss) return;
+        var point = template.LootChests.FirstOrDefault(p => p.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase));
+        var at = point is null ? Transfers.DefaultSpawn(template) : point.Position + new Vector2(0, 8);
+        var mob = MobAt(map, template, boss, at, "dragon-boss");
+        SpawnManager.LevelBuff(map, mob, world);
+        instance.BossId = mob.Id;
+        objects.Add(mob);
+        Log.Info("world", $"{instance}: boss {boss.Name} at ({at.X:0.##}, {at.Y:0.##})");
+    }
+
+    private Mob MobAt(Map map, ClusterTemplate template, MobTemplate type, Vector2 at, string slot)
+    {
+        var spawn = new MobSpawnPoint
+        {
+            Key = new SpawnKey(map.Cluster, slot, map.CustomSpawns++), Tile = "", Position = at, Direction = 180,
+            Component = new System.Xml.Linq.XElement("mobspawnpoint", new System.Xml.Linq.XAttribute("mobname", type.Name)),
+            Mob = type.Name, Template = type,
+        };
+        return new Mob(world.ObjectIds.Next(), spawn, type, Mob.FlaggingOf(type, "", template.Name), world.GameNow, world.Now) { World = world };
     }
 
     /// <summary>
@@ -517,12 +595,51 @@ public sealed class DragonAreas(World world)
     /// <summary>After JoinFinished in an instance: counted inside.</summary>
     public void Joined(Player p)
     {
+        StandingAwards.Joined(p);
         if (p.Map is not { } map || Find(map.Cluster) is not { } instance) return;
         instance.Arriving.Remove(p.Character.Id);
         instance.Entered.Add(p.Character.Id);
         instance.EmptySince = null;
+        var objective = instance.BossDefeated
+            ? "The fire drake is dead; its chest and the main exits are open."
+            : $"The fire drake {instance.Mode.BossMob} guards the central reward.";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
-            $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. The exits lead back to {instance.Back.Cluster}."));
+            $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, keys {instance.TeleporterKeys.GetValueOrDefault(p.Character.Id)}. {objective}"));
+    }
+
+    /// <summary>A dragon mob died: count energy and key mobs, and a boss opens the reward chest and main exits.</summary>
+    public void Killed(Map map, Mob mob, Player killer, IReadOnlyList<Player> credited)
+    {
+        if (Find(map.Cluster) is not { } instance) return;
+        var players = credited.Where(p => p.Map == map && !p.IsBot).Distinct().ToList();
+        if (players.Count == 0 && killer.Map == map) players.Add(killer);
+        foreach (var p in players)
+        {
+            var energy = instance.Energy.GetValueOrDefault(p.Character.Id) + Math.Max(1, mob.Template.Tier);
+            instance.Energy[p.Character.Id] = energy;
+            if (mob.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase))
+            {
+                var keys = instance.TeleporterKeys.GetValueOrDefault(p.Character.Id) + 1;
+                instance.TeleporterKeys[p.Character.Id] = keys;
+                Expeditions.Tell(p, $"Teleporter key acquired ({keys}).");
+            }
+        }
+        if (mob.Id != instance.BossId && mob.Template.Name != instance.Mode.BossMob) return;
+        if (instance.BossDefeated) return;
+        instance.BossDefeated = true;
+        foreach (var chest in map.Objects.Values.OfType<LootChest>().Where(c => instance.RewardChests.Contains(c.Id)))
+        {
+            chest.SetState(6, world.GameNow);
+            foreach (var viewer in map.ObserversOf(chest)) viewer.Session.Send(chest.Update(viewer));
+        }
+        foreach (var exit in instance.QuestExits.Where(e => e.Map == map))
+        {
+            exit.State = DragonAreaExitState.Active;
+            map.SendToObservers(exit, exit.BuildCreate(killer).First());
+        }
+        foreach (var p in map.Players.Values)
+            Expeditions.Tell(p, "The fire drake is dead: its reward chest and the main exits are open.");
+        Log.Info("world", $"{instance}: boss {mob.Template.Name} killed; reward chests and main exits opened");
     }
 
     /// <summary>.dragon list: the live instances.</summary>
@@ -531,6 +648,8 @@ public sealed class DragonAreas(World world)
         var now = world.Clock.Now;
         foreach (var i in _instances.Values)
             yield return string.Create(CultureInfo.InvariantCulture,
-                $"  {i.Id} {i.Mode.Name} {i.Map.Id} T{i.Tier}: {world.Maps.Find(i.Id)?.Players.Count ?? 0} inside, {i.Entered.Count} entered, shuts down in {Math.Max(0, (i.ShutdownAt - now).TotalMinutes):0} min, back to {i.Back.Cluster}");
+                $"  {i.Id} {i.Mode.Name} {i.Map.Id} T{i.Tier}: {world.Maps.Find(i.Id)?.Players.Count ?? 0} inside, {i.Entered.Count} entered, "
+                + $"{(i.BossDefeated ? "boss dead" : "boss alive")}, key bearer {i.KeyBearerId}, energy {i.Energy.Values.DefaultIfEmpty().Sum()}, keys {i.TeleporterKeys.Values.DefaultIfEmpty().Sum()}, "
+                + $"shuts down in {Math.Max(0, (i.ShutdownAt - now).TotalMinutes):0} min, back to {i.Back.Cluster}");
     }
 }

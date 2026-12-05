@@ -289,6 +289,39 @@ public static class SpellMovement
     }
 
     /// <summary>
+    /// The victim half of a drag (kind 6, DragVictim): a straight forced path to <paramref name="to"/>, stopped by the walls. The
+    /// caster's own drag is represented by the client animation; the server moves the hostile players who were caught.
+    /// </summary>
+    public static void DragVictim(World world, IUnit unit, Vector2 to, float speed, short spell, int index, long start, double seconds)
+    {
+        if (unit.Map is not { } map || speed <= 0 || seconds <= 0) return;
+        var from = PositionOf(unit, start);
+        to = Stopped(world, map, from, to);
+        if (Vector2.DistanceSquared(from, to) < 0.0001f) return;
+        var end = start + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
+        Start(world, unit, new ForcedMove(6, start, end, from, to, speed, spell, (byte)index), unit.Id, null);
+    }
+
+    /// <summary>A boss turn: ForcedMovement kind 7 and the mob's new standing/during-move facing.</summary>
+    public static void Turn(Mob mob, float degrees, double seconds, short spell, int index, long start)
+    {
+        if (mob.Map is not { } map) return;
+        var facing = (float)TileMath.Mod360(mob.Direction + degrees);
+        var here = mob.Position;
+        var end = start + (long)Math.Round(Math.Max(0.05, seconds) * 1000) * TimeSpan.TicksPerMillisecond;
+        mob.Motion.Stop(facing, force: true);
+        mob.SendAround(new ForcedMovementEvent
+        {
+            ddn = mob.Id, ca3 = 7, ca4 = start, ca5 = end, ca6 = 0, ca7 = [here.X, here.Y, here.X, here.Y],
+            ca9 = spell, cba = (byte)index, cbb = mob.Id,
+        });
+        SpellCasts.At(mob.World!, map, end, () =>
+        {
+            if (!mob.Removed) mob.Motion.Stop(facing, force: true);
+        });
+    }
+
+    /// <summary>
     /// A module's forced move of <paramref name="unit"/> (docs/modules/README.md "Actions"): kind 0 dash, 1 teleport, 2 knockback, 4 pull to
     /// <paramref name="to"/> at <paramref name="speed"/> from now, stopped by the walls (<see cref="Stopped"/>), sent as ForcedMovement with
     /// spell -1. A mob immune to forced movement is not knocked back or pulled. False when there is nowhere to go.

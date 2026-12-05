@@ -697,6 +697,7 @@ public static class Combat
         // PVE-DESIGN step 11: the journal's killmob missions, the bounties and a boss's season bonus, for the killer and its fame group;
         // a world boss's for every contributor too (its looters: in an open-world fight most of them are not in the killer's party).
         IReadOnlyList<Player> credited = bossLooters is null ? group : [.. group.Union(bossLooters)];
+        world.DragonAreas.Killed(map, mob, killer, credited);
         AlbionJournal.Killed(map, killer, mob, credited);
         TutorialJourney.MobKilled(killer, mob);
         world.Bounties.Killed(map, killer, mob, credited);

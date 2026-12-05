@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-06 — Day 6 complete spell coverage and the Ancient Lands loop
+
+- **Spell coverage**: the start-up report now covers all **125 of 125** effect kinds: **123 run** and the two account unlock
+  effects remain explicit no-ops. The last batch adds hostile-player drag, dragon turns, standings, Conqueror objectives,
+  premium days, hideout entry guards and channel overrides, amplified zerg state, spell markers and marker-only targeting,
+  summon repositioning, building/harvestable cleanup, killmob, teleport-home, town portals, leaving an island and the smart
+  cluster queue entry command.
+- **Marker and hideout rules**: `targetableonlyfrommarker` now consults the attacker's matching marker. A live
+  `cannotenterhideout` blocks the surface entry, while `enterobjecttimeoverride type="hideout"` replaces the normal 4 s
+  `enterchanneltime`.
+- **Progress effects**: smuggler and dragon standing award correctly as fixed-point standing, `triggerpvpchallenge` feeds
+  the Conqueror's Challenge, and the three-day premium item now stores its expiry in the character's existing goals JSON.
+- **Dragon areas, first complete loop**: an instance now spawns its 45 active chest points, ensures the mode's fire-drake boss,
+  tracks party dragon energy and teleporter keys from kills, unlocks the fire-drake reward and the eight main-quest exits on
+  the boss kill, and supports opening that reward through the existing loot-chest protocol. The always-active exit remains
+  available as the emergency way out.
+- The regression covers the boss/reward/exit sequence in the real `DRAGON_001` instance, all effect rows, marker targeting,
+  hideout guards, standing and premium awards, forced movement, dragon turn and teleport-home.
+- Still not modelled: the official DragonArea quest packets (687-691), the client's Dragon Energy/runestone protocol
+  (697/698), interactive `teleporternode` routing and the official party-binding packet. The first loop uses server-side
+  energy/key progress and existing chest/exit events instead.
+
 ## 2026-12-06 — Auto-attack range at request time
 
 - **Client/server edge margin**: `AttackStart` now measures both units at the request timestamp instead of their positions after

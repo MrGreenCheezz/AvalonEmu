@@ -1062,6 +1062,9 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         using (var standing = Command("INSERT OR REPLACE INTO character_standings (character, type, standing) VALUES ($id, 1, $standing)", tx,
                    ("$id", c.Id.ToString()), ("$standing", c.SmugglerStanding)))
             standing.ExecuteNonQuery();
+        using (var standing = Command("INSERT OR REPLACE INTO character_standings (character, type, standing) VALUES ($id, 3, $standing)", tx,
+                   ("$id", c.Id.ToString()), ("$standing", c.DragonStanding)))
+            standing.ExecuteNonQuery();
         if (c.Progression is not { } progression) return;
         using var put = Command("INSERT INTO progression (character, completed, levels, progress, tracked) VALUES ($id, $completed, $levels, $progress, $tracked)", tx,
             ("$id", c.Id.ToString()), ("$completed", JsonSerializer.Serialize(progression.Completed)),
@@ -1233,7 +1236,11 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         using (var standings = Command("SELECT type, standing FROM character_standings WHERE character = $id", null, ("$id", c.Id.ToString())))
         using (var r = standings.ExecuteReader())
             while (r.Read())
-                if (r.GetInt32(0) == Systems.Smugglers.StandingType) c.SmugglerStanding = r.GetInt64(1);
+                switch (r.GetInt32(0))
+                {
+                    case Systems.Smugglers.StandingType: c.SmugglerStanding = r.GetInt64(1); break;
+                    case 3: c.DragonStanding = r.GetInt64(1); break;
+                }
         using (var select = Command("""
                    SELECT location, tab, slot, uniquename, count, quality, durability, active, passive, fame, soul
                    FROM bank_items WHERE character = $id ORDER BY location, tab, slot
