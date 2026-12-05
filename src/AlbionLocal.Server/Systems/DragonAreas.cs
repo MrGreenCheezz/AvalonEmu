@@ -44,6 +44,8 @@ public sealed class DragonAreaInstance(DragonAreaBuild build)
     public Dictionary<Guid, int> TeleporterKeys { get; } = [];
     public HashSet<long> RewardChests { get; } = [];
     public List<DragonAreaExit> QuestExits { get; } = [];
+    public List<DragonAreaTeleporterNode> Teleporters { get; } = [];
+    public Dictionary<string, bool> TeleporterConnections { get; } = new(StringComparer.Ordinal);
     public long BossId { get; set; }
     public long KeyBearerId { get; set; }
     public bool BossDefeated { get; set; }
@@ -196,11 +198,35 @@ public sealed class DragonAreas(World world)
                 objects.Add(exit);
                 if (m.Attr("type") == "MainQuestLocked") instance.QuestExits.Add(exit);
             }
+            objects.AddRange(SpawnTeleporters(instance, template));
             objects.AddRange(SpawnChests(instance, map, template));
-            Log.Info("world", $"{instance}: {objects.OfType<DragonAreaExit>().Count()} exit(s), {objects.OfType<LootChest>().Count()} chest(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
+            Log.Info("world", $"{instance}: {objects.OfType<DragonAreaExit>().Count()} exit(s), "
+                + $"{objects.OfType<DragonAreaTeleporterNode>().Count()} teleporter node(s) on {instance.TeleporterConnections.Count} connection(s), "
+                + $"{objects.OfType<LootChest>().Count()} chest(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
             return objects;
         }
         return DragonAreaIds.IsInstance(map.Cluster) ? [] : Natural(map, template);
+    }
+
+    /// <summary>
+    /// The island-to-island teleporters of the generated layout. Every connection starts active so the Ancient Lands'
+    /// basic traversal loop is usable; keys still count from the key bearer, and an inactive connection can be re-enabled
+    /// with one by <see cref="FunctionUsed"/>.
+    /// </summary>
+    private IEnumerable<DragonAreaTeleporterNode> SpawnTeleporters(DragonAreaInstance instance, ClusterTemplate template)
+    {
+        foreach (var member in template.Critical.Where(m => m.Type == "teleporternode"))
+        {
+            var node = new DragonAreaTeleporterNode(world.ObjectIds.Next(), member);
+            if (node.ConnectionId.Length == 0)
+            {
+                Log.Warn("world", $"{instance}: teleporter {member.Path} has no teleporterconnectionid, left out");
+                continue;
+            }
+            instance.Teleporters.Add(node);
+            instance.TeleporterConnections.TryAdd(node.ConnectionId, true);
+            yield return node;
+        }
     }
 
     private IEnumerable<LootChest> SpawnChests(DragonAreaInstance instance, Map map, ClusterTemplate template)
@@ -635,6 +661,104 @@ public sealed class DragonAreas(World world)
             : $"The fire drake {instance.Mode.BossMob} guards the central reward.";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
             $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, keys {instance.TeleporterKeys.GetValueOrDefault(p.Character.Id)}. {objective}"));
+        TellTeleporterConnections(p, instance);
+    }
+
+    /// <summary>The 679 full table the client keeps for its teleporter labels and interaction checks.</summary>
+    private void TellTeleporterConnections(Player p, DragonAreaInstance instance)
+    {
+        var ids = instance.TeleporterConnections.Keys.OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        p.Session.Send(new TeleporterConnectionsFullStateUpdateEvent
+        {
+            eed = ids,
+            eee = [.. ids.Select(id => (byte)(instance.TeleporterConnections[id] ? 0 : 1))],
+            eef = [.. ids.Select(_ => world.GameNow)],
+        });
+    }
+
+    /// <summary>
+    /// UseFunction 68/69/70 inside an Ancient Lands instance. The request names no object, so the nearest node's
+    /// keyinteractionpos decides the endpoint. 68 travels to the other endpoint of the same connection; 69 activates an
+    /// inactive connection with one carried teleporter key; 70 deactivates it.
+    /// </summary>
+    public bool FunctionUsed(Player p, int function)
+    {
+        if (function is not (68 or 69 or 70) || p.Map is not { } map || Find(map.Cluster) is not { } instance) return false;
+        var node = instance.Teleporters
+            .Where(n => n.Map == map)
+            .MinBy(n => Vector2.Distance(n.KeyInteractionPosition, p.PositionAt(DateTime.UtcNow)));
+        if (node is null || Vector2.Distance(node.KeyInteractionPosition, p.PositionAt(DateTime.UtcNow)) > 12)
+        {
+            Expeditions.Tell(p, "Move closer to the dragon teleporter.");
+            return true;
+        }
+        if (!instance.TeleporterConnections.TryGetValue(node.ConnectionId, out var active))
+        {
+            Expeditions.Tell(p, "This dragon teleporter has no valid connection.");
+            return true;
+        }
+        if (function == 68)
+        {
+            if (!active)
+            {
+                Expeditions.Tell(p, "This dragon teleporter is inactive.");
+                return true;
+            }
+            var destination = instance.Teleporters
+                .Where(n => n != node && n.ConnectionId == node.ConnectionId)
+                .MinBy(n => Vector2.Distance(n.SpawnPosition, node.SpawnPosition));
+            if (destination is null)
+            {
+                Expeditions.Tell(p, "This dragon teleporter has no paired destination.");
+                return true;
+            }
+            p.Session.Relocate(destination.SpawnPosition, destination.Direction);
+            Expeditions.Tell(p, $"Dragon teleporter: {node.GroupId} -> {destination.GroupId}.");
+            Log.Info("world", $"'{p.Character.Name}' uses dragon teleporter {node.ConnectionId}: {node.GroupId} -> {destination.GroupId}");
+            return true;
+        }
+        if (function == 69)
+        {
+            if (active)
+            {
+                Expeditions.Tell(p, "This dragon teleporter connection is already active.");
+                return true;
+            }
+            var keys = instance.TeleporterKeys.GetValueOrDefault(p.Character.Id);
+            if (keys <= 0)
+            {
+                Expeditions.Tell(p, "You need a teleporter key to activate this dragon teleporter.");
+                return true;
+            }
+            instance.TeleporterKeys[p.Character.Id] = keys - 1;
+            SetTeleporterConnection(p, instance, node.ConnectionId, true);
+            Expeditions.Tell(p, $"Dragon teleporter activated; teleporter keys left: {keys - 1}.");
+            Log.Info("world", $"'{p.Character.Name}' activates dragon teleporter {node.ConnectionId}; keys {keys} -> {keys - 1}");
+            return true;
+        }
+
+        SetTeleporterConnection(p, instance, node.ConnectionId, false);
+        Expeditions.Tell(p, "Dragon teleporter connection deactivated.");
+        Log.Info("world", $"'{p.Character.Name}' deactivates dragon teleporter {node.ConnectionId}");
+        return true;
+    }
+
+    private void SetTeleporterConnection(Player p, DragonAreaInstance instance, string connection, bool active)
+    {
+        if (!instance.TeleporterConnections.ContainsKey(connection)) return;
+        instance.TeleporterConnections[connection] = active;
+        foreach (var node in instance.Teleporters.Where(n => n.ConnectionId == connection))
+        {
+            node.State = active ? DragonAreaTeleporterState.Active : DragonAreaTeleporterState.Inactive;
+            p.Map?.SendToObservers(node, node.Changed());
+            p.Session.Send(node.Changed());
+        }
+        p.Session.Send(new TeleporterConnectionStateChangedEvent
+        {
+            eeg = connection,
+            eeh = active ? (byte)0 : (byte)1,
+            eei = world.GameNow,
+        });
     }
 
     /// <summary>A dragon mob died: count energy and key mobs, and a boss opens the reward chest and main exits.</summary>

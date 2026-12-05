@@ -92,8 +92,12 @@ public static class DragonAreaTest
               $"a88: type 4, the name, tail {{k mode, l map, n 0, m default}}, preset Dragon, DRAGON_001 + 28 slot templates (drake islands on DRAKE_ISLAND), one rolled layer each ({bytes.Length} bytes)");
         var template = Store.FromLayout(layout);
         var exits = template.Critical.Where(m => m.Type == "dragonareareexit").ToList();
-        Check(template.Problems.Count == 0 && exits.Count == 9 && template.MobSpawnPoints.Count > 30,
-              $"its cluster: {exits.Count} dragonareareexit members (Layer_01's and the unlayered), {template.MobSpawnPoints.Count} mob spawn points, problems: {string.Join("; ", template.Problems.Take(2))}");
+        var teleporters = template.Critical.Where(m => m.Type == "teleporternode")
+            .GroupBy(m => m.Attr("teleporterconnectionid") ?? "", StringComparer.Ordinal).ToList();
+        Check(template.Problems.Count == 0 && exits.Count == 9 && template.MobSpawnPoints.Count > 30
+              && teleporters.Count == 60 && teleporters.All(g => g.Key.Length > 0 && g.Count() == 2),
+              $"its cluster: {exits.Count} dragonareareexit members, {teleporters.Sum(g => g.Count())} teleporter nodes on {teleporters.Count} two-ended connections, "
+              + $"{template.MobSpawnPoints.Count} mob spawn points, problems: {string.Join("; ", template.Problems.Take(2))}");
     }
 
     private static void Enter()
@@ -139,15 +143,28 @@ public static class DragonAreaTest
         var exits = Of(peer2, EventCodes.NewDragonAreaExit);
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
         var chests = inside.Objects.Values.OfType<LootChest>().ToList();
+        var teleporters = inside.Objects.Values.OfType<DragonAreaTeleporterNode>().ToList();
         var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
         var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
+        var teleporterState = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).LastOrDefault();
         Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
               && chests.Count >= 40 && boss?.Template.Name == instance.Mode.BossMob && sameBoss == 1 && keyBearer?.Template.Name.Contains("KEY") == true
-              && reward?.LockState == RandomDungeons.BossLocked
+              && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
+              && teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
+              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 0)
               && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
-              $"the Join in the instance: {exits.Count} exit(s), {mobs} mobs, {chests.Count} chest(s), boss {boss?.Template.Name} x{sameBoss}, key {keyBearer?.Template.Name}, locked reward {reward?.Id} (695 key 2)");
+              $"the Join in the instance: {exits.Count} exit(s), {teleporters.Count} teleporter node(s), {mobs} mobs, {chests.Count} chest(s), "
+              + $"boss {boss?.Template.Name} x{sameBoss}, key {keyBearer?.Template.Name}, locked reward {reward?.Id} (695 key 2)");
+
+        var source = teleporters[0];
+        var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
+        MistsTest.Move(world, s2, source.KeyInteractionPosition);
+        lock (world.Sync) s2.OnRequest(Request(new UseFunctionRequest { aia = 68 }, 5), encrypted: false);
+        var arrived = s2.Player!.PositionAt(DateTime.UtcNow);
+        Check(Vector2.Distance(arrived, destination.SpawnPosition) < 2,
+              $"UseDragonTeleporter 68: {source.GroupId} -> {destination.GroupId}, arrival {arrived} (expected {destination.SpawnPosition})");
 
         lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
         Check(instance.TeleporterKeys.GetValueOrDefault(hero.Id) == 1, "the key bearer adds a teleporter key");

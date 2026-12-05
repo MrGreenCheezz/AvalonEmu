@@ -1,3 +1,4 @@
+using System.Numerics;
 using AlbionLocal.Server.Data;
 using AlbionLocal.Server.Protocol;
 
@@ -100,5 +101,76 @@ public sealed class DragonAreaExit(long id, CriticalMember spawn, string target)
             ed3 = Target,         // [2] the target cluster (world.xml id)
             ed4 = (byte)State,    // [3]
         };
+    }
+}
+
+/// <summary>TeleporterState: Active, Inactive, Broken.</summary>
+public enum DragonAreaTeleporterState : byte
+{
+    Active = 0,
+    Inactive = 1,
+    Broken = 2,
+}
+
+/// <summary>
+/// A teleporter node of a dragon area template (NewTeleporterNode 677, a3z -> dfl). Every island-to-island
+/// connection has two nodes sharing <see cref="ConnectionId"/>; the node's spawnpos is where a player arrives after
+/// travelling through the paired node. The event's two booleans are the pedestal flag and whether key data is present;
+/// eeb/eec carry that key's item type and rarity, both zero for a connection without an inserted key.
+/// </summary>
+public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : WorldObject(id, spawn)
+{
+    public CriticalMember Member { get; } = spawn;
+
+    /// <summary>The connection shared by the two endpoints, e.g. ISLAND_01_ISLAND_02.</summary>
+    public string ConnectionId => Member.Attr("teleporterconnectionid") ?? "";
+
+    /// <summary>The island this endpoint belongs to; informational (the connection id pairs the endpoints).</summary>
+    public string GroupId => Member.Attr("groupid") ?? "";
+
+    public DragonAreaTeleporterState State { get; set; } = DragonAreaTeleporterState.Active;
+
+    /// <summary>Where a player arrives from the other endpoint: the tile plus its rotated spawnpos.</summary>
+    public Vector2 SpawnPosition => GlobalOffset("spawnpos");
+
+    /// <summary>Where a player interacts with the pedestal: the tile plus its rotated keyinteractionpos.</summary>
+    public Vector2 KeyInteractionPosition => GlobalOffset("keyinteractionpos");
+
+    public override string Kind => "dragon area teleporter";
+    public override string TypeName => ConnectionId;
+    public override bool LeaveOnRange => false;
+
+    private Vector2 GlobalOffset(string attribute)
+    {
+        var local = Data.TileMath.V2(Member.Attr(attribute)) ?? Vector2.Zero;
+        var (x, z) = Data.TileMath.Rotate(local.X, local.Y, Direction);
+        return Position + new Vector2((float)x, (float)z);
+    }
+
+    public NewTeleporterNodeEvent Event() => new()
+    {
+        ed5 = Id,                                      // [0]
+        ed6 = Position,                                // [1]
+        ed7 = Direction,                               // [2]
+        ed8 = (byte)State,                             // [3]
+        ed9 = true,                                    // [4] pedestal
+        eea = false,                                   // [5] no key data carried by the event
+        eeb = 0,                                       // [6]
+        eec = 0,                                       // [7]
+    };
+
+    public TeleporterNodeStateChangedEvent Changed() => new()
+    {
+        ddn = Id,
+        eej = (byte)State,
+        eek = true,
+        eel = false,
+        eem = 0,
+        een = 0,
+    };
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return Event();
     }
 }
