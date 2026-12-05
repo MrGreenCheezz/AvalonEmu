@@ -103,6 +103,7 @@ public static class Knockdown
         //    A spell with persistsafterknockdown="true" stays (the food buffs, stageD consumables SPEC §4.2).
         var keep = dead ? "persistsafterdeath" : "persistsafterknockdown"; // E3: a death ends OUTLAW (persistsafterdeath false)
         var hadEffects = SpellEffects.Remove(world, p, s => !s.Subs.Any(sub => SpellTemplate.Bool(sub.Node, keep))) | togglesOff;
+        SpellEffects.SyncTransformation(world, p);
         p.Effects.Forced = null;
         Consumables.Abort(p, "knocked down");
         if (hadEffects)

@@ -463,6 +463,7 @@ public static class Combat
             target.SendToObservers(e);
             world.Modules.HealthChanged(target, health, left, attacker.Id, spell, origin); // Units.OnHealthChange
             DeathRecaps.Hit(target, attacker, spell, origin, -damage, ticks); // stageP: the death recap's mob rows
+            if (damage > 0) SoulLinks.DamageTaken(target, damage, type, origin, ticks);
         }
         if (reflectable) SpellEffects.Reflect(target, attacker, raw, ticks); // reflectdamageactive (batch 2); not a reflectdamage="never" hit
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks); // gainenergyondamage (batch 3), a hit on a shield too
@@ -504,7 +505,7 @@ public static class Combat
     /// Nothing on a knocked-down player (it gets up by itself, SPEC §5e.2). An over-time tick is not rounded (stageD consumables
     /// SPEC §8.1, as the captured over-time energy 18.126; a heal potion's 0.013 × max), a direct heal is.
     /// </summary>
-    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks)
+    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks, bool linked = false)
     {
         if (target.Map is null || target.Combat.Down is not null || SpellEffects.CannotBeHealed(target, ticks)) return;
         if (target.World.Modules.BeforeHeal(caster, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
@@ -516,6 +517,7 @@ public static class Combat
         target.SendToObservers(e);
         target.World.Modules.HealthChanged(target, before, after, caster.Id, spell, origin); // Units.OnHealthChange
         DeathRecaps.Hit(target, caster, spell, origin, after - before, ticks); // stageP: heals in the death recap
+        if (!linked && after > before) SoulLinks.HealReceived(target, after - before, ticks);
         if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, after - before);
     }
 

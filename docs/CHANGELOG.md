@@ -1,5 +1,92 @@
 # Changelog
 
+## 2026-12-05 — Day 5 SOUL_LINK transfers
+
+- **Two-target link**: the first `SOUL_LINK` cast leaves one end for the client's 8 s `unconnectedtimeout`; the
+  `SOUL_LINK_MULTISPELL2` cast connects it to the second target and starts the 5 s `connectiontime`. The pair breaks beyond
+  `maxlinkedtargetsdistance` (15 m).
+- **Allies**: 50% of damage received by one end is copied to the other, and 75% of healing received is copied.
+- **Ally and enemy**: 10% of the ally's damage received is copied to the enemy, and 50% of the enemy's healing received is
+  copied to the ally.
+- **Enemies**: 50% of damage received after the source's own mitigation is dealt to the other enemy as true damage, bypassing
+  resilience and the second target's resistances.
+- Transfers use the amount that actually changed health, respect the destination's damage shields and health floor, and do not
+  recursively propagate through another link. The rules come from the client's `@SPELLS_SOUL_LINK_V2_DESC` localization and
+  the two `link` nodes, rather than being guessed from the effect tag.
+- The self-test covers a connection after 6 s of waiting, ally/ally damage and healing, mixed ally/enemy damage and healing,
+  enemy/enemy true damage, the 5 s expiry with both entries pruned, and a break beyond 15 m.
+
+## 2026-12-05 — Day 4 stability diagnostics and lock fixes
+
+- **Watchdog false alarms**: the activity fields used by the watchdog could be read across a tick/request transition, pairing the
+  old holder with the new start timestamp. That made a one-second watchdog pass report lock times of days and a world tick that had
+  not stopped. Updates and reads now take one short gate, and a concurrent stress test checks 100,000 transitions for mixed states.
+- **Slow-tick attribution**: the former `instances` bucket is split into expedition instances, shrines and smuggling, hellgate
+  instances, portal/arena instances, roads and mists, and hunts/market. A slow tick also reports allocations, gen-0/1/2 collections
+  and GC pause time during that tick, so a GC pause is no longer mistaken for world logic.
+- **Save backlog**: `.tick` now shows dirty, queued and retrying characters, writer attempts/failures, the last batch size and its
+  write time. A writer attempt over 250 ms is logged. Character snapshots are still taken under the world lock, but SQLite writes
+  remain on the dedicated writer thread.
+- **SQLite lock handling**: a self-test holds a second connection's write lock for 250 ms and verifies that a save waits and then
+  commits after the lock clears. The default provider timeout is sufficient, so Day 4 does not change `busy_timeout`, WAL or the
+  synchronous setting.
+- **Localized module diagnostics**: a non-`coreAccess` module that references `AlbionLocal.Server` now gets the actionable
+  `"coreAccess": true` hint under localized .NET SDK output as well as English.
+- The four-bot benchmark remains at 2.14 ms average over 1,200 ticks. Its 54.2 ms peak is the one-time `roads and mists` build at
+  startup rather than recurring steady-state work.
+- **Deferred to the next combat batch**: applying SOUL_LINK's damage and healing transfer factors. The visible link state and beam
+  are implemented, but redistribution needs explicit accounting, ordering and prevention rules and is not part of this stability
+  change.
+
+## 2026-12-05 — Day 3 carried effects and link state
+
+- **Spell coverage**: the start-up report rises from 95 to **104 of 125** effect kinds and the unsupported nodes fall from
+  146 to **36**. `addvanityconsumablecharges` and `claimloresnippet` were already implemented by the victory-emote and Lore
+  systems; they are now registered as running instead of being reported as missing.
+- **Carried objects**: `playertracking` and `storage` are now active, timed-zero entries on a carry buff, so the client can
+  identify the carried object. `dropcarriableobject` drops what the caster carries at its last position, and
+  `setcarriable` takes a `carriables.xml` type and rarity through the existing `Carriables` system.
+- **Links**: `link` entries are now active for their `connectiontime`; SOUL_LINK and the linked weapon spells therefore
+  expose their state and beam VFX to the client. Damage/healing transfer factors are not applied by the server yet.
+- **Exit locks**: `cannotuseexit` is listed on the client and enforced by `ChangeCluster` with
+  `RcOpChangeCluster 1671`, respecting `onlyinclustertype` for hideout and smuggler-den spawn buffs.
+- **Decorative silver**: `silverspawn` creates the vanity armours' configured piles (for example 3 × 4000 silver) without
+  touching the player's purse.
+- The remaining 19 unsupported kinds are the larger map and boss mechanics: `drag`, `turn`, `killmob`, `destroybuilding`,
+  `hideharvestable`, `teleporttohome`, town portals and marker targeting, plus standings/premium and hideout restrictions.
+
+## 2026-12-05 — Day 2 client event fixes
+
+- **Camp quests in the tracker**: `LocalQuestStarted` (540) now carries the localized quest title in field 2 and a
+  non-null mission-variable dictionary in field 4. Before, both were absent, so the client's
+  `LocalQuestTrackerHudGui.UpdateQuest` threw `NullReferenceException` on quest start, area active/inactive and progress
+  updates. The title comes from `localquests.bin`; the current camp quests use `{}` because they need no extra variables.
+- **Random and fixed dungeon entrances with the same name**: `randomdungeons.bin` defines names such as `T4_HERETIC` in
+  both `RandomExits` and `FixedExits`. The loader previously kept only the fixed definition, so a random marker sent the
+  fixed-exit flag (324 keys 5 and 10) and the client tried to read a missing `randomdungeonfixedexit` component. The two
+  tables are now kept separately: random distribution uses `RandomExits`, fixed road markers use `FixedExits`, and the
+  combined lookup gives `RandomExit` precedence.
+- The self-test covers the complete camp quest event, the duplicate `T4_HERETIC` definitions and a random marker carrying
+  that shared name. Compilation and the dungeon/world-chest regression groups pass.
+
+## 2026-12-05 — Shapeshift forms reach the client
+
+- **Shapeshifter transformations**: the server listed the shapeshift buff but never sent the client events that change
+  the character model. It now sends `Transformation` (547) when a form starts or changes and `TransformationEnd` (548)
+  when the form ends, including explicit return to human, timeout and knockdown. A player who comes into view while
+  another player is already transformed receives the current form as well.
+- The event id is the client definition id shared with `characters.bin`, not a spell, item or entity id. In this build
+  the two Character definitions occupy ids 0 and 1, so PANTHER is 2 and BEAR is 4. The server derives that offset from
+  the client data and takes the transformation slot from the equipment that granted the cast.
+- Transformation abilities now resolve their Q/W/E/armor/head/shoes spells from the active form instead of looking for
+  them in ordinary equipment slots. This fixes `PANTHER_CLAWS` (slot 15) and the return-to-human spell (slot 17) being
+  refused as `NotInSlot`.
+- Shapeshifter Q/W hit events now create `SHAPE_FEROCITY_STACK`, and transformation slot 17 is normalized to the
+  passive's ordinary `offhandormainhand3` slot. Pre-transform stacks therefore apply the transformation's health bonus
+  instead of remaining cosmetic.
+- The self-test covers PANTHER, BEAR, return to human, timeout, knockdown and late-observer synchronization. This is
+  built from the local client's protocol and still needs a final in-client appearance check.
+
 ## 2026-11-17 (night) — The Abyssal Depths, lore snippets, the official feature switches, gold for play
 
 Four follow-ups to the batch below. The world server now handles 348 operations; the database schema stays at v53. **None of this is checked in the game client yet.** The Abyssal Depths and the lore snippets are built from the client's code and game data alone, without a capture of the official server; each system's part of [REFERENCE.md](REFERENCE.md) says what is inferred and what is not done.

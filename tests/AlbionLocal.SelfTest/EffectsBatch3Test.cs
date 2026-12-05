@@ -22,10 +22,13 @@ public static class EffectsBatch3Test
     public static IEnumerable<(string, Action)> All =>
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
-        ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
+        ("effects batch 3: PANTHER and BEAR send 547/548, a late observer gets the active form, explicit end and timeout; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
+        ("effects batch 3: shapeshifter Q/W on-hit events add SHAPE_FEROCITY_STACK; the E-slot passive carries the stacks into the transformation health bonus", ShapeshifterFerocity),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
+        ("day 3: playertracking/storage/link list as active, carriables drop/set, decorative silver, lore and emote awards registered, cannotuseexit blocks 1671", Day3Effects),
+        ("day 5: SOUL_LINK waits 8 s for its second target, then copies damage/healing by ally/enemy pair, true damage and distance/timeout breaks", SoulLinkTransfers),
     ];
 
     private static void StoredTargets()
@@ -56,7 +59,217 @@ public static class EffectsBatch3Test
               $"AFTER_IMAGE_RETURN at the stored point: back home from {away:0.#} m ({Vector2.Distance(me.PositionAt(DateTime.UtcNow), home):0.##} m off), removestoredtargets ({me.Combat.Stored.Count} left)");
     }
 
+    private static void Day3Effects()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = arena.Join("Carrier", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        Check(SpellCasts.Supported.IsSupersetOf(["playertracking", "storage", "link", "addvanityconsumablecharges", "claimloresnippet", "cannotuseexit",
+                  "dropcarriableobject", "setcarriable", "silverspawn"]),
+              "day 3's nine tags are registered as running effects");
+
+        var crate = world.Smugglers.Data?.Carriable(SmugglerData.Crate) ?? throw new Exception("carriables.xml has no smugglers crate");
+        lock (world.Sync) Check(world.Carriables.Take(me, crate, 0), "the carrier takes a T0 smugglers crate");
+        var carry = me.Effects.Spells.Single(s => s.Spell.Name == crate.Rarities[0].CarryBuff);
+        var carryUpdate = SpellEffects.Update(me.Id, [carry], world.GameNow);
+        bool Bit(ActiveSpell spell, SubEffect sub, ActiveSpellEffectsUpdateEvent update)
+        {
+            var group = spell.Subs.Take(sub.Index).Count();
+            return update.bry is { } bytes && (bytes[group * 3 / 8] & (1 << group * 3 % 8)) != 0;
+        }
+        Check(carry.Subs.Where(s => s.Tag is "playertracking" or "storage").All(s => s.Active && s.DurationMs == 0 && Bit(carry, s, carryUpdate)),
+              "the carry buff lists playertracking and storage as active until removed");
+
+        var drop = T("DROP_POWER_CRYSTAL");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, drop, null, world), drop);
+        var dropped = map.Objects.Values.OfType<CarriableDrop>().Single();
+        Check(world.Carriables.Of(me) is null && dropped.Type == crate && Vector2.Distance(dropped.Position, SpellMovement.PositionOf(me, world.GameNow)) < 0.2f,
+              "dropcarriableobject releases the carry buff and leaves the crate at the carrier");
+
+        var set = T("TEST_SET_CARRIABLE");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, set, null, world), set);
+        Check(world.Carriables.Of(me)?.Type.Name == "HELL_DUNGEON_SOUL", "setcarriable takes the spell's HELL_DUNGEON_SOUL type");
+
+        var wealth = T("VANITY_ARMOR_VERY_WEALTHY_NOBLE_SPELL");
+        var silverBefore = map.Objects.Values.OfType<SilverPile>().Count();
+        var silverAt = arena.Stand + new Vector2(3, 0);
+        lock (world.Sync) SpellCasts.Execute(new SpellCasts.SpellContext(me, map, wealth, 4, 100, null, silverAt, world.GameNow), wealth);
+        var silver = map.Objects.Values.OfType<SilverPile>().Skip(silverBefore).ToList();
+        Check(silver.Count == 3 && silver.All(p => p.Amount == 4000 && p.SourceKind == SilverPile.FromPlayer),
+              "silverspawn makes the spell's three piles of 4000 without touching the purse");
+
+        var link = T("SOUL_LINK");
+        lock (world.Sync)
+        {
+            var planned = link.Effects.Select((node, i) => SpellEffects.Make(world, me, 100, 100, node, i, me, world.GameNow)).ToArray();
+            SpellEffects.Apply(world, me, link, me.Id, 100, 100, world.GameNow, planned);
+        }
+        var linked = me.Effects.Find(link.Id, me.Id);
+        var linkUpdate = linked is null ? null : SpellEffects.Update(me.Id, [linked], world.GameNow);
+        Check(linked is not null && linkUpdate is not null && linked.LinkPartner is null
+              && linked.Subs.Where(s => s.Tag == "link").All(s => s is { Active: true, DurationMs: 8000 } && Bit(linked, s, linkUpdate)),
+              $"SOUL_LINK's first end waits 8 s for a partner and is listed by the client (got "
+              + $"{string.Join(", ", linked?.Subs.Select(s => $"{s.Tag}:{s.Active}:{s.DurationMs}") ?? [])})");
+
+        var noExit = T("TEST_CANNOTUSEEXIT");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, noExit, null, world), noExit);
+        var exit = map.Objects.Values.OfType<Exit>().First();
+        lock (world.Sync) me.Teleport(exit.Position, exit.Direction, DateTime.UtcNow);
+        var responses = peer.Responses.Count;
+        lock (world.Sync) session.OnRequest(Request(new ChangeClusterRequest { ee = exit.Id }, 90), encrypted: false);
+        Check(SpellEffects.CannotUseExit(me, world.GameNow) && peer.Responses.Skip(responses).LastOrDefault() is { ReturnCode: 1671 },
+              "cannotuseexit refuses every ChangeCluster with RcOpChangeCluster 1671 while it is live");
+        arena.Run(60.1);
+        Check(!SpellEffects.CannotUseExit(me, world.GameNow), "the 60 s cannotuseexit effect expires");
+    }
+
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
+
+    /// <summary>
+    /// The localized client description's three pairings, plus both end conditions: unconnectedtimeout 8 s,
+    /// connectiontime 5 s and maxlinkedtargetsdistance 15 m.
+    /// </summary>
+    private static void SoulLinkTransfers()
+    {
+        AlliesAndTimeouts();
+        MixedPair();
+        EnemyPair();
+    }
+
+    private static void AlliesAndTimeouts()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("Linker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, a) = arena.Join("AllyA", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, b) = arena.Join("AllyB", new InventoryItem("T4_MAIN_SWORD"));
+        Link(arena, caster, a, "SOUL_LINK");
+        var first = LinkEnd(a, caster.Id);
+        arena.Run(6);
+        Check(first is { LinkPartner: null } && first.Subs.Any(s => s.Tag == "link" && s is { Active: true, DurationMs: 8000 }),
+            "the first SOUL_LINK end is still waiting after 6 of its 8 s");
+        Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
+        var second = LinkEnd(b, caster.Id);
+        Check(first is { LinkPartner: { } firstPartner } && firstPartner == b.Id
+              && second is { LinkPartner: { } secondPartner } && secondPartner == a.Id
+              && first.Subs.Where(s => s.Tag == "link" && s.Active).Any(s => s.DurationMs == 5000)
+              && second.Subs.Where(s => s.Tag == "link" && s.Active).Any(s => s.DurationMs == 5000),
+            $"the second cast at +6 s connects both ends for 5 s (first {first?.LinkPartner}, second {second?.LinkPartner}, "
+            + $"durations {string.Join(",", first?.Subs.Select(s => $"{s.Tag}:{s.Active}:{s.DurationMs}") ?? [])} / "
+            + $"{string.Join(",", second?.Subs.Select(s => $"{s.Tag}:{s.Active}:{s.DurationMs}") ?? [])})");
+
+        a.Health.Set(a.Health.Max * 0.7f, world.GameNow);
+        b.Health.Set(b.Health.Max * 0.7f, world.GameNow);
+        var (beforeA, beforeB) = (a.Health.At(world.GameNow), b.Health.At(world.GameNow));
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        var (lostA, lostB) = (beforeA - a.Health.At(world.GameNow), beforeB - b.Health.At(world.GameNow));
+        Check(lostA > 0 && Math.Abs(lostB - Combat.Rounded(lostA * 0.5)) <= 1,
+            $"two allies copy 50% of damage after the first target's mitigation ({lostA:0.#} -> {lostB:0.#})");
+
+        a.Health.Set(100, world.GameNow);
+        b.Health.Set(100, world.GameNow);
+        beforeA = a.Health.At(world.GameNow);
+        beforeB = b.Health.At(world.GameNow);
+        lock (world.Sync) Combat.HealPlayer(caster, a, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+        var (healA, healB) = (a.Health.At(world.GameNow) - beforeA, b.Health.At(world.GameNow) - beforeB);
+        Check(healA > 0 && Math.Abs(healB - Combat.Rounded(healA * 0.75)) <= 1,
+            $"two allies copy 75% of healing received ({healA:0.#} -> {healB:0.#})");
+
+        arena.Run(5.1);
+        a.Health.Set(500, world.GameNow);
+        b.Health.Set(500, world.GameNow);
+        beforeB = b.Health.At(world.GameNow);
+        lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f && LinkEnd(a, caster.Id) is null && LinkEnd(b, caster.Id) is null,
+            "the connected link has ended and both entries pruned after its 5 s");
+
+        Link(arena, caster, a, "SOUL_LINK");
+        Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
+        lock (world.Sync) b.Teleport(b.PositionAt(DateTime.UtcNow) + new Vector2(16, 0), 0, DateTime.UtcNow);
+        a.Health.Set(500, world.GameNow);
+        b.Health.Set(500, world.GameNow);
+        beforeB = b.Health.At(world.GameNow);
+        lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f
+              && LinkEnd(a, caster.Id)?.Subs.Where(s => s.Tag == "link").All(s => !s.Active) != false,
+            "a pair beyond 15 m breaks without copying damage");
+    }
+
+    private static void MixedPair()
+    {
+        using var arena = new Arena(pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false, WarningType: "yellow"));
+        arena.Setup = c => c.Flag = c.Name == "Enemy" ? Pvp.Red : Pvp.Blue;
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("Linker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, ally) = arena.Join("Ally", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, enemy) = arena.Join("Enemy", new InventoryItem("T4_MAIN_SWORD"));
+        (caster.Character.Flag, ally.Character.Flag, enemy.Character.Flag) = (Pvp.Blue, Pvp.Blue, Pvp.Red);
+        Link(arena, caster, ally, "SOUL_LINK");
+        Link(arena, caster, enemy, "SOUL_LINK_MULTISPELL2");
+        Check(LinkEnd(ally, caster.Id)?.LinkPartner == enemy.Id && LinkEnd(enemy, caster.Id)?.LinkPartner == ally.Id
+              && SpellTargets.Friend(caster, ally, world.GameNow) && !SpellTargets.Friend(caster, enemy, world.GameNow),
+            $"an ally and an enemy form a mixed pair (friend: {SpellTargets.Friend(caster, ally, world.GameNow)}/"
+            + $"{SpellTargets.Friend(caster, enemy, world.GameNow)}, flags: {caster.Flag}/{ally.Flag}/{enemy.Flag}, "
+            + $"relation: {Pvp.Of(caster, ally)}/{Pvp.Of(caster, enemy)})");
+
+        ally.Health.Set(ally.Health.Max * 0.7f, world.GameNow);
+        enemy.Health.Set(enemy.Health.Max * 0.7f, world.GameNow);
+        var (allyBefore, enemyBefore) = (ally.Health.At(world.GameNow), enemy.Health.At(world.GameNow));
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        lock (world.Sync) Combat.DamagePlayer(mob, ally, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        var (allyLost, enemyLost) = (allyBefore - ally.Health.At(world.GameNow), enemyBefore - enemy.Health.At(world.GameNow));
+        Check(allyLost > 0 && Math.Abs(enemyLost - Combat.Rounded(allyLost * 0.1)) <= 1,
+            $"an ally's damage sends 10% to its linked enemy ({allyLost:0.#} -> {enemyLost:0.#})");
+
+        ally.Health.Set(100, world.GameNow);
+        enemy.Health.Set(100, world.GameNow);
+        var allyHealBefore = ally.Health.At(world.GameNow);
+        enemyBefore = enemy.Health.At(world.GameNow);
+        lock (world.Sync) Combat.HealPlayer(enemy, enemy, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+        var enemyHeal = enemy.Health.At(world.GameNow) - enemyBefore;
+        var allyHeal = ally.Health.At(world.GameNow) - allyHealBefore;
+        Check(enemyHeal > 0 && Math.Abs(allyHeal - Combat.Rounded(enemyHeal * 0.5)) <= 1,
+            $"enemy healing sends 50% to the linked ally ({enemyHeal:0.#} -> {allyHeal:0.#})");
+    }
+
+    private static void EnemyPair()
+    {
+        using var arena = new Arena(pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false, WarningType: "yellow"));
+        arena.Setup = c => c.Flag = Pvp.Red;
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("Linker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, a) = arena.Join("EnemyA", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, b) = arena.Join("EnemyB", new InventoryItem("T4_MAIN_SWORD"));
+        (caster.Character.Flag, a.Character.Flag, b.Character.Flag) = (Pvp.Red, Pvp.Red, Pvp.Red);
+        Link(arena, caster, a, "SOUL_LINK");
+        Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
+        a.Health.Set(a.Health.Max * 0.7f, world.GameNow);
+        b.Health.Set(b.Health.Max * 0.7f, world.GameNow);
+        var (beforeA, beforeB) = (a.Health.At(world.GameNow), b.Health.At(world.GameNow));
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        var (lostA, lostB) = (beforeA - a.Health.At(world.GameNow), beforeB - b.Health.At(world.GameNow));
+        Check(lostA > 0 && Math.Abs(lostB - Combat.Rounded(lostA * 0.5)) <= 1,
+            $"two enemies send 50% after resistances as true damage ({lostA:0.#} -> {lostB:0.#})");
+        a.Health.Set(100, world.GameNow);
+        b.Health.Set(100, world.GameNow);
+        beforeB = b.Health.At(world.GameNow);
+        lock (world.Sync) Combat.HealPlayer(a, a, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+        Check(Math.Abs(b.Health.At(world.GameNow) - beforeB) < 0.01f, "two enemies do not transfer healing");
+    }
+
+    private static void Link(Arena arena, Player caster, Player target, string spellName)
+    {
+        var spell = T(spellName);
+        lock (arena.World.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(caster, target.Map!, spell, 1, 100, target,
+                target.PositionAt(DateTime.UtcNow), arena.World.GameNow), spell);
+    }
+
+    private static ActiveSpell? LinkEnd(Player owner, long caster) =>
+        owner.Effects.Spells.FirstOrDefault(s => s.Caster == caster && s.Spell.Name is "SOUL_LINK" or "SOUL_LINK_MULTISPELL2");
 
     private static SpellTemplate T(string name) => Client.Spells!.Template(name) ?? throw new Exception($"{name} not in spells.xml");
 
@@ -115,6 +328,12 @@ public static class EffectsBatch3Test
     {
         using var arena = new Arena();
         var world = arena.World;
+        Check(Client.Transformations?.IdOf("PANTHER") == 2 && Client.Transformations.IdOf("BEAR") == 4
+              && Client.Transformations.NameOf(4) == "BEAR"
+              && Client.Transformations.SpellNameOf(2, 15) == "PANTHER_CLAWS"
+              && Client.Transformations.SpellNameOf(2, 17) == "SHAPESHIFT_HUMAN"
+              && Client.Transformations.SpellNameOf(4, 15) == "BEAR_GROUND_SMASH",
+              "transformations.bin: PANTHER 2, BEAR 4 (after characters.bin's two Character ids)");
         var e = Client.Spells!.Template(Client.Spells.SlotsOf("T4_MAIN_FIRESTAFF")!.Active[2][0])!;
         var (_, peer, me) = arena.Join("Shifter", new InventoryItem("T4_MAIN_FIRESTAFF") { Active = [null, null, e.Name] });
         var map = world.Maps.Find("0204")!;
@@ -123,13 +342,56 @@ public static class EffectsBatch3Test
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, panther, null, world), panther);
         var form = me.Effects.Find(panther.Id, me.Id);
         Check(form is { Subs: [{ Tag: "transformation", Active: true, DurationMs: 12000 }] }
-              && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate && e.P[1] is short[] ids && ids.Contains(panther.Id)),
-              $"SHAPESHIFT_PANTHER: the transformation listed for 12 s (got {form})");
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate && e.P[1] is short[] ids && ids.Contains(panther.Id))
+              && Since(peer, mark).Any(e => e.Code == EventCodes.Transformation
+                  && L(e.P, 1) == 2
+                  && e.P.TryGetValue(3, out var progress) && progress is true
+                  && (!e.P.TryGetValue(5, out var equipment) || Convert.ToInt32(equipment) == 0)),
+              $"SHAPESHIFT_PANTHER: listed for 12 s and transformation 547 (PANTHER 2, main hand) sent (got {form}; {Show(Since(peer, mark))})");
+        Check(SpellEffects.TransformationForNewObserver(me, world.GameNow) is { d64: 2, d65: 1f, d66: true, d67: false, d68: 0 },
+              "a new observer gets the active PANTHER transformation");
+        var wolf = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        var claws = T("PANTHER_CLAWS");
+        (PendingCast? Cast, CastRefusal Why) clawCheck;
+        lock (world.Sync)
+            clawCheck = SpellCasts.Check(me, [], 15, claws.Id, wolf.Id, default, 1, world.GameNow,
+                grantedBy: Combat.SpellSource(me.Inventory, 0));
+        Check(clawCheck is { Why: CastRefusal.None, Cast.Source.Template.Name: "T4_MAIN_FIRESTAFF", Cast.Slot: 15 },
+              $"PANTHER_CLAWS casts from transformation slot 15 with the shapeshifter weapon as source (got {clawCheck})");
         var human = T("SHAPESHIFT_HUMAN");
+        (PendingCast? Cast, CastRefusal Why) humanCheck;
+        lock (world.Sync)
+            humanCheck = SpellCasts.Check(me, [], 17, human.Id, 0, default, 2, world.GameNow,
+                grantedBy: Combat.SpellSource(me.Inventory, 0));
+        Check(humanCheck.Why == CastRefusal.None && humanCheck.Cast?.Slot == 17,
+              "SHAPESHIFT_HUMAN casts from transformation slot 17");
         mark = peer.Events.Count;
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, human, null, world), human);
-        Check(me.Effects.Find(panther.Id, me.Id) is null && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate && L(e.P, 0) == me.Id),
-              "SHAPESHIFT_HUMAN's endtransformation takes the form off, the list goes out at once");
+        Check(me.Effects.Find(panther.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate && L(e.P, 0) == me.Id)
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd
+                  && L(e.P, 1) == 2),
+              "SHAPESHIFT_HUMAN removes the form and sends TransformationEnd 548");
+        var bear = T("SHAPESHIFT_BEAR");
+        mark = peer.Events.Count;
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, bear, null, world), bear);
+        Check(me.Effects.Find(bear.Id, me.Id) is not null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.Transformation && L(e.P, 1) == 4),
+              "SHAPESHIFT_BEAR sends transformation 547 with BEAR id 4");
+        Check(SpellEffects.TransformationForNewObserver(me, world.GameNow) is { d64: 4, d68: 0 },
+              "a new observer gets the active BEAR transformation");
+        mark = peer.Events.Count;
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, human, null, world), human);
+        Check(Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4),
+              "SHAPESHIFT_HUMAN sends TransformationEnd 548 with BEAR id 4");
+        mark = peer.Events.Count;
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, bear, null, world), bear);
+        var timed = me.Effects.Find(bear.Id, me.Id);
+        var bearMs = timed?.Subs.Where(s => s.Active).Select(s => s.DurationMs).DefaultIfEmpty(0).Max() ?? 0;
+        arena.Run(bearMs / 1000.0 + 0.1);
+        Check(me.Effects.Find(bear.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4),
+              $"the end of the BEAR timer sends TransformationEnd 548 (before {timed}; after {Show(Since(peer, mark))})");
 
         // setcooldowns: offhandormainhand3 15 s from now, whether it ran or not.
         var penalty = T("PANTHER_CLAWS_COOLDOWN_PENALTY");
@@ -166,6 +428,16 @@ public static class EffectsBatch3Test
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, cleanse, null, world), cleanse);
         var dr = SpellEffects.Diminishing(world, me, "stun", world.GameNow);
         Check(Math.Abs(dr - 0.3) < 1e-6 && SpellEffects.Diminishing(world, me, "root", world.GameNow) == 0, $"CLEANSE: the stun DR level 0.8 → 0.3, no root DR (got {dr})");
+
+        mark = peer.Events.Count;
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, bear, null, world), bear);
+        Check(Since(peer, mark).Any(e => e.Code == EventCodes.Transformation && L(e.P, 1) == 4),
+              "a knocked-down test starts with the BEAR transformation");
+        mark = peer.Events.Count;
+        lock (world.Sync) Knockdown.Start(me, me.Id, "@self", world.GameNow);
+        Check(me.Effects.Find(bear.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4),
+              "a knockdown sends TransformationEnd 548 with BEAR id 4");
     }
 
     private static void UnitStates()
@@ -234,6 +506,53 @@ public static class EffectsBatch3Test
         var fiber = Server.Systems.Passives.WeightOf(world.Items.Find("T4_FIBER")!);
         var after = Server.Systems.Passives.Load(me);
         Check(Math.Abs(load - after - 100 * fiber * 0.66) < 1e-4, $"100 T4_FIBER: {load:0.##} kg → {after:0.##} (− 100 × {fiber} × 0.66)");
+    }
+
+    private static void ShapeshifterFerocity()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T5_2H_SHAPESHIFTER_SET1")
+        {
+            Active = ["SHAPE_Q_DAMAGE_AND_SHIELD", "SHAPE_W_DAMAGE_AOE", "SHAPESHIFT_PANTHER"],
+            Passive = ["PASSIVE_SHAPESHIFT_ATTACK_BUFF"],
+        };
+        var (_, _, me) = arena.Join("Ferocity", weapon);
+        var map = world.Maps.Find("0204")!;
+        var wolf = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        var q = T("SHAPE_Q_DAMAGE_AND_SHIELD");
+        var w = T("SHAPE_W_DAMAGE_AOE");
+        var stack = T("SHAPE_FEROCITY_STACK");
+        var panther = T("SHAPESHIFT_PANTHER");
+        var transformBuff = T("SHAPESHIFT_BUFF_TRANSFORM_EFFECT");
+
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, q, 1, 100, wolf, wolf.Position, world.GameNow), q);
+        var afterQ = me.Effects.Find(stack.Id, me.Id)?.Stacks ?? 0;
+        Check(afterQ > 0,
+              $"SHAPE_Q_DAMAGE_AND_SHIELD's onSuccessfullHit event adds SHAPE_FEROCITY_STACK (got {string.Join(", ", me.Effects.Spells.Select(s => $"{s.Spell.Name} x{s.Stacks}"))})");
+
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, w, 2, 100, wolf, wolf.Position, world.GameNow), w);
+        arena.Run(0.5);
+        var afterW = me.Effects.Find(stack.Id, me.Id)?.Stacks ?? 0;
+        Check(afterW > afterQ, "SHAPE_W_DAMAGE_AOE's onSuccessfullHit event adds more SHAPE_FEROCITY_STACK");
+
+        for (var i = afterW; i < 5; i++)
+            lock (world.Sync)
+                SpellCasts.Execute(new SpellCasts.SpellContext(me, map, q, (byte)(3 + i), 100, wolf, wolf.Position, world.GameNow), q);
+        var beforeMax = me.Health.Max;
+        PendingCast? transform;
+        lock (world.Sync)
+            (transform, _) = SpellCasts.Check(me, [q.Id, w.Id, panther.Id], 2, panther.Id, 0, default, 7, world.GameNow);
+        if (transform is null) throw new Exception("the ferocity transformation cast was refused");
+        lock (world.Sync) SpellCasts.Start(me, transform);
+        arena.Run(0.1);
+
+        Check(me.Effects.Find(stack.Id, me.Id) is { Stacks: 5 }
+              && me.Effects.Find(transformBuff.Id, me.Id) is { Stacks: 5 }
+              && me.Health.Max > beforeMax,
+              $"five pre-transform stacks survive and add five SHAPESHIFT_BUFF_TRANSFORM_EFFECT stacks (HP {beforeMax} -> {me.Health.Max})");
     }
 
     private static void ConditionsAndTomes()

@@ -119,6 +119,10 @@ public static partial class SpellCasts
         // spells their own systems cast (OwnSystems).
         "castspellafterdistancemoved", "targetsinarea", "removeeffectoneventactive", "cannotuseobject", "cannotlootplayers", "transparency",
         "dismount", "escapedungeon", "useobject", "findtrack", "coupdegrace", "revivefrombleedout", "changeflagging",
+        // Day 3 carried objects and links: the client state of a carried object (Systems.Carriables), the already implemented emote
+        // charge and lore-scroll awards, the exit block, dropped or set carriables, and the decorative silver spells.
+        "playertracking", "storage", "link", "addvanityconsumablecharges", "claimloresnippet", "cannotuseexit",
+        "dropcarriableobject", "setcarriable", "silverspawn",
     };
 
     /// <summary>
@@ -197,7 +201,7 @@ public static partial class SpellCasts
     /// Returns the cast to start, or the refusal.
     /// </summary>
     public static (PendingCast? Cast, CastRefusal Why) Check(Player p, int[] slots, byte slot, int spellId, long targetId, Vector2 aim, byte counter, long start,
-        Item? mount = null)
+        Item? mount = null, Item? grantedBy = null)
     {
         var world = p.World;
         if (p.Combat.Down is not null) return (null, CastRefusal.KnockedDown);
@@ -205,7 +209,13 @@ public static partial class SpellCasts
         if (!spell.CastableWhenStunned && SpellEffects.Stunned(p, start)) return (null, CastRefusal.Stunned);
         if (!spell.CastableWhenSilenced && SpellEffects.Silenced(p, start)) return (null, CastRefusal.Silenced);
         if (!spell.UsableInCombat && (p.Combat.InCombat || p.Bot is { Fight.Active: true })) return (null, CastRefusal.InCombat);
-        if ((slot >= slots.Length || slots[slot] != spellId) && !MultiAllows(p, slot, spellId, start)) return (null, CastRefusal.NotInSlot);
+        var transformationSpell = SpellEffects.TransformationSpellForSlot(p, slot, start);
+        if (transformationSpell is not null)
+        {
+            if (!string.Equals(spell.Name, transformationSpell, StringComparison.OrdinalIgnoreCase)) return (null, CastRefusal.NotInSlot);
+        }
+        else if ((slot >= slots.Length || slots[slot] != spellId) && !MultiAllows(p, slot, spellId, start))
+            return (null, CastRefusal.NotInSlot);
         var here = p.IsBot ? SpellMovement.PositionOf(p, start) : p.PositionAt(DateTime.UtcNow); // a bot's samples are on the game clock (phase 4)
         IUnit? target = null;
         var point = here;
@@ -232,7 +242,7 @@ public static partial class SpellCasts
         if (p.Combat.Cooldowns.TryGetValue(spell.Id, out var ready) && start < ready - Early.Ticks) return (null, CastRefusal.Cooldown);
         // The potion and food slots keep their own cooldown (stageD consumables SPEC §2.2): a swapped potion does not skip it.
         if (p.Combat.SlotCooldowns.TryGetValue(slot, out var slotReady) && start < slotReady.End - Early.Ticks) return (null, CastRefusal.Cooldown);
-        var source = mount ?? Combat.SpellSource(p.Inventory, slot);
+        var source = mount ?? grantedBy ?? Combat.SpellSource(p.Inventory, slot);
         var cost = Combat.EnergyCost(p, spell, source);
         if (p.Energy.At(start) < cost) return (null, CastRefusal.NoEnergy);
         var castTime = spell.CastingTime / Math.Max(0.01, 1 + p.Effects.Sum("magiccasttimereduction", start)); // stageD SPEC §3.1 correction
@@ -391,7 +401,10 @@ public static partial class SpellCasts
         Log.Debug("combat", string.Create(CultureInfo.InvariantCulture,
             $"'{p.Character.Name}' cast {spell} ({cast.EnergyCost} energy, AP {cast.AbilityPower:0.#}){(cast.Target is { } t ? $" on {t}" : "")}"));
         var context = new SpellContext(p, map, spell, cast.Counter, cast.AbilityPower, cast.Target, point, hit)
-            { CcAbilityPower = cast.CcAbilityPower, Item = consumable ? cast.Source?.Template : null, Toggle = toggle };
+        {
+            CcAbilityPower = cast.CcAbilityPower, Item = consumable ? cast.Source?.Template : null, Toggle = toggle,
+            EquipmentSlot = cast.Source is { } source ? Array.IndexOf(Inventory.SlotNames, source.Template.Slot) : -1,
+        };
         SpellEffects.Trigger(p, "CastFinished", cast.Target, cast.End, cast.Slot);
         SpellEffects.Break(world, p, "casting", cast.End);
         At(world, map, hit, () =>
@@ -701,6 +714,9 @@ public static partial class SpellCasts
         /// <summary>The toggle the effects belong to (its hit, pulses and ticks): they stop when it ends; null = none.</summary>
         public ToggleState? Toggle { get; init; }
 
+        /// <summary>The EquipmentSlot of the item that granted the cast; -1 when unknown or not equipment.</summary>
+        public int EquipmentSlot { get; init; } = -1;
+
         /// <summary>Whether the effects belong to a toggle that has ended.</summary>
         public bool ToggledOff => Toggle is { Over: true };
     }
@@ -758,7 +774,8 @@ public static partial class SpellCasts
         var entries = new List<(Application A, ActiveSpell Entry)>();
         foreach (var a in plan.Applications)
         {
-            var entry = SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs, pending: true);
+            var entry = SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs,
+                pending: true, equipmentSlot: a.Context.EquipmentSlot);
             entries.Add((a, entry));
             if (entry.Pending)
             {
@@ -817,7 +834,8 @@ public static partial class SpellCasts
         var entries = new List<(Application A, ActiveSpell Entry)>();
         foreach (var a in plan.Applications)
         {
-            entries.Add((a, SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs)));
+            entries.Add((a, SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs,
+                equipmentSlot: a.Context.EquipmentSlot)));
             if (!changed.Contains(a.Unit)) changed.Add(a.Unit);
         }
         foreach (var u in changed) SpellEffects.Refresh(world, u);
@@ -942,7 +960,11 @@ public static partial class SpellCasts
                     if (Sub(c, node) is not { } applied) break;
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is var unit && SpellTargets.Kind(applied, unit) && !Blocked(plan, c, spell, unit) && !Blocked(plan, c, applied, unit))
-                            Run(Child(c, target), applied, plan);
+                        {
+                            var child = Child(c, target);
+                            Run(child, applied, plan);
+                            TriggerSuccessfulHit(child, node, plan);
+                        }
                     break;
                 case "pulsingspell":
                     if (Sub(c, node) is not { } pulsed) break;
@@ -1042,6 +1064,9 @@ public static partial class SpellCasts
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) DismountBy(c, node, q);
                     break;
+                case "dropcarriableobject" or "setcarriable" or "silverspawn":
+                    Carried(c, spell, node);
+                    break;
                 case "escapedungeon": // stageR: an escape spell run as any spell (BUFFSHRINE_ESCAPE_DUNGEON)
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
@@ -1063,6 +1088,28 @@ public static partial class SpellCasts
     /// <summary>The context of a spell applied to <paramref name="target"/> (null = the caster).</summary>
     private static SpellContext Child(SpellContext c, IUnit? target) =>
         c with { Target = target, Point = target is null ? c.Caster.PositionAt(DateTime.UtcNow) : SpellMovement.PositionOf(target, c.Ticks), Depth = c.Depth + 1 };
+
+    /// <summary>
+    /// A spell reached its target: the nested &lt;Event type="onSuccessfullHit"&gt;&lt;Spell&gt; entries apply when their
+    /// conditions hold. Shapeshifter Q/W use this to add SHAPE_FEROCITY_STACK to the caster.
+    /// </summary>
+    private static void TriggerSuccessfulHit(SpellContext c, XElement apply, Plan plan)
+    {
+        if (c.Caster.World.Spells is not { } spells) return;
+        foreach (var trigger in apply.Elements("Event"))
+        {
+            if (!string.Equals((string?)trigger.Attribute("type"), "onSuccessfullHit", StringComparison.OrdinalIgnoreCase)
+                || !Holds(plan, c, trigger))
+                continue;
+            foreach (var nested in trigger.Elements("Spell"))
+            {
+                var name = (string?)nested.Attribute("name") ?? (string?)nested.Attribute("spell");
+                if (spells.Template(name) is not { } spell) continue;
+                var target = (string?)nested.Attribute("target") is "Caster" or "self" ? null : c.Target;
+                Execute(Child(c, target), spell);
+            }
+        }
+    }
 
     private static IUnit UnitOf(SpellContext c, IUnit? target) => target ?? c.Caster;
 

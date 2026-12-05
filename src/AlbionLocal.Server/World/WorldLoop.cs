@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using AlbionLocal.Photon;
 
 namespace AlbionLocal.Server;
@@ -39,20 +40,30 @@ public sealed class WorldLoop(World world) : IDisposable
             while (await timer.WaitForNextTickAsync(_cts.Token))
             {
                 TimeSpan took;
+                TimeSpan paused;
+                long allocated;
+                int gen0, gen1, gen2;
                 string? slowest = null;
                 lock (world.Sync)
                 {
                     var start = Stopwatch.GetTimestamp();
+                    var (pausedBefore, allocatedBefore) = (GC.GetTotalPauseDuration(), GC.GetTotalAllocatedBytes());
+                    (gen0, gen1, gen2) = (GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
                     var before = WorldActivity.Enter(TickActivity);
                     try { world.Update(); }
                     catch (Exception e) { Log.Error("world", $"tick failed: {e}"); }
                     finally { WorldActivity.Restore(before); }
+                    paused = GC.GetTotalPauseDuration() - pausedBefore;
+                    allocated = GC.GetTotalAllocatedBytes() - allocatedBefore;
+                    (gen0, gen1, gen2) = (GC.CollectionCount(0) - gen0, GC.CollectionCount(1) - gen1, GC.CollectionCount(2) - gen2);
                     took = Stopwatch.GetElapsedTime(start);
                     if (took > SlowTick) slowest = world.Profile.Slowest();
                     Volatile.Write(ref _lastTick, Stopwatch.GetTimestamp());
                 }
                 if (took > SlowTick)
-                    Log.Warn("world", $"tick took {took.TotalMilliseconds:0} ms (over {SlowTick.TotalMilliseconds:0} ms; the lock also holds back ENet acks): {slowest}");
+                    Log.Warn("world", string.Create(CultureInfo.InvariantCulture,
+                        $"tick took {took.TotalMilliseconds:0} ms (over {SlowTick.TotalMilliseconds:0} ms; the lock also holds back ENet acks): {slowest}; "
+                        + $"GC during tick {allocated / 1048576.0:0.00} MB allocated, collections {gen0}/{gen1}/{gen2}, pauses {paused.TotalMilliseconds:0} ms"));
             }
         }
         catch (OperationCanceledException) { }

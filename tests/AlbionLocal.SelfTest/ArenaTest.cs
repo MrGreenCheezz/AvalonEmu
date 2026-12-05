@@ -49,7 +49,8 @@ public static class ArenaTest
         var anchor = DateTime.UtcNow.Ticks;
         var world = new World((config ?? ServerConfig.PveDefaults) with { JoinByCharacterId = true }, characters, Client.Items, Client.GameData, Client.Spells)
         {
-            Sync = new object(), Clock = clock, Clusters = Store, MapSeed = 3, GameTicks = () => anchor + clock.Now.Ticks,
+            Sync = new object(), Clock = clock, Clusters = Store, Transformations = Client.Transformations,
+            MapSeed = 3, GameTicks = () => anchor + clock.Now.Ticks,
         };
         world.MobAi = false;
         _ = Store.Get("0000");

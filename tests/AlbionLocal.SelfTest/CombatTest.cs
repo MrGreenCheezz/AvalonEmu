@@ -115,7 +115,8 @@ public static class CombatTest
             // 0204 is a faction warfare zone: by default its towers and their guards (stageQ) are left out of these fights.
             World = new World(config ?? new ServerConfig { JoinByCharacterId = true, FactionWarfare = new FactionWarfareOptions { Outposts = false } }, Characters, Client.Items, Client.GameData, Client.Spells)
             {
-                Sync = new object(), Clock = Clock, Clusters = Store, MapSeed = 42, GameTicks = () => anchor + Clock.Now.Ticks, LootOverride = loot,
+                Sync = new object(), Clock = Clock, Clusters = Store, Transformations = Client.Transformations,
+                MapSeed = 42, GameTicks = () => anchor + Clock.Now.Ticks, LootOverride = loot,
                 MobAi = ai, Combat = combat ?? CombatSettings.Default, PvpOverride = pvp,
             };
             World.MobSpells = spells;

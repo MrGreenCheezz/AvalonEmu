@@ -245,7 +245,7 @@ public static class Passives
             foreach (var node in ps.Spell.Effects)
             {
                 if (node.Name.LocalName != "applyeffectoneventpassive" || (string?)node.Attribute("event") != e) continue;
-                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != slot) continue;
+                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != BaseSlot(slot)) continue;
                 if (spells.Template((string?)node.Attribute("spell")) is not { } spell) continue;
                 var enemy = (string?)node.Attribute("applyeffecttarget") is "enemy" or "groundatenemy";
                 if (enemy && !SpellEffects.Hostile(owner, other, ticks)) continue;
@@ -258,6 +258,9 @@ public static class Passives
                 SpellCasts.Execute(c, spell);
             }
     }
+
+    /// <summary>The ordinary slot a transformation CharacterSpellSlot 15-20 corresponds to.</summary>
+    private static byte? BaseSlot(byte? slot) => slot is >= 15 and <= 20 ? (byte)(slot - 15) : slot;
 
     /// <summary>The world tick of <paramref name="p"/>: the pulsingspellpassive pulses that are due run their spell on it.</summary>
     public static void Update(Player p)

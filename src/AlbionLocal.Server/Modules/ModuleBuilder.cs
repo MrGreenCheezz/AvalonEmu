@@ -70,7 +70,11 @@ public static class ModuleBuilder
     /// <summary>What a failed build's errors usually mean.</summary>
     private static string Hint(ModuleManifest m, string log)
     {
-        if (!m.CoreAccess && (log.Contains("AlbionLocal.Server", StringComparison.Ordinal) || log.Contains("'Server' does not exist in the namespace 'AlbionLocal'", StringComparison.Ordinal)))
+        // Compiler diagnostics are localized. A missing AlbionLocal.Server is still visible as both names around the
+        // localized punctuation/quotes, so detect the two tokens as well as the English sentence.
+        if (!m.CoreAccess && (log.Contains("AlbionLocal.Server", StringComparison.Ordinal)
+                              || log.Contains("'Server' does not exist in the namespace 'AlbionLocal'", StringComparison.Ordinal)
+                              || log.Contains("AlbionLocal", StringComparison.Ordinal) && log.Contains("Server", StringComparison.Ordinal)))
             return "\nhint: this module uses the server's own classes; add \"coreAccess\": true to its module.jsonc (nothing promises they stay as they are)";
         if (log.Contains("'override'", StringComparison.Ordinal) || log.Contains("CS0115", StringComparison.Ordinal))
             return "\nhint: a hook of that name does not exist in this base class; in an IDE, type `override` to see the list, or run .modules hooks in the game";

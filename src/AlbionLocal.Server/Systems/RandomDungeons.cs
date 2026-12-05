@@ -184,7 +184,7 @@ public sealed class RandomDungeons(World world)
     {
         double ratio;
         if (group.StartsWith("FIXED:", StringComparison.Ordinal))
-            ratio = field.Data.Exits.GetValueOrDefault(group[6..]) is { Fixed: true } fixedExit ? fixedExit.MaxFillRatio : 0;
+            ratio = field.Data.FixedExits.GetValueOrDefault(group[6..]) is { Fixed: true } fixedExit ? fixedExit.MaxFillRatio : 0;
         else ratio = Distribution(field, group)?.MaxFillRatio ?? 0;
         return (int)Math.Floor(markers * ratio + 1e-9);
     }
@@ -224,7 +224,7 @@ public sealed class RandomDungeons(World world)
         string? reroll = null;
         if (slot.Marker.Type == "FIXED")
         {
-            info = field.Data.Exits.GetValueOrDefault(slot.Marker.FixedExit ?? "");
+            info = field.Data.FixedExits.GetValueOrDefault(slot.Marker.FixedExit ?? "");
             reroll = info?.Reroll; // stageL roads: a road dungeon's ROADS_FIXED_DUNGEONS (levels 2-4, drawn once)
         }
         else
@@ -233,10 +233,10 @@ public sealed class RandomDungeons(World world)
             var choices = Choices(field, slot.Marker.Type);
             if (choices.Count == 0) return null;
             var choice = DungeonGenerator.Pick(Rng, [.. choices.Select(c => (c, Weight(field.Data, c)))]);
-            info = field.Data.Exits[choice.Exit];
+            info = field.Data.RandomExits[choice.Exit];
             reroll = choice.Reroll;
         }
-        if (info is null || !Usable(field.Data, info.Name, CorruptedPortals, MistsPortals)) return null;
+        if (info is null || !Usable(field.Data, info, CorruptedPortals, MistsPortals)) return null;
         var exit = Make(field.Map, field.Template, field.Data, slot.Marker, info, reroll, now, RotationOn(slot.Marker), SubtypeOn(slot.Marker, info));
         if (exit is null) return null;
         slot.Exit = exit;
@@ -252,7 +252,8 @@ public sealed class RandomDungeons(World world)
     {
         if (!_fields.TryGetValue(map, out var field) || field.Slots.FirstOrDefault(s => s.Marker == marker) is not { } slot)
             throw new InvalidOperationException($"map {map.Cluster} has no such exit marker");
-        if (!field.Data.Exits.TryGetValue(name, out var info) || !Usable(field.Data, name, world.Config.Corrupted.Enabled, MistsPortals)) throw new InvalidOperationException($"{name}: no usable exit");
+        var info = field.Data.RandomExits.GetValueOrDefault(name) ?? field.Data.FixedExits.GetValueOrDefault(name);
+        if (info is null || !Usable(field.Data, info, world.Config.Corrupted.Enabled, MistsPortals)) throw new InvalidOperationException($"{name}: no usable exit");
         if (slot.Exit is { } old) Despawn(old, world.Clock.Now, "replaced");
         var reroll = Distribution(field, marker.Type)?.Exits.FirstOrDefault(c => c.Exit == name)?.Reroll ?? info.Reroll;
         var exit = Make(map, field.Template, field.Data, marker, info, reroll, world.Clock.Now, RotationOn(marker), SubtypeOn(marker, info))
@@ -270,11 +271,14 @@ public sealed class RandomDungeons(World world)
     /// <paramref name="mists"/> a mists portal (&lt;MistsGenerator mistsmode&gt;) of a mode mists.xml has (stageL mists SPEC §6.5).
     /// </summary>
     private static bool Usable(RandomDungeonData data, string exit, bool corrupted = false, Func<string, bool>? mists = null) =>
-        data.Exits.TryGetValue(exit, out var info) && (info.Corrupted ? corrupted && info.Visualization is not null
+        data.Exits.TryGetValue(exit, out var info) && Usable(data, info, corrupted, mists);
+
+    private static bool Usable(RandomDungeonData data, RandomExitInfo info, bool corrupted = false, Func<string, bool>? mists = null) =>
+        info.Corrupted ? corrupted && info.Visualization is not null
             : info.MistsMode is { } mode ? mists?.Invoke(mode) == true && info.Visualization is not null
-            : !exit.Contains("CORRUPTED", StringComparison.OrdinalIgnoreCase)
-            && !exit.Contains("MISTS", StringComparison.OrdinalIgnoreCase) && !exit.Contains("HELLGATE", StringComparison.OrdinalIgnoreCase)
-            && info.Dungeons.Any(d => d.Weight > 0 && data.Generators.ContainsKey(d.Generator)));
+            : !info.Name.Contains("CORRUPTED", StringComparison.OrdinalIgnoreCase)
+            && !info.Name.Contains("MISTS", StringComparison.OrdinalIgnoreCase) && !info.Name.Contains("HELLGATE", StringComparison.OrdinalIgnoreCase)
+            && info.Dungeons.Any(d => d.Weight > 0 && data.Generators.ContainsKey(d.Generator));
 
     /// <summary>StageL corrupted (SPEC §6 phase B 3): the distribution's CORRUPTED_SOLO_* exits stand on the open world's markers (Corrupted:OpenWorldPortals).</summary>
     private bool CorruptedPortals => world.Config.Corrupted is { Enabled: true, OpenWorldPortals: true };
@@ -380,8 +384,9 @@ public sealed class RandomDungeons(World world)
         if (map.Template is not { } template || map.Grid is null) throw new InvalidOperationException($"map {map.Cluster} has no cluster data (yet)");
         if (DungeonLayout.IsInstance(map.Cluster)) throw new InvalidOperationException("random dungeon exits cannot be placed inside a dungeon");
         var data = world.Clusters?.DungeonsIfLoaded ?? throw new InvalidOperationException("randomdungeons.xml is not read (no cluster with exit markers resolved yet)");
-        if (!data.Exits.TryGetValue(name, out var info)) throw new InvalidOperationException($"{name} is no RandomExit or FixedExit of randomdungeons.xml");
-        if (!Usable(data, name, world.Config.Corrupted.Enabled, MistsPortals)) throw new InvalidOperationException($"{name} leads into no dungeon this server makes (hellgate, mists off or no generator)");
+        var info = data.RandomExits.GetValueOrDefault(name) ?? data.FixedExits.GetValueOrDefault(name)
+            ?? throw new InvalidOperationException($"{name} is no RandomExit or FixedExit of randomdungeons.xml");
+        if (!Usable(data, info, world.Config.Corrupted.Enabled, MistsPortals)) throw new InvalidOperationException($"{name} leads into no dungeon this server makes (hellgate, mists off or no generator)");
         var subtype = SubtypeName(info, data);
         var spot = new DungeonExitMarker
         {
@@ -1117,7 +1122,9 @@ public sealed class RandomDungeons(World world)
         var name = (string?)node.Attribute("dungeon") ?? "";
         var subtype = MapSubtype(node);
         free = field.Slots.Where(s => s.Exit is null && s.FreeAt <= now && s.Marker.Type == subtype).ToList();
-        return field.Data.Exits.TryGetValue(name, out info!) && Usable(field.Data, name, corrupted) && (info.Fixed || PrefabsFor(field.Template, field.Data, info).Prefabs.Count > 0)
+        var found = field.Data.RandomExits.GetValueOrDefault(name) ?? field.Data.FixedExits.GetValueOrDefault(name);
+        info = found!;
+        return found is not null && Usable(field.Data, found, corrupted) && (found.Fixed || PrefabsFor(field.Template, field.Data, found).Prefabs.Count > 0)
                && free.Count > 0;
     }
 

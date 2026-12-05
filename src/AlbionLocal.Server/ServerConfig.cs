@@ -232,7 +232,8 @@ public sealed record ServerConfig
 
     /// <summary>
     /// The client's GameData folder (Paths:ClientGameData, ARCHITECTURE.md §5.1): items.bin, spells.bin, gamedata.bin,
-    /// characters.bin and achievements.bin are read from here at startup (Data/ClientData).
+    /// characters.bin, achievements.bin, craftingmodifiers.bin, legendaryitems.bin and transformations.bin are read from
+    /// here at startup (Data/ClientData).
     /// </summary>
     public string ClientGameDataPath { get; init; } = Path.GetFullPath(DefaultClientGameData, Environment.CurrentDirectory);
 

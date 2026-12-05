@@ -34,7 +34,8 @@ an older version is imported on the first start with an empty database and renam
 `characters.json.migrated` (kept, not deleted).
 
 At startup the server reads its item, spell, stat and destiny board tables from that client's encrypted GameData
-files (`items.bin`, `spells.bin`, `gamedata.bin`, `characters.bin`, `achievements.bin`, `craftingmodifiers.bin` in `Paths:ClientGameData`, by
+files (`items.bin`, `spells.bin`, `gamedata.bin`, `characters.bin`, `achievements.bin`, `craftingmodifiers.bin`,
+`legendaryitems.bin` and `transformations.bin` in `Paths:ClientGameData`, by
 default `../game-local/Albion-Online_Data/StreamingAssets/GameData`); it does not start without them, and a number it
 cannot read is warned about and taken as 0. It logs the client build (`version.txt` of the client) and a SHA-256 per
 file and keeps both in `data/clientdata.json`, so an official update that reaches `game-local` is warned about at the
@@ -215,6 +216,11 @@ The numbers the data leaves open are in `content/dungeons.json` (read at start).
 rules (the boss chest lock below is the stageH radius rule, an [assume]),
 corrupted dungeons and hellgates. The database gets one column (schema v11: the way out of a dungeon
 that is gone).
+
+`RandomExits` and `FixedExits` are read as separate tables. A few names, including `T4_HERETIC`, occur in both; the
+distribution and RandomExitPositionMarker use the former, while a FIXED marker uses the latter. The combined lookup
+gives RandomExit precedence, so event 324 never marks a random marker with the fixed-exit fields (keys 5 and 10) merely
+because a fixed definition shares its name.
 
 PvE changes (PVE-DESIGN step 10, `content/dungeons.json`, each with its own key):
 
@@ -480,7 +486,7 @@ around), the bosses' `<AI>` onDeath effects, the mobs' changeaggro (alarm traps 
 mammoths drop their target) and the tracking mobs' EscapeSpellSequence (`.mob escape`; the hunts that trigger it are not
 there yet). The two-step weapon spells that recast at a stored target work: AFTER_IMAGE's return, the knuckles' punch and
 counter dash, the ice sculpture's explosion, the spider thread's pull, the holy shield's second cast.
-StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 95 of 125 kinds run, 82 before):
+StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 104 of 125 kinds run, 82 before):
 the cloth and leather shoes' FROSTWALK, DEMONWALK and AFTER_IMAGE and the infernal staff's HUMAN_TORCH cast their follow-up
 spell every few metres moved (castspellafterdistancemoved; also every 1 s or 1.5 s standing); the bow's SPEEDARCHER_KITE
 debuffs its archer while enemy players stand within 6 m and the panther form turns invisible after 1 s with no enemy within
@@ -488,10 +494,37 @@ debuffs its archer while enemy players stand within 6 m and the panther form tur
 or interrupt protection with it (removeeffectoneventactive); the faction mounts' spells and the transformation tome
 dismount (with the mount blocked 15 / 5 s); the blocker debuffs of the safe portal, the dragon area entrance and the
 Brecilien static entrance now really hold (cannotuseobject was not listed, so their name checks never saw them);
-DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s. Not done (the SPEC has
-the reasons): the carried objects (playertracking, storage, the faction standards and power crystals), link (SOUL_LINK),
-drag (TRIPLE_KICK), the lore snippets, kill-emote charges, premium days, smugglers' standing, the fire dragon's own kinds
-(turn, teleporttohome, killmob, destroybuilding, hideharvestable) and the hideout debuffs. Not checked in the client yet.
+DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s.
+
+Day 3 registers the already working lore-scroll and kill-emote awards and adds the carried-object state. A carry buff's
+`playertracking` and `storage` entries are active with no duration, `dropcarriableobject` drops the object at the carrier,
+and `setcarriable` takes a `carriables.xml` type and rarity. Decorative `silverspawn` effects place their configured piles
+without changing the purse. `cannotuseexit` is listed and `ChangeCluster` refuses every exit with 1671 while the effect is
+live; `onlyinclustertype` limits it to HIDEOUT or PLAYERCITY_BLACK_SMUGGLERSDEN.
+
+A `link` entry is active for `connectiontime`, so SOUL_LINK and the linked weapon effects send the state and beam VFX used
+by the client. SOUL_LINK's first cast now holds an unconnected end for 8 s; the multispell cast connects the second target,
+both ends then last 5 s, and the pair breaks beyond 15 m. Two allies copy 50% of damage received and 75% of healing received.
+An ally/enemy pair copies 10% of the ally's damage to the enemy and 50% of the enemy's healing to the ally. Two enemies copy
+50% of damage received, after the source's mitigation, as true damage that ignores the second target's resistance and
+resilience. The transfer uses the actual health change, respects the receiving target's shield and health floor, and does not
+recurse through another link. Still not done: `drag` (TRIPLE_KICK), premium days, smugglers/other standings, the fire dragon and map-owner kinds (`turn`,
+`teleporttohome`, `killmob`, `destroybuilding`, `hideharvestable`), town portals and the remaining hideout markers. Not
+checked in the client yet.
+
+Shapeshift forms now send the protocol's `Transformation` (547) and `TransformationEnd` (548) events in addition to
+the active spell list. Event field 1 is not the spell or entity id: it is the client definition id from the shared
+character/transformation counter. With this build, `characters.bin` contributes two ids first, so the client's
+`transformations.bin` ids are PANTHER 2, ENT 3, BEAR 4, WEREWOLF 5, IMP 6, ROCK_ELEMENTAL 7, AVALONIAN_EAGLE 8 and
+CRYSTAL_COBRA 9. The server derives the offset from `characters.bin` rather than hard-coding it. The equipment slot comes from the item that granted the cast. While transformed, the form's
+Q/W/E/armor/head/shoes abilities cast from CharacterSpellSlot 15-20; the server resolves them from the active
+transformation definition and uses the equipped main hand for item power and energy. Shapeshifter Q/W on-hit events add
+`SHAPE_FEROCITY_STACK`, and the transformation-slot passive applies the matching health bonus when the form starts.
+The events are sent when a form starts
+or changes, when the form ends explicitly, when it times out or is removed by a knockdown, and to a client that first
+sees a player already transformed. The default progress and boolean fields follow the local client's prediction
+until an official capture is available. The server self-test covers PANTHER, BEAR, human-form removal, timeout,
+knockdown and late-observer sync; the resulting appearance still needs an in-client check.
 
 Stage 5e (SPEC §5e): mobs do not kill a player, they knock it down (the PvE knockdown of gamedata DeathSettings). At 0
 health the player falls with the "knocked down by @mob" screen (KnockedDown), out of combat; every mob drops it and
@@ -539,6 +572,9 @@ flag 395 and the local quest events 540-543):
   opening it, or 10 min after you left the circle with the quest done and the chest unopened, your chest and quest reset
   (an open chest window closes), so the camp can be done again; the quest restarts as soon as you are in the circle (the
   official 11 s re-arm is left out). A camp chest that no per-player quest unlocks is not spawned.
+  `LocalQuestStarted` (540) carries the quest's localized title from `localquests.bin` in key 2 and the dynamic
+  mission-variable dictionary in key 4; the current fame and marked-mob camps have no extra variables and send `{}`.
+  Leaving both unset leaves the client's quest object incomplete and makes `LocalQuestTrackerHudGui.UpdateQuest` fail.
 
 Chests roll their loot for the cluster's tier, × `Rates:Loot` (no zone loot factor: that is the mobs'). `Rates:ChampionWeight` (1; the PvE
 preset 2) multiplies the weight of the champion, miniboss and boss mobs whenever a RANDOM spawn point picks its mob, so
@@ -3322,7 +3358,7 @@ Commands start with a `.` and are typed either into the game's chat or into the 
 | `.mob respawnscale [scale]` | GameMaster | shows or sets the factor on mob respawn times, the old form of `Rates:Respawn` (= 1 / it; 0.01 = a hundred times faster) |
 | `.mob escape` | GameMaster | the nearest living mob in view flees: its mobs.xml EscapeSpellSequence (a tracking mob's immunity, escape spell and dash away from its threat), then it leaves the map; a mob without one leaves at once |
 | `.mob ai [on\|off]` | GameMaster | switches the mob AI (`World:MobAi`, on); without an argument: whether it is on and what the nearest living mob in view is doing (AI, state, threat, target, walk, home, last reset) |
-| `.tick [reset]` | GameMaster | the world tick's average and peak (ms) by section (mob ai, bots, player systems, ...) since the start or the last `.tick reset`; a tick over 20 ms names its slowest sections in the log |
+| `.tick [reset]` | GameMaster | the world tick's average and peak (ms) by section (mob ai, bots, player systems, instances, saves, ...) since the start or the last `.tick reset`, then the dirty/queued/retrying save backlog and the last writer batch; a tick over 20 ms names its slowest sections and its GC allocations, collections and pause time in the log |
 | `.bot` | GameMaster | the player bots of every loaded cluster: zone class, players, bots by role, slots filled, the walk grid (cells, walkable, lattice, POIs, exits, build time); whether bots are on |
 | `.bot list` | GameMaster | the bots of this cluster, nearest first: name, role, tier, persona, object id, distance, what it does |
 | `.bot spawn <city\|gatherer\|patrol> [count=1] [tier=0]` | GameMaster | puts `count` (1–20) GM city, gatherer or patrol bots 3-8 m around the walkable cell nearest to the player, gear tier `tier` (0 = by the zone; a gatherer takes the tier of the nodes the cluster has when none of its band is there; patrols in groups of up to 3 on the road nearest to the player); refused while the walk grid is being built, with nothing walkable within 6 m, for a gatherer on a cluster with nothing to gather, or for patrols where no Red player can be (a city, a green zone); extra to the population, they never come back once gone |

@@ -130,6 +130,9 @@ public sealed class World : IDisposable
     /// <summary>Awakened weapons and their traits (legendaryitems.bin, stageN awakening SPEC); null = no awakening (hand-made tables).</summary>
     public LegendaryData? Legendary { get; init; }
 
+    /// <summary>The client's transformations.bin ids used by the Transformation event; null in hand-made test worlds.</summary>
+    public TransformationData? Transformations { get; init; }
+
     /// <summary>Buildings content/spawns adds to the clusters (stage 6: ownerless crafting stations).</summary>
     public StationSpawns Stations { get; init; } = StationSpawns.None;
 
@@ -631,21 +634,26 @@ public sealed class World : IDisposable
         Expeditions.Update(); // stageH: ready timeouts, the Join and exit channels, instance timeouts and closing
         FakeCasts.Update(); // the slot-25 server casts: the corrupted dungeon and mists enter casts, the chest openings
         Corrupted.Update(); // stageL: the corrupted instances' time limits and closing
+        Profile.Mark("expedition instances");
         Shrines.Update(); // stageN: the buff shrines' respawns and faction locks
         Lore.Update(); // stageR: the lore snippet claims under way
         Smugglers.Update(); // stageR: the carried objects, the crate pickups and deliveries
+        Profile.Mark("shrines and smuggling");
         Hellgates.Update(); // stageL: the shrine channels and locks, the hellgate instances' objectives, wipes, time limits and closing
+        Profile.Mark("hellgate instances");
         SafePortals.Update(); // stageR: the S.A.F.E. portal bindings that ran out
         DragonAreas.Update(); // stageR: the dragon area entrances' life cycle, the uses, the instance builds, exits and shutdowns
         Abyss.Update(); // stageR abyss: the Hell Dens' entrance cycle, the accepted uses, the floor builds and shutdowns
         Arenas.Update(); // stage N: the arena queues, ready checks, countdowns, respawns, results and closing
+        Profile.Mark("portal and arena instances");
         Roads.Update(); // stageL: the road network's build, its expiries, charge-ups, rescue links and batched saves
         Mists.Update(); // stageL: the zone builds, return portals, treasures, warnings, shutdowns and empty zones
+        Profile.Mark("roads and mists");
         Bounties.Update(); // PVE-DESIGN step 11: a new day's bounties announced
         Hunts.Update(); // stageN hunts: find casts, track readings, hunt timeouts, escapes and fled targets
         Systems.MarketExpiry.Update(this, now); // stageJ mail: once a minute the expired market orders and mails
         Systems.LearningPoints.Update(this, now); // stageJ focus-lp: once a minute the learning points of the online players
-        Profile.Mark("instances");
+        Profile.Mark("hunts and market");
         // World timers: the keepalive of every joined connection, then the saves that are due. One profiler section each (issue #28: the
         // report's 1-2 s ticks named only "sessions and saves", which held all of them).
         foreach (var map in Maps.Maps)

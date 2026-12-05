@@ -270,10 +270,13 @@ public sealed class LocalQuestData
             var rewards = q.Element("rewards");
             var killAll = q.Element("missions")?.Element("killallmobsinarea");
             var swap = rewards?.Element("switchdynamictemplatestate");
-            quests.Add(new LocalQuest(quests.Count, (string?)q.Attribute("uniquename") ?? "", (string?)q.Attribute("questtype") == "perplayer",
+            var name = (string?)q.Attribute("uniquename") ?? "";
+            quests.Add(new LocalQuest(quests.Count, name, (string?)q.Attribute("questtype") == "perplayer",
                 double.TryParse((string?)fame?.Attribute("value"), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0,
                 (string?)fame?.Attribute("faction") ?? "", rewards?.Element("unlockpersonallootchest") is not null)
             {
+                Title = (string?)q.Attribute("name") is { Length: > 0 } title ? title : name,
+                Tutorial = (string?)q.Attribute("tutorialname") ?? "",
                 PartyKills = (string?)fame?.Attribute("countpartykillsinsamelocalquestarea") == "true",
                 Open = (string?)q.Attribute("questtype") == "open",
                 KillAllMarked = killAll is not null,
@@ -294,6 +297,12 @@ public sealed class LocalQuestData
 /// </summary>
 public sealed record LocalQuest(int Index, string Name, bool PerPlayer, double Fame, string Faction, bool UnlocksChest)
 {
+    /// <summary>The localized title template from the quest's name attribute (e.g. @LOCAL_QUEST_DYNAMIC_CAMP_SMALL_UNDEAD).</summary>
+    public string Title { get; init; } = Name;
+
+    /// <summary>tutorialname: the tutorial the tracker's info button opens.</summary>
+    public string Tutorial { get; init; } = "";
+
     /// <summary>countpartykillsinsamelocalquestarea: a party member's kill counts for the members in the same area.</summary>
     public bool PartyKills { get; init; }
 

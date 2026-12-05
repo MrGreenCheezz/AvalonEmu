@@ -55,6 +55,12 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// <summary>StageN companions: a bot a player hired (<see cref="BotRole.Companion"/>): a party member that fights mobs, never players.</summary>
     public bool IsCompanion => Bot is { Role: BotRole.Companion };
 
+    /// <summary>The client transformation currently announced by events 547/548; -1 = human/no announced form.</summary>
+    internal int TransformationId { get; set; } = -1;
+
+    /// <summary>The EquipmentSlot carrying <see cref="TransformationId"/> (main hand for shapeshifter weapons).</summary>
+    internal int TransformationSlot { get; set; } = -1;
+
     /// <summary>
     /// The item objects created for this Join and the containers they lie in. Join creates the player with empty
     /// containers, sends the world objects of phase A (<see cref="Visibility"/>), then the items, and sets them here.
