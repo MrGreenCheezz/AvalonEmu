@@ -128,7 +128,7 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
     /// <summary>The island this endpoint belongs to; informational (the connection id pairs the endpoints).</summary>
     public string GroupId => Member.Attr("groupid") ?? "";
 
-    public DragonAreaTeleporterState State { get; set; } = DragonAreaTeleporterState.Active;
+    public DragonAreaTeleporterState State { get; set; } = DragonAreaTeleporterState.Inactive;
 
     /// <summary>Where a player arrives from the other endpoint: the tile plus its rotated spawnpos.</summary>
     public Vector2 SpawnPosition => GlobalOffset("spawnpos");

@@ -147,20 +147,46 @@ public static class DragonAreaTest
         var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
+        var youngDrakes = inside.Objects.Values.OfType<Mob>().Where(m => instance!.YoungDrakes.Contains(m.Id)).ToList();
         var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
         var teleporterState = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).LastOrDefault();
         Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
-              && chests.Count >= 40 && boss?.Template.Name == instance.Mode.BossMob && sameBoss == 1 && keyBearer?.Template.Name.Contains("KEY") == true
+              && chests.Count >= 40 && boss is null && sameBoss == 0 && youngDrakes.Count == 4
+              && youngDrakes.All(m => m.Template.Name.Contains("NEUTRAL_DRAKE", StringComparison.OrdinalIgnoreCase))
+              && keyBearer?.Template.Name.Contains("KEY") == true
+              && Vector2.Distance(keyBearer.Position, instance.BossSpawn) > 100
               && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
               && teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
-              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 0)
+              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1)
               && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
               $"the Join in the instance: {exits.Count} exit(s), {teleporters.Count} teleporter node(s), {mobs} mobs, {chests.Count} chest(s), "
-              + $"boss {boss?.Template.Name} x{sameBoss}, key {keyBearer?.Template.Name}, locked reward {reward?.Id} (695 key 2)");
+              + $"{youngDrakes.Count} young drake(s), no fire drake yet, key {keyBearer?.Template.Name} on an outer island, locked reward {reward?.Id}");
+
+        lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
+        var keyDrop = inside.Objects.Values.OfType<CarriableDrop>().Single(d => d.Type.Name == DragonAreas.IslandKey);
+        MistsTest.Move(world, s2, keyDrop.Position);
+        lock (world.Sync) Check(world.Carriables.StartPickup(s2.Player!, keyDrop.Id) is null, "the island key drop is in pickup range");
+        MistsTest.Tick(world, clock, Math.Max(0.2, keyDrop.Type.PickupSeconds) + 0.1);
+        Check(world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey && !inside.Objects.ContainsKey(keyDrop.Id),
+              "the Spirit Weaver drops DRAGON_AREA_ISLAND_KEY and the player picks it up");
 
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
         MistsTest.Move(world, s2, source.KeyInteractionPosition);
+        var beforeInactive = s2.Player!.PositionAt(DateTime.UtcNow);
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
+        {
+            wf = world.GameNow, jt = 6, ju = 12, jv = source.Id, jw = true, jx = source.KeyInteractionPosition, jy = source.Direction,
+        }, 4), encrypted: false);
+        MistsTest.Tick(world, clock, 0.1);
+        Check(Vector2.Distance(s2.Player.PositionAt(DateTime.UtcNow), beforeInactive) < 0.1,
+              "an inactive island teleporter does not teleport");
+
+        lock (world.Sync) s2.OnRequest(Request(new UseFunctionRequest { aia = 69 }, 5), encrypted: false);
+        Check(instance.TeleporterConnections[source.ConnectionId] && source.State == DragonAreaTeleporterState.Active
+              && world.Carriables.Of(s2.Player!) is null,
+              "the carried island key activates the teleporter and is consumed");
+
         var asked = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
         {
@@ -176,13 +202,27 @@ public static class DragonAreaTest
               && Vector2.Distance(arrived, destination.SpawnPosition) < 2,
               $"UseTeleporterNode action 12: {source.GroupId} -> {destination.GroupId}, arrival {arrived} (expected {destination.SpawnPosition})");
 
-        lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
-        Check(instance.TeleporterKeys.GetValueOrDefault(hero.Id) == 1, "the key bearer adds a teleporter key");
+        for (var i = 0; i < youngDrakes.Count; i++)
+        {
+            lock (world.Sync) world.DragonAreas.Killed(inside, youngDrakes[i], s2.Player!, [s2.Player!]);
+            if (i < youngDrakes.Count - 1)
+                Check(!instance.BossSpawned && !inside.Objects.Values.OfType<Mob>().Any(m => m.Template.Name == instance.Mode.BossMob),
+                    $"{i + 1} young drake(s) dead: the fire drake is still absent");
+        }
+        boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance.BossId);
+        Check(instance.BossSpawned && boss?.Template.Name == instance.Mode.BossMob,
+              "the fourth young drake summons the fire drake");
+
+        var questExit = instance.QuestExits.Single();
+        MistsTest.Move(world, s2, questExit.Position + new Vector2(3, 3));
+        var exitEvents = Of(peer2, EventCodes.DragonAreaExitStatusUpdate).Count;
         lock (world.Sync) world.DragonAreas.Killed(inside, boss!, s2.Player!, [s2.Player!]);
         Check(instance.BossDefeated && instance.Energy.GetValueOrDefault(hero.Id) > 0
               && instance.QuestExits.All(e => e.State == DragonAreaExitState.Active)
+              && Of(peer2, EventCodes.DragonAreaExitStatusUpdate).Skip(exitEvents).Any(e => Convert.ToInt64(e.Parameters[0]) == questExit.Id
+                  && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)1)) == 0)
               && inside.Objects.Values.OfType<LootChest>().Where(c => instance.RewardChests.Contains(c.Id)).All(c => c.LockState == 6),
-              $"boss {boss!.Template.Name} killed: energy {instance.Energy.GetValueOrDefault(hero.Id)}, main exits active, the fire-drake reward unlocked");
+              $"boss {boss!.Template.Name} killed: energy {instance.Energy.GetValueOrDefault(hero.Id)}, 696 activates the main portal, the reward unlocks");
 
         lock (world.Sync) s2.Player!.Teleport(reward!.Position, reward.Direction, DateTime.UtcNow);
         var opened = world.Dungeons.UseChest(s2.Player!, reward);

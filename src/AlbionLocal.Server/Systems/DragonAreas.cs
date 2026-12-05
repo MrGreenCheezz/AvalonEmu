@@ -41,13 +41,15 @@ public sealed class DragonAreaInstance(DragonAreaBuild build)
     public HashSet<Guid> Entered { get; } = [];
     public Dictionary<Guid, TimeSpan> Arriving { get; } = [];
     public Dictionary<Guid, long> Energy { get; } = [];
-    public Dictionary<Guid, int> TeleporterKeys { get; } = [];
     public HashSet<long> RewardChests { get; } = [];
+    public HashSet<long> YoungDrakes { get; } = [];
     public List<DragonAreaExit> QuestExits { get; } = [];
     public List<DragonAreaTeleporterNode> Teleporters { get; } = [];
     public Dictionary<string, bool> TeleporterConnections { get; } = new(StringComparer.Ordinal);
     public long BossId { get; set; }
     public long KeyBearerId { get; set; }
+    public Vector2 BossSpawn { get; set; }
+    public bool BossSpawned { get; set; }
     public bool BossDefeated { get; set; }
     public TimeSpan? EmptySince { get; set; }
     public bool Closed { get; set; }
@@ -72,6 +74,9 @@ public sealed class DragonAreas(World world)
 
     /// <summary>An instance empty this long (and past its arrivals' grace) closes [assume].</summary>
     public const double EmptySeconds = 300;
+
+    /// <summary>The carriable dropped by the island's key-bearing Spirit Weaver and consumed at a teleporter pedestal.</summary>
+    public const string IslandKey = "DRAGON_AREA_ISLAND_KEY";
 
     /// <summary>The way back stands this far in front (south) of the entrance [assume].</summary>
     public const float BackOffset = 4;
@@ -224,7 +229,7 @@ public sealed class DragonAreas(World world)
                 continue;
             }
             instance.Teleporters.Add(node);
-            instance.TeleporterConnections.TryAdd(node.ConnectionId, true);
+            instance.TeleporterConnections.TryAdd(node.ConnectionId, false);
             yield return node;
         }
     }
@@ -243,43 +248,71 @@ public sealed class DragonAreas(World world)
     }
 
     /// <summary>
-    /// Ensures the mode's boss exists after the map's ordinary spawn points: an already spawned copy is adopted, otherwise one is
-    /// placed at the fire-drake island. Called by <see cref="MapSpawner"/> before the map takes its objects.
+    /// Adds the encounter's prerequisites after the map's ordinary spawn points: four young drakes on the DRAKE_ISLAND slots and a
+    /// key-bearing island NPC away from the central fire-drake island. The fire drake itself is spawned only after all four young
+    /// drakes die. Called by <see cref="MapSpawner"/> before the map takes its objects.
     /// </summary>
     public void EnsureBoss(Map map, ClusterTemplate template, List<WorldObject> objects)
     {
         if (Find(map.Cluster) is not { BossDefeated: false } instance) return;
-        var keyBearer = objects.OfType<Mob>().FirstOrDefault(m => m.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase));
+        var point = template.LootChests.FirstOrDefault(p => p.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase));
+        instance.BossSpawn = point is null ? Transfers.DefaultSpawn(template) : point.Position + new Vector2(0, 8);
+
+        // The ordinary RANDOM pools may contain a fire drake. Keep the authored encounter gate authoritative.
+        foreach (var stray in objects.OfType<Mob>().Where(m => m.Template.Name == instance.Mode.BossMob).ToList())
+        {
+            objects.Remove(stray);
+            SpawnManager.Despawn(stray, world, respawn: false);
+        }
+
+        var islands = instance.Build.Layout.Templates.Where(t => t.Template == "M_DR_Drake_01").Take(4).ToList();
+        var drakeType = world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_DA_KEEPER_NEUTRAL_DRAKE_VETERAN_MINIBOSS")
+            ?? world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_DA_KEEPER_NEUTRAL_DRAKE_MINIBOSS")
+            ?? world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_DA_KEEPER_NEUTRAL_DRAKE_ELITE_MINIBOSS");
+        if (drakeType is not null)
+        {
+            foreach (var island in islands)
+            {
+                var drake = MobAt(map, template, drakeType, island.Position, "dragon-young");
+                SpawnManager.LevelBuff(map, drake, world);
+                instance.YoungDrakes.Add(drake.Id);
+                objects.Add(drake);
+                Log.Info("world", $"{instance}: young drake {drakeType.Name} at ({island.Position.X:0.##}, {island.Position.Y:0.##})");
+            }
+        }
+        if (instance.YoungDrakes.Count == 0)
+            Log.Warn("world", $"{instance}: no young drake template/island found; the fire drake would otherwise be unreachable");
+
+        // The key-bearing Spirit Weaver belongs on an outer island, never beside the central fire drake.
+        var keyBearers = objects.OfType<Mob>().Where(m => m.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase)).ToList();
+        var keyBearer = keyBearers.FirstOrDefault(m => Vector2.Distance(m.Position, instance.BossSpawn) > 100);
+        foreach (var extra in keyBearers.Where(m => m != keyBearer))
+        {
+            objects.Remove(extra);
+            SpawnManager.Despawn(extra, world, respawn: false);
+        }
         if (keyBearer is null && world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_RD_KEEPER_FANATIC_DRAGON_SHAMAN_KEY_VETERAN_CHAMPION") is { } keyTemplate)
         {
-            var keyPoint = template.LootChests.FirstOrDefault(p => p.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase));
-            var keyAt = keyPoint is null ? Transfers.DefaultSpawn(template) + new Vector2(10, 0) : keyPoint.Position + new Vector2(10, 8);
+            var island = islands.LastOrDefault();
+            var keyAt = (island?.Position ?? Transfers.DefaultSpawn(template)) + new Vector2(12, 0);
             keyBearer = MobAt(map, template, keyTemplate, keyAt, "dragon-key");
             SpawnManager.LevelBuff(map, keyBearer, world);
             objects.Add(keyBearer);
             Log.Info("world", $"{instance}: key bearer {keyTemplate.Name} at ({keyAt.X:0.##}, {keyAt.Y:0.##})");
         }
         if (keyBearer is not null) instance.KeyBearerId = keyBearer.Id;
-        var copies = objects.OfType<Mob>().Where(m => m.Template.Name == instance.Mode.BossMob).ToList();
-        if (copies.Count > 1)
-            foreach (var extra in copies.Skip(1))
-                SpawnManager.Despawn(extra, world, respawn: false);
-        if (copies.Count > 1) objects.RemoveAll(m => m is Mob { Removed: true });
-        var existing = copies.FirstOrDefault();
-        if (existing is not null)
-        {
-            instance.BossId = existing.Id;
-            Log.Info("world", $"{instance}: boss {existing.Template.Name} adopted from its spawn point");
-            return;
-        }
-        if (world.Clusters?.Mobs.Find(instance.Mode.BossMob) is not { } boss) return;
-        var point = template.LootChests.FirstOrDefault(p => p.SpawnBehaviour.Contains("FIRE_DRAKE", StringComparison.OrdinalIgnoreCase));
-        var at = point is null ? Transfers.DefaultSpawn(template) : point.Position + new Vector2(0, 8);
-        var mob = MobAt(map, template, boss, at, "dragon-boss");
+    }
+
+    private Mob? SpawnBoss(Map map, DragonAreaInstance instance)
+    {
+        if (instance.BossSpawned || world.Clusters?.Mobs.Find(instance.Mode.BossMob) is not { } boss) return null;
+        var mob = SpawnManager.SpawnAt(map, boss, instance.BossSpawn, 180, world, behavior: "GUARD");
         SpawnManager.LevelBuff(map, mob, world);
         instance.BossId = mob.Id;
-        objects.Add(mob);
-        Log.Info("world", $"{instance}: boss {boss.Name} at ({at.X:0.##}, {at.Y:0.##})");
+        instance.BossSpawned = true;
+        Log.Info("world", $"{instance}: all young drakes are dead; fire drake {boss.Name} spawned at "
+            + $"({instance.BossSpawn.X:0.##}, {instance.BossSpawn.Y:0.##})");
+        return mob;
     }
 
     private Mob MobAt(Map map, ClusterTemplate template, MobTemplate type, Vector2 at, string slot)
@@ -658,9 +691,12 @@ public sealed class DragonAreas(World world)
         instance.EmptySince = null;
         var objective = instance.BossDefeated
             ? "The fire drake is dead; its chest and the main exits are open."
-            : $"The fire drake {instance.Mode.BossMob} guards the central reward.";
+            : instance.YoungDrakes.Count > 0
+                ? $"Defeat the island's {instance.YoungDrakes.Count} young drakes to summon the fire drake."
+                : $"The fire drake {instance.Mode.BossMob} guards the central reward.";
+        var key = world.Carriables.Of(p)?.Type.Name == IslandKey ? "island key carried" : "no island key";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
-            $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, keys {instance.TeleporterKeys.GetValueOrDefault(p.Character.Id)}. {objective}"));
+            $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, {key}. {objective}"));
         TellTeleporterConnections(p, instance);
     }
 
@@ -724,16 +760,16 @@ public sealed class DragonAreas(World world)
                 Expeditions.Tell(p, "This dragon teleporter connection is already active.");
                 return true;
             }
-            var keys = instance.TeleporterKeys.GetValueOrDefault(p.Character.Id);
-            if (keys <= 0)
+            var carried = world.Carriables.Of(p);
+            if (carried?.Type.Name != IslandKey)
             {
-                Expeditions.Tell(p, "You need a teleporter key to activate this dragon teleporter.");
+                Expeditions.Tell(p, "You need the island key carried from the Spirit Weaver to activate this dragon teleporter.");
                 return true;
             }
-            instance.TeleporterKeys[p.Character.Id] = keys - 1;
+            world.Carriables.Release(p);
             SetTeleporterConnection(p, instance, node.ConnectionId, true);
-            Expeditions.Tell(p, $"Dragon teleporter activated; teleporter keys left: {keys - 1}.");
-            Log.Info("world", $"'{p.Character.Name}' activates dragon teleporter {node.ConnectionId}; keys {keys} -> {keys - 1}");
+            Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
+            Log.Info("world", $"'{p.Character.Name}' activates dragon teleporter {node.ConnectionId} with {IslandKey}");
             return true;
         }
 
@@ -823,7 +859,10 @@ public sealed class DragonAreas(World world)
         });
     }
 
-    /// <summary>A dragon mob died: count energy and key mobs, and a boss opens the reward chest and main exits.</summary>
+    /// <summary>
+    /// A dragon mob died: count energy, advance the encounter gate, drop the island key from the Spirit Weaver, and open the
+    /// reward chest plus main exits when the fire drake dies.
+    /// </summary>
     public void Killed(Map map, Mob mob, Player killer, IReadOnlyList<Player> credited)
     {
         if (Find(map.Cluster) is not { } instance) return;
@@ -833,14 +872,30 @@ public sealed class DragonAreas(World world)
         {
             var energy = instance.Energy.GetValueOrDefault(p.Character.Id) + Math.Max(1, mob.Template.Tier);
             instance.Energy[p.Character.Id] = energy;
-            if (mob.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase))
-            {
-                var keys = instance.TeleporterKeys.GetValueOrDefault(p.Character.Id) + 1;
-                instance.TeleporterKeys[p.Character.Id] = keys;
-                Expeditions.Tell(p, $"Teleporter key acquired ({keys}).");
-            }
         }
-        if (mob.Id != instance.BossId && mob.Template.Name != instance.Mode.BossMob) return;
+
+        if (mob.Id == instance.KeyBearerId || mob.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase))
+        {
+            if (world.Smugglers.Data?.Carriable(IslandKey) is { } keyType && keyType.Rarities.Count > 0)
+            {
+                var rarity = keyType.Rarities.Keys.Order().First();
+                world.Carriables.Drop(map, keyType, rarity, mob.Position);
+                foreach (var p in map.Players.Values)
+                    Expeditions.Tell(p, "The Spirit Weaver dropped a Dragon Area Island Key.");
+            }
+            else Log.Warn("world", $"{instance}: carriable {IslandKey} is missing; the teleporters cannot be activated");
+        }
+
+        if (instance.YoungDrakes.Remove(mob.Id))
+        {
+            var left = instance.YoungDrakes.Count;
+            foreach (var p in map.Players.Values)
+                Expeditions.Tell(p, left > 0 ? $"Young drake defeated; {left} remain." : "All young drakes are dead. The fire drake appears.");
+            if (left == 0) SpawnBoss(map, instance);
+            return;
+        }
+
+        if (mob.Id != instance.BossId) return;
         if (instance.BossDefeated) return;
         instance.BossDefeated = true;
         foreach (var chest in map.Objects.Values.OfType<LootChest>().Where(c => instance.RewardChests.Contains(c.Id)))
@@ -851,7 +906,7 @@ public sealed class DragonAreas(World world)
         foreach (var exit in instance.QuestExits.Where(e => e.Map == map))
         {
             exit.State = DragonAreaExitState.Active;
-            map.SendToObservers(exit, exit.BuildCreate(killer).First());
+            map.SendToObservers(exit, new DragonAreaExitStatusUpdateEvent { edh = exit.Id, edi = (byte)exit.State });
         }
         foreach (var p in map.Players.Values)
             Expeditions.Tell(p, "The fire drake is dead: its reward chest and the main exits are open.");
@@ -865,7 +920,8 @@ public sealed class DragonAreas(World world)
         foreach (var i in _instances.Values)
             yield return string.Create(CultureInfo.InvariantCulture,
                 $"  {i.Id} {i.Mode.Name} {i.Map.Id} T{i.Tier}: {world.Maps.Find(i.Id)?.Players.Count ?? 0} inside, {i.Entered.Count} entered, "
-                + $"{(i.BossDefeated ? "boss dead" : "boss alive")}, key bearer {i.KeyBearerId}, energy {i.Energy.Values.DefaultIfEmpty().Sum()}, keys {i.TeleporterKeys.Values.DefaultIfEmpty().Sum()}, "
+                + $"{(i.BossDefeated ? "boss dead" : i.BossSpawned ? "boss alive" : $"{i.YoungDrakes.Count} young drake(s)")}, "
+                + $"key bearer {i.KeyBearerId}, energy {i.Energy.Values.DefaultIfEmpty().Sum()}, "
                 + $"shuts down in {Math.Max(0, (i.ShutdownAt - now).TotalMinutes):0} min, back to {i.Back.Cluster}");
     }
 }
