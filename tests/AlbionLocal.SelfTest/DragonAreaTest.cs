@@ -161,10 +161,20 @@ public static class DragonAreaTest
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
         MistsTest.Move(world, s2, source.KeyInteractionPosition);
-        lock (world.Sync) s2.OnRequest(Request(new UseFunctionRequest { aia = 68 }, 5), encrypted: false);
+        var asked = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
+        {
+            wf = world.GameNow, jt = 7, ju = 12, jv = source.Id, jw = true, jx = source.KeyInteractionPosition, jy = source.Direction,
+        }, 5), encrypted: false);
+        var start = peer2.Responses.ElementAtOrDefault(asked);
+        MistsTest.Tick(world, clock, 0.1);
         var arrived = s2.Player!.PositionAt(DateTime.UtcNow);
-        Check(Vector2.Distance(arrived, destination.SpawnPosition) < 2,
-              $"UseDragonTeleporter 68: {source.GroupId} -> {destination.GroupId}, arrival {arrived} (expected {destination.SpawnPosition})");
+        Check(start is { ReturnCode: 0 } && start.Parameters.GetValueOrDefault((byte)0) is (byte)7
+              && start.Parameters.GetValueOrDefault((byte)1) is (byte)12
+              && Of(peer2, EventCodes.DoSimpleActionStart).Any(e => Convert.ToInt64(e.Parameters[5]) == source.Id)
+              && Of(peer2, EventCodes.DoSimpleActionFinished).Any(e => Convert.ToInt64(e.Parameters[3]) == source.Id)
+              && Vector2.Distance(arrived, destination.SpawnPosition) < 2,
+              $"UseTeleporterNode action 12: {source.GroupId} -> {destination.GroupId}, arrival {arrived} (expected {destination.SpawnPosition})");
 
         lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
         Check(instance.TeleporterKeys.GetValueOrDefault(hero.Id) == 1, "the key bearer adds a teleporter key");

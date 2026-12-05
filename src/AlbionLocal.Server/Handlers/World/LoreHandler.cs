@@ -26,6 +26,7 @@ public sealed partial class WorldSession
     private AlbionResponse? DoSimpleActionStart(DoSimpleActionStartRequest req)
     {
         if (Player is { } player && req.ju == Systems.LoreSnippets.ClaimAction) return world.Lore.Start(player, req);
+        if (Player is { } teleporter && req.ju == 12) return world.DragonAreas.SimpleActionStart(teleporter, req);
         Log.Warn(Name, $"DoSimpleActionStart action {req.ju} is not run here: sending the empty response");
         return new DoSimpleActionStartResponse().FillEmpty();
     }

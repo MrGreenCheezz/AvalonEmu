@@ -743,6 +743,68 @@ public sealed class DragonAreas(World world)
         return true;
     }
 
+    /// <summary>
+    /// DoSimpleActionStart action 12 (UseTeleporterNode). The client sends the clicked node in key 3, then expects the
+    /// generic simple-action response and start/finished events; the MoveResponse follows on the next tick so it cannot
+    /// overtake the operation response that clears the client's pending interaction.
+    /// </summary>
+    public DoSimpleActionStartResponse SimpleActionStart(Player p, DoSimpleActionStartRequest req)
+    {
+        var answer = new DoSimpleActionStartResponse
+        {
+            aq0 = req.jt,
+            aq1 = req.ju,
+            aq2 = world.GameNow,
+            Extra = { [0] = req.jt },
+        };
+        if (p.Map is not { } map || Find(map.Cluster) is not { } instance
+            || instance.Teleporters.FirstOrDefault(n => n.Id == req.jv) is not { } node)
+        {
+            Expeditions.Tell(p, "This dragon teleporter no longer exists.");
+            return answer;
+        }
+        if (!instance.TeleporterConnections.GetValueOrDefault(node.ConnectionId))
+        {
+            Expeditions.Tell(p, "This dragon teleporter is inactive.");
+            return answer;
+        }
+        var destination = instance.Teleporters
+            .Where(n => n != node && n.ConnectionId == node.ConnectionId)
+            .MinBy(n => Vector2.Distance(n.SpawnPosition, node.SpawnPosition));
+        if (destination is null)
+        {
+            Expeditions.Tell(p, "This dragon teleporter has no paired destination.");
+            return answer;
+        }
+
+        p.SendAround(new DoSimpleActionStartEvent
+        {
+            ddn = p.Id,
+            b3o = world.GameNow,
+            b3p = world.GameNow,
+            b3q = req.ju,
+            b3r = req.jt,
+            b3s = node.Id,
+            Extra = new() { [4] = req.jt },
+        });
+        world.Post(() =>
+        {
+            if (p.Session.Player != p || p.Map != map || p.Session.Status != Network.SessionStatus.InWorld) return;
+            p.Session.Relocate(destination.SpawnPosition, destination.Direction);
+            p.SendAround(new DoSimpleActionFinishedEvent
+            {
+                ddn = p.Id,
+                b3k = req.jt,
+                b3l = req.ju,
+                b3m = node.Id,
+                b3n = req.jw,
+            });
+            Expeditions.Tell(p, $"Dragon teleporter: {node.GroupId} -> {destination.GroupId}.");
+            Log.Info("world", $"'{p.Character.Name}' uses dragon teleporter {node.ConnectionId}: {node.GroupId} -> {destination.GroupId}");
+        });
+        return answer;
+    }
+
     private void SetTeleporterConnection(Player p, DragonAreaInstance instance, string connection, bool active)
     {
         if (!instance.TeleporterConnections.ContainsKey(connection)) return;
