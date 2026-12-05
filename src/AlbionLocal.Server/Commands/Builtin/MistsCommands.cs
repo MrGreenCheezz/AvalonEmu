@@ -8,7 +8,7 @@ namespace AlbionLocal.Server.Commands.Builtin;
 
 /// <summary>
 /// The Mists (stageL mists SPEC §7 item 7, §8): .mists (status) and .mists standing for every player; .mists portal, .mists list, .mists close and,
-/// phase B, .mists dungeon, .mists wisp and .mists standing add for GMs (<see cref="Mists"/>).
+/// phase B, .mists dungeon, .mists wisp, .mists cage and .mists standing add for GMs (<see cref="Mists"/>).
 /// </summary>
 public static class MistsCommands
 {
@@ -98,6 +98,18 @@ public static class MistsCommands
         var mob = world.Mists.SpawnWisp(zone, map, zone.Mode, level, player.PositionAt(DateTime.UtcNow) + new Vector2(6, 0), world.Mists.LeadsTo(zone))
                   ?? throw new CommandError($"{zone.Mode.Name} has no portal wisp of rarity {level}");
         ctx.Reply($"{mob}: it bursts into a portal of {world.Mists.LeadsTo(zone).Name} (rarity {level}) once you come near");
+    }
+
+    /// <summary>.mists cage: the zone faction's caged wisp 4 m from the player, for testing the guard, channel, state and reward flow.</summary>
+    [Command("mists cage", Level = AccountLevel.GameMaster, Help = "puts a caged wisp next to you in your mists zone")]
+    public static void Cage(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        var world = ctx.World;
+        if (world.Mists.Find(player.Map?.Cluster) is not { } zone || player.Map is not { } map) throw new CommandError("the player is in no mists zone");
+        var cage = world.Mists.SpawnCagedWisp(zone, map, player.PositionAt(DateTime.UtcNow) + new Vector2(4, 0))
+                   ?? throw new CommandError("cagedobjects.bin has no caged wisp for this zone's faction");
+        ctx.Reply($"{cage} ({cage.State})");
     }
 
     /// <summary>.mists standing: the player's Brecilien standing, its rank and the favour to spend at the City Trader.</summary>

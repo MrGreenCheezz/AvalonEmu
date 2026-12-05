@@ -1116,6 +1116,10 @@ there, with knockdowns (`Pvp:Mode` `Consensual`, `Pvp:LethalDeath` false); a Blu
   coloured wisps are the way into the rarer zones. In a black solo zone a resource wisp may show up too (`ResourceWispChance` 50 %): its
   portal leads into a **resource zone** (Silken Glade, Misty Wilds, Ironheart Vale, Veiled Crags, …): a small zone of one resource for 7.5
   minutes x `LifetimeFactor`, arriving on its own spawn points, whose way on leads back into the black mists.
+- **Caged wisps** (phase B): a zone's `WISPS` treasure roll places the faction's caged wisp at a camp. Its nearby living guards keep it
+  `Protected`; once they are dead it becomes `Closed`. The client's open-cage action channels for 3 s, then sends the open state and awards
+  `PVPCHALLENGE_MISTS_CAGED_WISP`: the data's 1 560 PvE fame / 2 (780 combat fame) and 160 Brecilien standing. Opening is once per cage;
+  moving away, being knocked down, guards returning, cancelling or the instance closing aborts the channel without a reward.
 - **Brecilien's static entrance** (phase B, `StaticEntrance`): its gate in the entrance hub (5001) lists the open modes; choose one within
   8 m and after the 3 s countdown you are in a new zone of that mode (mundane), your way back the gate. The gate then stays closed to you for
   5 minutes (the client's debuff). The roads entrance beside it is shown, but its use is refused (the Roads of Avalon have no city link here).
@@ -1141,7 +1145,8 @@ there, with knockdowns (`Pvp:Mode` `Consensual`, `Pvp:LethalDeath` false); a Blu
 `.mists` tells you your zone (mode, rarity, tier, the time left, your way back), `.mists standing` your Brecilien standing. GMs: `.mists portal
 <mode> [rarity]` (a portal of `MISTS_SOLO_YELLOW`, `MISTS_SOLO_BLACK` or `MISTS_DUO_BLACK` on the random dungeon spot nearest you, rarity
 0-4), `.mists list`, `.mists close [id]` (your zone, or that one, closes now: everyone out), `.mists dungeon` (a Knightfall Abbey portal next
-to you), `.mists wisp [rarity]` (a portal wisp next to you), `.mists standing add <points>`.
+to you), `.mists wisp [rarity]` (a portal wisp next to you), `.mists cage` (the zone faction's caged wisp next to you), `.mists standing
+add <points>`.
 
 ## Faction warfare (PvE side)
 
@@ -3369,6 +3374,7 @@ Commands start with a `.` and are typed either into the game's chat or into the 
 | `.mists list` | GameMaster | the live mists zones (mode, map, tier, rarity, players, time left, treasures to come, bosses, private or shared) |
 | `.mists dungeon` | GameMaster | puts a Knightfall Abbey portal (your zone mode's dungeon, a tier by the data's weights) 4 m next to you in your mists zone |
 | `.mists wisp [rarity]` | GameMaster | puts a portal wisp (rarity 0-4, default a roll) 6 m next to you in your mists zone: come near and it bursts into a portal of the zone's next mode |
+| `.mists cage` | GameMaster | puts the zone faction's caged wisp 4 m next to you in your mists zone |
 | `.mists standing` | Player | your Brecilien standing, its rank (1-10) and the favour the City Trader takes |
 | `.mists standing add <points>` | GameMaster | gives you that much Brecilien standing (and its favour), as the mists' kills do |
 | `.mists close [id]` | GameMaster | your mists zone (or the one of that id) closes now: everyone inside goes out to the way back |

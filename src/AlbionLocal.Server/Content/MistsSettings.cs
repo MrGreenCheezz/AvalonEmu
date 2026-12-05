@@ -16,14 +16,15 @@ public sealed record MistsSettings
 {
     /// <summary>
     /// The built-in treasure map (SPEC §6.4 [inference by name], Q7): a subtype → the names one of its rolls draws from, "{tier}" the zone's tier
-    /// (4-8). A LootChestSpawnpoint of lootchests.xml becomes a chest, a mobs.xml mob a mob (MYTHICALMOBS: the mist boss). Subtypes left out
-    /// (WISPS, SPECIALMOBS, RESOURCE_*: phase B, or no client object) spawn nothing.
+    /// (4-8). A LootChestSpawnpoint of lootchests.xml becomes a chest, a mobs.xml mob a mob (MYTHICALMOBS: the mist boss),
+    /// and WISPS places a faction caged wisp. Subtypes left out (SPECIALMOBS, RESOURCE_*: no client object) spawn nothing.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultTreasures = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
         ["CHEST"] = ["MISTS_TREASURE_SOLO"],
         ["COFFER"] = ["MISTS_TREASURE_COFFER_SOLO"],
         ["MYTHICALMOBS"] = ["T{tier}_MOB_MISTS_GRIFFIN", "T{tier}_MOB_MISTS_SPIDER", "T{tier}_MOB_MISTS_FAIRYDRAGON"],
+        ["WISPS"] = ["CAGED_WISP_{faction}"],
     };
 
     /// <summary>Phase B: Knightfall Abbey's treasures (its treasurespawnpoint tiles of the subtype): the lootchests.xml MISTS_DUNGEON_* spawnpoints.</summary>
@@ -49,6 +50,8 @@ public sealed record MistsSettings
         ["StaticBlocked"] = "The mists entrance stays closed to you for {seconds} s.",
         ["StandingTooLow"] = "This needs Brecilien standing {need}; you have {have}.",
         ["RoadsClosed"] = "The roads entrance of Brecilien is not open on this server yet.",
+        ["CagedWispRefused"] = "The caged wisp cannot be freed: {why}.",
+        ["CagedWispOpened"] = "The caged wisp is free.",
     };
 
     public static MistsSettings Default { get; } = new();

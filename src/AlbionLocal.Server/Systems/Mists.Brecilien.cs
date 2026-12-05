@@ -156,6 +156,7 @@ public sealed partial class Mists
         c.MistStanding = Math.Min(StandingRanks[^1] * 10000, before + add);
         var gained = c.MistStanding - before;
         if (gained <= 0) return;
+        world.Saves.MarkChanged(c);
         SendStanding(p, gained);
         if (RankOf(c.MistStanding) > RankOf(before))
             Expeditions.Tell(p, Settings.Text("Standing", ("gain", (gained / 10000).ToString("N0", CultureInfo.InvariantCulture)),

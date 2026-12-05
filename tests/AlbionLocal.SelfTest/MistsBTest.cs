@@ -24,12 +24,131 @@ public static class MistsBTest
 {
     public static IEnumerable<(string, Action)> All =>
     [
+        ("mists B: caged wisp (data, guards, channel, reward, cancellation, natural WISPS roll)", CagedWisp),
         ("mists B: Knightfall Abbey's layout (124 room flags, 3 boss rooms 90 m apart, layers), the static entrance's mode ids, the presets", Data),
         ("mists B: a Knightfall Abbey wave, its entry, a boss chest unlocked by its boss, the standing and the trader's gate, the exit 538, a wisp's portal, a Drifter", Abbey),
         ("mists B: Brecilien's static entrance (op 477: 8 m, the push after 3 s, the 300 s block) and the official camp free-for-all (544, Hostile)", Brecilien),
     ];
 
     private static ClusterStore Store => Client.Clusters!;
+
+    private static void CagedWisp()
+    {
+        var data = Store.CagedObjects;
+        var morgana = data.Find("CAGED_WISP_MORGANA");
+        var heretic = data.Find("CAGED_WISP_HERETIC");
+        var undead = data.Find("CAGED_WISP_UNDEAD");
+        var reward = morgana is null ? null : data.ObjectiveFor(morgana, "mistsyellow");
+        Check(morgana is { Index: 0, OpenDurationSeconds: 3 } && heretic is { Index: 1 } && undead is { Index: 2 }
+              && reward is { Name: "PVPCHALLENGE_MISTS_CAGED_WISP", PveKillFame: 1560, PveKillFameTier: 4, MinDivisor: 2 }
+              && Math.Abs(reward.StandingReward("mistcity") - 160) < 0.001,
+              "cagedobjects ids 0/1/2, 3 s open; PVPCHALLENGE_MISTS_CAGED_WISP fame 1560/2 and Brecilien standing 160");
+
+        var (world, clock, dir, characters) = World(ServerConfig.PveDefaults.Mists, PvpMode.Consensual, 41);
+        var t5 = RoyalT5();
+        var spot = t5.DungeonMarkers.First(m => m.Type == "SOLO").Position + new Vector2(3, 0);
+        var hero = Hero(characters, t5.Id, spot);
+        var (s, _, _) = Join(world, hero.Id);
+        Enter(world, clock, s, Portal(world, t5.Id, spot, "MISTS_SOLO_YELLOW", 0), 1);
+        var (s2, peer, _) = Join(world, hero.Id);
+        var me = s2.Player!;
+        var map = me.Map!;
+        var zone = world.Mists.Find(map.Cluster)!;
+        var wild = zone.Treasures.FirstOrDefault(t => t.Subtype == "WISPS");
+        Check(wild is not null, $"{zone.Mode.Name}: a WISPS roll is planned for {(wild?.Due - zone.Created)?.TotalSeconds:0} s");
+
+        var mobs = map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && !m.Removed).Select(m => m.Position).ToList();
+        var min = map.Template!.Origin + new Vector2(30);
+        var max = map.Template.Origin + map.Template.Size - new Vector2(30);
+        var at = (from x in Enumerable.Range(0, 40)
+                  from z in Enumerable.Range(0, 40)
+                  let p = min + new Vector2(x * 12, z * 12)
+                  where p.X <= max.X && p.Y <= max.Y && mobs.All(m => Vector2.Distance(m, p) > Mists.CagedWispGuardRadius + 2)
+                  select p).First();
+        Mob guard;
+        MistsCagedWispObject cage;
+        lock (world.Sync)
+        {
+            var template = map.Objects.Values.OfType<Mob>().FirstOrDefault()?.Template
+                           ?? Store.Mobs.All.First(m => m.Faction.Length > 0 && !m.Faction.Equals("WISPS", StringComparison.OrdinalIgnoreCase));
+            guard = SpawnManager.SpawnAt(map, template, at, 0, world);
+            cage = world.Mists.SpawnCagedWisp(zone, map, at)!;
+        }
+        var shown = cage.BuildCreate(me).OfType<NewCagedObjectEvent>().Single();
+        Check(cage.State == CagedObjectState.Protected && shown.eeq == cage.Definition.Index
+              && shown.eet == "CAGED_WISP_" + zone.Build.Faction && shown.eeu == 0
+              && Vector2.Distance(shown.eer, at) < 0.01f,
+              $"532 {{1 {shown.eeq}, 4 {shown.eet}, 5 {shown.eeu}}}; the guard keeps it Protected");
+
+        Move(world, s2, at + new Vector2(10, 0));
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 7, ju = Mists.OpenCagedWispAction, jv = cage.Id }, 20), encrypted: false);
+        var far = peer.Responses[^1];
+        Move(world, s2, at + new Vector2(2, 0));
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 8, ju = Mists.OpenCagedWispAction, jv = cage.Id }, 21), encrypted: false);
+        var guarded = peer.Responses[^1];
+        Check(far.ReturnCode != 0 && guarded.ReturnCode != 0 && cage.State == CagedObjectState.Protected,
+              $"out of reach refused ({far.ReturnCode}); guards still stand refused ({guarded.ReturnCode})");
+
+        lock (world.Sync) Combat.Damage(me, guard, 1e9, EffectType.Physical, HitOrigin.Direct, 0, world.GameNow);
+        Tick(world, clock, 0.1);
+        Check(cage.State == CagedObjectState.Closed, "the guard dead: 533 moves the cage Protected -> Closed");
+
+        var mark = peer.Events.Count;
+        var fameBefore = me.Character.Fame;
+        var standingBefore = me.Character.MistStanding;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 9, ju = Mists.OpenCagedWispAction, jv = cage.Id }, 22), encrypted: false);
+        var started = peer.Responses[^1];
+        Tick(world, clock, 3.1);
+        var events = peer.Events.Skip(mark).ToList();
+        var opened = events.FirstOrDefault(e => Code(e) == (int)EventCodes.CagedObjectStateUpdated);
+        var finished = events.FirstOrDefault(e => Code(e) == (int)EventCodes.DoSimpleActionFinished);
+        var fame = events.FirstOrDefault(e => Code(e) == (int)EventCodes.UpdateFame);
+        var standing = events.FirstOrDefault(e => Code(e) == (int)EventCodes.UpdateStanding);
+        Check(started.ReturnCode == 0 && cage.State == CagedObjectState.Open
+              && opened is not null && Convert.ToInt32(opened.Parameters[1]) == 2
+              && finished is not null && Convert.ToInt64(finished.Parameters[3]) == cage.Id
+              && fame is not null && Convert.ToInt64(fame.Parameters[2]) == 7_800_000
+              && me.Character.Fame == fameBefore + 7_800_000 && me.Character.MistStanding == standingBefore + 1_600_000
+              && standing is not null && Convert.ToInt64(standing.Parameters[2]) == 1_600_000,
+              $"action 3: rc 0, 3 s, 533 Open, 494; +780 combat fame and +160 Brecilien standing");
+
+        mark = peer.Events.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 10, ju = Mists.OpenCagedWispAction, jv = cage.Id }, 23), encrypted: false);
+        Check(peer.Responses[^1].ReturnCode != 0 && !peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.UpdateFame),
+              "opening an open cage is refused and pays nothing again");
+
+        MistsCagedWispObject second;
+        lock (world.Sync) second = world.Mists.SpawnCagedWisp(zone, map, at + new Vector2(2, 0))!;
+        mark = peer.Events.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 11, ju = Mists.OpenCagedWispAction, jv = second.Id }, 24), encrypted: false);
+        var secondStarted = peer.Responses[^1];
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionCancelRequest { wf = world.GameNow, js = 11 }, 25), encrypted: false);
+        Tick(world, clock, 3.1);
+        Check(secondStarted.ReturnCode == 0 && second.State == CagedObjectState.Closed
+              && peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DoSimpleActionCancel)
+              && !peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DoSimpleActionFinished),
+              "cancelling action 3 sends 493 and leaves the cage Closed without a reward");
+
+        if (wild is not null)
+        {
+            var remaining = (wild.Due - world.Now).TotalSeconds;
+            if (remaining > 0) Tick(world, clock, remaining + 1);
+            var natural = map.Objects.Values.OfType<MistsCagedWispObject>().FirstOrDefault(c => c != cage && c != second);
+            Check(natural is not null && natural.Definition.Name.StartsWith("CAGED_WISP_", StringComparison.Ordinal),
+                  $"the natural WISPS treasure spawned {natural?.Definition.Name} at ({natural?.Position.X:0.#}, {natural?.Position.Y:0.#})");
+        }
+
+        MistsCagedWispObject closing;
+        lock (world.Sync) closing = world.Mists.SpawnCagedWisp(zone, map, me.PositionAt(DateTime.UtcNow) + new Vector2(4, 0))!;
+        mark = peer.Events.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest { wf = world.GameNow, jt = 12, ju = Mists.OpenCagedWispAction, jv = closing.Id }, 26), encrypted: false);
+        lock (world.Sync) world.Mists.Close(zone, "test");
+        Tick(world, clock, 3.1);
+        Check(closing.State == CagedObjectState.Closed && peer.Events.Skip(mark).All(e => Code(e) != (int)EventCodes.DoSimpleActionFinished)
+              && peer.Events.Skip(mark).All(e => Code(e) != (int)EventCodes.UpdateFame),
+              "closing the instance cancels a pending cage channel without paying");
+        Done(world, characters, dir);
+    }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
 
@@ -144,6 +263,7 @@ public static class MistsBTest
         bool capped;
         lock (world.Sync)
         {
+            me.Character.MistStanding = 149_999L * 10000; // deterministic gate check: the roll and boss fame vary with the map seed
             low = world.Mists.TraderRefusal(me, token, 1);
             me.Character.MistStanding = 150_000L * 10000;
             me.Character.MistFavor = 675L * 10000;

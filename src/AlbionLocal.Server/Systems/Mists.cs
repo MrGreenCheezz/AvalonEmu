@@ -687,7 +687,9 @@ public sealed partial class Mists(World world)
             for (var i = 0; i < t.Rolls; i++)
             {
                 if (rng.NextDouble() >= t.Chance) continue;
-                Plan(t.Subtype, names[rng.Next(names.Count)].Replace("{tier}", zone.Tier.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal),
+                Plan(t.Subtype, names[rng.Next(names.Count)]
+                        .Replace("{tier}", zone.Tier.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                        .Replace("{faction}", zone.Build.Faction, StringComparison.Ordinal),
                     t.InitialBlockSeconds, t.FinalBlockSeconds);
             }
         }
@@ -710,6 +712,11 @@ public sealed partial class Mists(World world)
         if (t.Subtype == ResourceWisp)
         {
             if (Data?.Modes.GetValueOrDefault(t.Name) is { } resource) SpawnWisp(zone, map, resource, RollRarity(zone.Reroll, map.Random), t.At, null);
+            return;
+        }
+        if (t.Name.StartsWith("CAGED_WISP_", StringComparison.Ordinal))
+        {
+            SpawnCagedWisp(zone, map, t.At, t.Name);
             return;
         }
         if (world.Clusters?.LootChestsIfLoaded is { } chests && chests.Spawnpoints.TryGetValue(t.Name, out var behaviour))
@@ -840,6 +847,7 @@ public sealed partial class Mists(World world)
                 Expeditions.Tell(p, Settings.Text("Closed", ("place", to.Cluster)));
                 p.Session.Teleport(to, p.Combat.Down is { Kind: KnockdownKind.Dead } ? Death.RespawnVia : $"mists:{zone.Id}:closed");
             }
+            CagedWispsClosed(map);
             world.Maps.Unload(map, force: true);
         }
         _zones.Remove(zone.Id);
