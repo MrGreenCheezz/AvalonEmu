@@ -169,8 +169,14 @@ public sealed record MobTemplate
     /// <summary>immunetoforcedmovement="true": no knockback, pull or fear.</summary>
     public bool ImmuneToForcedMovement { get; init; }
 
-    /// <summary>collisionradius (0.75 on most mobs; 0 when missing): the range checks of the attacks on it count from its edge.</summary>
+    /// <summary>collisionradius (0.75 on most mobs; 0 when missing): physical movement collision.</summary>
     public float CollisionRadius { get; init; }
+
+    /// <summary>attackcollisionradius: the circle the client draws for targeting and attack-range checks.</summary>
+    public float AttackCollisionRadius { get; init; }
+
+    /// <summary>The target circle used by attack and direct-spell range checks; physical collision is the fallback.</summary>
+    public float TargetRadius => AttackCollisionRadius > 0 ? AttackCollisionRadius : CollisionRadius;
 
     /// <summary>namelocatag (the "@MOB_..." text key; KnockedDown key 3, NewLoot key 3).</summary>
     public string? NameLocaTag { get; init; }
@@ -319,6 +325,7 @@ public sealed class MobStore
                 CrowdControlResistance = F("crowdcontrolresistance"),
                 ImmuneToForcedMovement = B("immunetoforcedmovement"),
                 CollisionRadius = F("collisionradius"),
+                AttackCollisionRadius = F("attackcollisionradius"),
                 NameLocaTag = S("namelocatag"),
                 Avatar = S("avatar") ?? "",
                 AvatarRing = S("avatarring") ?? "",

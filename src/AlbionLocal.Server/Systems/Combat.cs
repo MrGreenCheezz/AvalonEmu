@@ -297,14 +297,17 @@ public static class Combat
             Limit(p.World.GameData, ResistanceKey(type), mob: false)));
     }
 
-    /// <summary>Distance between the edges of a player and a mob (centre distance less both collision radii, not below 0).</summary>
-    public static float EdgeDistance(Player p, Vector2 at, Mob mob) =>
-        Math.Max(0, Vector2.Distance(at, mob.Position) - mob.Template.CollisionRadius - p.World.CollisionRadius);
+    /// <summary>
+    /// Distance from the player's range arc to the mob's attack circle. The client draws that circle from
+    /// attackcollisionradius, so physical collision radius and the player's centre are not part of this check.
+    /// </summary>
+    public static float EdgeDistance(Player _, Vector2 at, Mob mob) =>
+        Math.Max(0, Vector2.Distance(at, mob.Position) - mob.Template.TargetRadius);
 
-    /// <summary>Distance between the edges of a player and a mob at a historical GameTimeStamp.</summary>
-    public static float EdgeDistance(Player p, Vector2 at, Mob mob, long ticks) =>
+    /// <summary>The same attack-circle distance at a historical GameTimeStamp.</summary>
+    public static float EdgeDistance(Player _, Vector2 at, Mob mob, long ticks) =>
         Math.Max(0, Vector2.Distance(at, mob.Movement.PositionAt(new DateTime(ticks, DateTimeKind.Utc)))
-            - mob.Template.CollisionRadius - p.World.CollisionRadius);
+            - mob.Template.TargetRadius);
 
     // ---- events ----
 

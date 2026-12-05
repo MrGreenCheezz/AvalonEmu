@@ -235,7 +235,7 @@ public static partial class SpellCasts
             // StageN spells2: the newest stored target of its tag (a unit, or a point such as AFTER_IMAGE's image), within castrange + 1 m.
             target = stored.Unit;
             point = stored.Unit is { } u ? SpellMovement.PositionOf(u, start) : stored.Point;
-            if (Vector2.Distance(here, point) > spell.CastRange + RangeTolerance + (stored.Unit is Mob sm ? sm.Template.CollisionRadius : 0)) return (null, CastRefusal.OutOfRange);
+            if (Vector2.Distance(here, point) > spell.CastRange + RangeTolerance + (stored.Unit is Mob sm ? sm.Template.TargetRadius : 0)) return (null, CastRefusal.OutOfRange);
         }
         else if (SpellTargets.NamesTarget(cls))
         {
