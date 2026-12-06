@@ -9,9 +9,8 @@ namespace AlbionLocal.Server.Systems;
 
 /// <summary>
 /// Carried objects (analysis/work/stageR/smugglers/SPEC.md §4, "SPEC" here): what a player carries, as the carriables.xml type and rarity, and
-/// its carry buff. The client knows the carried object by that buff alone (carriables.xml: "carrybuff needs to be unique, because a specific
-/// crystal is also identified by it when coming from the carrybuff"), so carrying is: the buff on (all its effects Active, until removed),
-/// and this record. The mechanics are the type's and work for every carriable type (hideout power cores, faction battle standards, …);
+/// its carry buff. Carrying is the buff on (all its effects Active, until removed), this record, and the client's CarriedObjectUpdate (488)
+/// active/inactive state. The mechanics are the type's and work for every carriable type (hideout power cores, faction battle standards, …);
 /// only the smugglers' crate has a source and a destination on this server (<see cref="Smugglers"/>).
 /// <list type="bullet">
 /// <item>Losing (SPEC §4.3): the carrier dies (the death clears its spells, the buff with them: persistsafterknockdown keeps it while knocked
@@ -68,6 +67,14 @@ public sealed class Carriables(World world)
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
         _carried[p] = new Carried(type, rarity, map, p.PositionAt(DateTime.UtcNow));
+        p.SendAround(new CarriedObjectUpdateEvent
+        {
+            bui = p.Id,
+            buj = type.Index,
+            buk = rarity,
+            bul = true,
+            bum = now,
+        });
         Log.Info("world", $"'{p.Character.Name}' carries {type.Name} rarity {rarity} ({info.CarryBuff})");
         return true;
     }
@@ -82,6 +89,14 @@ public sealed class Carriables(World world)
             SpellEffects.Send(world, p);
             SpellEffects.Refresh(world, p);
         }
+        p.SendAround(new CarriedObjectUpdateEvent
+        {
+            bui = p.Id,
+            buj = c.Type.Index,
+            buk = c.Rarity,
+            bul = false,
+            bum = world.GameNow,
+        });
         return c;
     }
 

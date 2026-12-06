@@ -154,6 +154,7 @@ public static class DragonAreaTest
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
         var youngDrakes = inside.Objects.Values.OfType<Mob>().Where(m => instance!.YoungDrakes.Contains(m.Id)).ToList();
+        var giants = inside.Objects.Values.OfType<Mob>().Where(m => m.Template.Name.Contains("_GIANT", StringComparison.Ordinal)).ToList();
         var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
         var nearestKeyChest = instance!.KeyPedestal is { } pedestal
             ? chests.Where(c => !instance.RewardChests.Contains(c.Id)).MinBy(c => Vector2.Distance(c.Position, pedestal))
@@ -194,6 +195,27 @@ public static class DragonAreaTest
               $"539 carries four localquest indexes (got {localQuestInfos.Parameters.GetValueOrDefault((byte)1)?.GetType().Name})");
         Check(localQuestInfos.Parameters.GetValueOrDefault((byte)8) is float[] { Length: 8 } positions,
               $"539 carries four objective positions (got {localQuestInfos.Parameters.GetValueOrDefault((byte)8)?.GetType().Name})");
+        var giant = giants.FirstOrDefault();
+        var giantReference = giant?.Template.AI?.Attribute("reference")?.Value;
+        var giantBase = giantReference is { } gn ? (world.Clusters?.Mobs.Find(gn)) : null;
+        Check(giant is not null && giant.Template.Hostility == NpcHostility.Hostile && giant.Template.AggroRadius > 0
+              && giant.AI.Kind != "NullAI",
+              $"dragon Keeper giants are hostile and actively attack ({giant?.Template.Name}: {giant?.Template.Hostility}, "
+              + $"aggro {giant?.Template.AggroRadius}, attack {giant?.Template.AttackType}, {giant?.AI.Kind}; AI {giant?.Template.AI}; "
+              + $"reference {giantBase?.Name}: attack {giantBase?.AttackType}, AI {giantBase?.AI})");
+        if (giant is not null)
+        {
+            MistsTest.Tick(world, clock, 31);
+            world.MobAi = true;
+            Mob testGiant = null!;
+            lock (world.Sync)
+                testGiant = SpawnManager.SpawnAt(inside, giant.Template, s2.Player.PositionAt(DateTime.UtcNow) + new Vector2(0, 3), 0, world, behavior: "GUARD");
+            MistsTest.Tick(world, clock, 6.1);
+            Check(testGiant.Threat.ContainsKey(s2.Player) || testGiant.TargetId == s2.Player.Id,
+                  $"{testGiant.Template.Name} acquires a player standing 3 m away ({testGiant.AI.Describe()})");
+            lock (world.Sync) SpawnManager.Despawn(testGiant, world, respawn: false);
+            world.MobAi = false;
+        }
 
         lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
         var keyDrop = inside.Objects.Values.OfType<CarriableDrop>().Single(d => d.Type.Name == DragonAreas.IslandKey);
@@ -213,6 +235,11 @@ public static class DragonAreaTest
         MistsTest.Tick(world, clock, Math.Max(0.2, keyDrop.Type.PickupSeconds) + 0.1);
         Check(world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey && !inside.Objects.ContainsKey(keyDrop.Id),
               "the key-bearing Spirit Weaver releases DRAGON_AREA_ISLAND_KEY onto its pedestal and the player picks it up");
+        var carrying = Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault();
+        Check(carrying is not null && Convert.ToInt64(carrying.Parameters.GetValueOrDefault((byte)0)) == s2.Player.Id
+              && Convert.ToInt32(carrying.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
+              && Convert.ToBoolean(carrying.Parameters.GetValueOrDefault((byte)3)),
+              "the picked-up island key sends CarriedObjectUpdate (488 active), so the client can place it on a pedestal");
 
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
@@ -230,6 +257,9 @@ public static class DragonAreaTest
         Check(instance.TeleporterConnections[source.ConnectionId] && source.State == DragonAreaTeleporterState.Active
               && world.Carriables.Of(s2.Player!) is null,
               "the carried island key activates the teleporter and is consumed");
+        Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } released
+              && !Convert.ToBoolean(released.Parameters.GetValueOrDefault((byte)3)),
+              "activating the pedestal sends CarriedObjectUpdate inactive and removes the key from the client's hands");
 
         var asked = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
