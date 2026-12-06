@@ -21,6 +21,36 @@
   (679) is now sent after the client has applied the `NewTeleporterNode` events, with one retry, so pedestals can accept the
   carried key. The primary-quest text argument now matches the client's
   `RelevantMobCountForKillPercentageInArea` variable.
+- `NewTeleporterNode` and `TeleporterNodeStateChanged` now carry the actual key-present flag instead of a constant `true`.
+  Retrieving a key therefore clears the pedestal model on both connection endpoints, and inactive pedestals on other islands
+  can accept the carried key normally.
+- Teleporter state changes now use the client's 677 upsert path so the inserted/removed key survives visual updates. Joining
+  re-sends the complete node set before the 679 and 680 connection tables, allowing the minimap line overlay to distinguish
+  inactive, recently activated and established routes.
+- The Ancient Lands main quest now sends `edl=target` and `edm=progress` as the client expects, fixing the young-drake
+  tracker from `4/0` to `0/4`. `LocalQuestInfos` (539) also carries the real local-quest index in `d8q`.
+- A teleporter key is now stored only on the endpoint where it was inserted. Both endpoints keep the open route, but only
+  the source pedestal exposes the key and can retrieve it; the destination cannot reclaim it remotely.
+- Inserting a teleporter key now sends its response before the native `DeliverCarriableObjectStart` state event. Removing the
+  later generic simple-action event prevents it from replacing the working native `ActionState 39` progress bar.
+- Key retrieval keeps the native retrieve events for item and pedestal state, and adds the client's working `ActionState 39`
+  resource-bar event because this client has no cast-bar branch for `ActionState 44`. The aliased start, cancel and finish
+  events use only the existing protocol and leave the client files untouched.
+- Key pedestal placement and retrieval now share one request-to-completion state machine. Their visible channels start
+  200 ms after the operation response, receive a fresh full-duration timestamp there, and are completed or cancelled only
+  by the same action record, preventing the request response from painting and then immediately clearing the progress bar.
+- Both key channels now end in the client's verified `SimpleAction 12` action state, which feeds
+  `CastBarsHudGui.DisplaySimpleActionProgress`; the native deliver/retrieve events still drive the key and pedestal animations.
+- Dragon-area drake islands now adopt the `M_DR_Drake_01` template's authored neutral drake instead of adding a second
+  young drake at the island centre. Only an explicitly mapped key guardian creates a key, and each guardian can do so once.
+- Self-target pulls now retain the original hit target as their movement anchor. `SKILLSHOT_TELEPORT`/Shadow Edge and
+  `GHOSTSTRIKE` therefore move the caster through the victim by their negative `enddistance` instead of receiving a zero-length
+  path and staying in place.
+- Self knockbacks with `fromwhere="FromCollisionPoint"` now use the cast/collision point rather than the caster's own position.
+  `JUMPSHOT2` and `BACK_SLASH` therefore launch the caster opposite the aim instead of along the shooting direction.
+- Teleporter activation and retrieval send only the changed `TeleporterConnectionStateChanged` (680) entry after the initial
+  join snapshot. They no longer repeat the full 679 table, which made the client re-register all teleporter map labels while
+  a retrieved key was carried.
 
 ## 2026-12-06 — Day 7 Abyssal Depths closed loop
 

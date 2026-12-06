@@ -794,7 +794,7 @@ public static partial class SpellCasts
             foreach (var sub in a.Subs)
                 if (sub is { Tag: "knockback" or "pull" or "forcedmovement" })
                     SpellMovement.Push(world, a.Context.Caster, a.Spell, sub, a.Unit, a.Context.Source ?? SpellMovement.PositionOf(a.Context.Caster, a.Context.Ticks),
-                        a.Context.Ticks, a.Context.FromArea);
+                        a.Context.Ticks, a.Context.FromArea, a.Context.Target, a.Context.Point);
         // The caster's own dash or blink goes out before its list (stageM movement NOTES §1 E: the official own dashes, 8 of 8, send
         // CastSpell, ForcedMovement and the ActiveSpellEffectsUpdate after them): its list waits for Run.
         var ownMove = !c.FromArea && c.Depth == 0 && spell.Effects.Any(n => n.Name.LocalName is "dash" or "teleport" && Holds(plan, c, n)) && changed.Contains(c.Caster);
@@ -925,7 +925,7 @@ public static partial class SpellCasts
                     plan.Removals.Add((c, node, unit));
                     continue;
                 }
-                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow) is not { } sub) continue;
+                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow, c.Target, c.Point) is not { } sub) continue;
                 if (!own.TryGetValue(unit.Id, out var a))
                 {
                     own[unit.Id] = a = new Application(c, spell, unit, new SubEffect?[spell.Effects.Count]);

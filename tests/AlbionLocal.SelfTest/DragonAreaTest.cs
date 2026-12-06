@@ -141,7 +141,7 @@ public static class DragonAreaTest
               $"550: RC 0; the push {{0 @DRAGONAREA@<guid>, 3 a88, 4 DRAGON_AREA_1_TO_1_ORANGE, 5 6}} (got {entered.ReturnCode}, keys {string.Join(",", push.Parameters.Keys)})");
 
         var (s2, peer2, join) = MistsTest.Join(world, hero.Id);
-        MistsTest.Tick(world, clock, 1.1);
+        MistsTest.Tick(world, clock, 3.1);
         var inside = s2.Player!.Map!;
         var exits = Of(peer2, EventCodes.NewDragonAreaExit);
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
@@ -154,6 +154,8 @@ public static class DragonAreaTest
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
         var youngDrakes = inside.Objects.Values.OfType<Mob>().Where(m => instance!.YoungDrakes.Contains(m.Id)).ToList();
+        var neutralDrakes = inside.Objects.Values.OfType<Mob>()
+            .Where(m => m.Template.Name.Contains("NEUTRAL_DRAKE", StringComparison.OrdinalIgnoreCase)).ToList();
         var giants = inside.Objects.Values.OfType<Mob>().Where(m => m.Template.Name.Contains("_GIANT", StringComparison.Ordinal)).ToList();
         var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
         var nearestKeyChest = instance!.KeyPedestal is { } pedestal
@@ -169,30 +171,46 @@ public static class DragonAreaTest
         Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
               && chests.Count >= 40 && boss is null && sameBoss == 0 && youngDrakes.Count == 4
               && youngDrakes.All(m => m.Template.Name.Contains("NEUTRAL_DRAKE", StringComparison.OrdinalIgnoreCase))
+              && neutralDrakes.Count == 4
+              && youngDrakes.All(drake => neutralDrakes.Count(other =>
+                  Vector2.Distance(other.Position, drake.Position) <= 20) == 1)
+              && youngDrakes.All(drake => !instance.KeyPedestalByMob.ContainsKey(drake.Id))
               && keyBearer is { } kb && (kb.Template.Name.Contains("KEY", StringComparison.Ordinal)
                   || kb.Template.Name.Contains("BOSS", StringComparison.Ordinal))
               && Vector2.Distance(kb.Position, instance.BossSpawn) > 100
               && instance.KeyPedestalByMob.Count >= 4 && instance.QuestObjectives.Count == 4
               && instance.KeyPedestal is not null && nearestKeyChest is not null && nearestMarker is not null
               && Vector2.Distance(instance.KeyPedestal.Value, nearestMarker.Value) < 0.01 && pedestalChestDistance < 8
-              && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
-              && teleporters.All(n => n.Range == AnnounceRange.Cluster) && teleporterEvents.Count == 120
-              && joinedInfo is { } ji && Convert.ToByte(ji.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.Started
-              && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)2)) == 0 && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)3)) == 4
-              && teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
-              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1)
-              && peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.NewTeleporterNode)
-                 < peer2.Events.FindIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionsFullStateUpdate)
-              && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
+              && teleporters.Count == 120 && teleporters.All(n => n.Range == AnnounceRange.Cluster),
               $"the Join in the instance: {exits.Count} exit(s), {teleporters.Count} teleporter node(s), {mobs} mobs, {chests.Count} chest(s), "
-              + $"{youngDrakes.Count} young drake(s), no fire drake yet, key {keyBearer?.Template.Name} on an outer island, "
+              + $"{youngDrakes.Count} young drake(s), {neutralDrakes.Count} neutral drake(s), no fire drake yet, "
+              + $"key {keyBearer?.Template.Name} on an outer island, "
               + $"{instance.KeyPedestals.Count} key pedestal(s), {instance.KeyPedestalByMob.Count} mapped guardian(s), "
               + $"key pedestal marker {pedestalChestDistance:0.#} m from its chest, {instance.QuestObjectives.Count} local quest objective(s), "
               + $"539 keys {(localQuestInfos is null ? "" : string.Join(",", localQuestInfos.Parameters.Keys))}, locked reward {reward?.Id}");
+        Check(reward?.LockState == RandomDungeons.BossLocked && instance.QuestExits.Count > 0
+              && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
+              "the reward stays boss-locked and every main-quest exit starts inactive");
+        Check(teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
+              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1),
+              "the initial 679 table contains all 60 inactive connections");
+        Check(joinedInfo is { } ji && Convert.ToByte(ji.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.Started
+              && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)2)) == 4
+              && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)3)) == 0,
+              "the joined main quest starts at 0/4");
+        Check(teleporterEvents.Count >= 120
+              && teleporterEvents.Select(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0))).Distinct().Count() == 120
+              && teleporterEvents.All(e => !Convert.ToBoolean(e.Parameters.GetValueOrDefault((byte)4))
+                  && !Convert.ToBoolean(e.Parameters.GetValueOrDefault((byte)5)))
+              && peer2.Events.FindIndex(e => MistsTest.Code(e) == (int)EventCodes.NewTeleporterNode)
+                 < peer2.Events.FindIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionsFullStateUpdate),
+              $"677 creates all 120 inactive nodes before 679 ({teleporterEvents.Count} event(s), "
+              + $"{teleporterEvents.Select(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0))).Distinct().Count()} id(s))");
         Check(localQuestInfos?.Parameters.GetValueOrDefault((byte)0) is Array { Length: 4 } ids,
               $"539 lists four young-drake objectives (got {localQuestInfos?.Parameters.GetValueOrDefault((byte)0)?.GetType().Name})");
-        Check(localQuestInfos!.Parameters.GetValueOrDefault((byte)1) is Array { Length: 4 } indexes,
-              $"539 carries four localquest indexes (got {localQuestInfos.Parameters.GetValueOrDefault((byte)1)?.GetType().Name})");
+        Check(localQuestInfos!.Parameters.GetValueOrDefault((byte)1) is int[] { Length: 4 } indexes
+              && indexes.All(i => i == instance.QuestObjectives[0].QuestIndex),
+              $"539 carries the localquest index for all four young-drake objectives (got {localQuestInfos.Parameters.GetValueOrDefault((byte)1)?.GetType().Name})");
         Check(localQuestInfos.Parameters.GetValueOrDefault((byte)8) is float[] { Length: 8 } positions,
               $"539 carries four objective positions (got {localQuestInfos.Parameters.GetValueOrDefault((byte)8)?.GetType().Name})");
         var giant = giants.FirstOrDefault();
@@ -230,6 +248,11 @@ public static class DragonAreaTest
               $"the island key appears on the reward pedestal at {keyDrop.Position}, not on the Spirit Weaver's corpse at {keyBearer!.Position}");
         Check(shownKeyAt is { } shown && Vector2.Distance(shown, keyDrop.Position) < 0.01,
               "the guardian's death sends 698 at the island key's own pedestal");
+        var keysAfterGuardian = inside.Objects.Values.OfType<CarriableDrop>()
+            .Count(d => d.Type.Name == DragonAreas.IslandKey);
+        lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
+        Check(inside.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == DragonAreas.IslandKey) == keysAfterGuardian,
+              "a key guardian can create only one island key even if its death is processed again");
         MistsTest.Move(world, s2, keyDrop.Position);
         lock (world.Sync) Check(world.Carriables.StartPickup(s2.Player!, keyDrop.Id) is null, "the island key drop is in pickup range");
         MistsTest.Tick(world, clock, Math.Max(0.2, keyDrop.Type.PickupSeconds) + 0.1);
@@ -258,40 +281,89 @@ public static class DragonAreaTest
         Check(Vector2.Distance(s2.Player.PositionAt(DateTime.UtcNow), beforeInactive) < 0.1,
               "an inactive island teleporter does not teleport");
 
+        var fullUpdatesBeforePlacement = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count;
         var deliveryResponse = peer2.Responses.Count;
+        var placeStartsBefore = Of(peer2, EventCodes.DeliverCarriableObjectStart).Count;
+        var receiveStartsBefore = Of(peer2, EventCodes.ReceiveCarriableObjectStart).Count;
         lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = source.Id }, 5), encrypted: false);
+        MistsTest.Tick(world, clock, 0.11);
         var deliveryStart = peer2.Responses.ElementAtOrDefault(deliveryResponse);
+        Check(deliveryStart is { ReturnCode: 0 }
+              && Of(peer2, EventCodes.DeliverCarriableObjectStart).Count == placeStartsBefore
+              && Of(peer2, EventCodes.ReceiveCarriableObjectStart).Count == receiveStartsBefore,
+              "the placement response settles without painting and then cancelling a one-frame action bar");
+        MistsTest.Tick(world, clock, 0.11);
         var placeStart = Of(peer2, EventCodes.DeliverCarriableObjectStart).LastOrDefault();
+        var receiveStart = Of(peer2, EventCodes.ReceiveCarriableObjectStart).LastOrDefault(e =>
+            Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
         Check(deliveryStart is { ReturnCode: 0 } && placeStart is not null
-              && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)3)) == source.Id,
-              "the client's DeliverCarriableObjectStart on the pedestal is accepted and starts the key-placement channel");
+              && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)3)) == source.Id
+              && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)2))
+                 - Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)1))
+                 == SpellCasts.Seconds(keyDrop.Type.DeliverSeconds),
+              $"placing a key starts the timed DeliverCarriableObjectStart action bar "
+              + $"(rc {deliveryStart?.ReturnCode}, node {placeStart?.Parameters.GetValueOrDefault((byte)3)}, "
+              + $"span {Convert.ToInt64(placeStart?.Parameters.GetValueOrDefault((byte)2) ?? 0L) - Convert.ToInt64(placeStart?.Parameters.GetValueOrDefault((byte)1) ?? 0L)}, "
+              + $"expected {SpellCasts.Seconds(keyDrop.Type.DeliverSeconds)})");
+        Check(deliveryStart is not null && placeStart is not null
+              && peer2.Sequence.FindIndex(item => ReferenceEquals(item, deliveryStart))
+                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, placeStart)),
+              "the placement response reaches the client before the start events that establish the action bar");
+        Check(receiveStart is not null
+              && peer2.Sequence.FindIndex(item => ReferenceEquals(item, receiveStart))
+                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, placeStart)),
+              "the pedestal receive animation precedes DeliverCarriableObjectStart so it cannot reset the action bar");
+        var placeBarStart = Of(peer2, EventCodes.DoSimpleActionStart).LastOrDefault(e =>
+            Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)5)) == source.Id
+            && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)3)) == 12);
+        Check(placeBarStart is not null
+              && Convert.ToInt64(placeBarStart.Parameters.GetValueOrDefault((byte)2))
+                 - Convert.ToInt64(placeBarStart.Parameters.GetValueOrDefault((byte)1))
+                 == SpellCasts.Seconds(keyDrop.Type.DeliverSeconds),
+              "placement also ends in the verified SimpleAction 12 state for the full progress bar");
         MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(instance.TeleporterConnections[source.ConnectionId] && source.State == DragonAreaTeleporterState.Active
+              && destination.State == DragonAreaTeleporterState.Active
+              && source.KeyTypeId == keyDrop.Type.Index && destination.KeyTypeId == 0
+              && instance.TeleporterKeyNodeIds[source.ConnectionId] == source.Id
               && world.Carriables.Of(s2.Player!) is null
               && Of(peer2, EventCodes.DeliverCarriableObjectFinished).LastOrDefault() is { } placeFinished
               && Convert.ToInt32(placeFinished.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index,
-              "the key-placement channel completes, activates the teleporter and consumes the key");
-        var nodeChanged = Of(peer2, EventCodes.TeleporterNodeStateChanged)
+              "the placement channel completes: the whole route opens but the key stays on the source pedestal");
+        var nodeChanged = Of(peer2, EventCodes.NewTeleporterNode)
             .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
-        Check(nodeChanged is not null && Convert.ToBoolean(nodeChanged.Parameters.GetValueOrDefault((byte)3))
-              && Convert.ToInt32(nodeChanged.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
-              && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
+        Check(nodeChanged is not null && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)3)) == 0
+              && Convert.ToBoolean(nodeChanged.Parameters.GetValueOrDefault((byte)4))
+              && Convert.ToBoolean(nodeChanged.Parameters.GetValueOrDefault((byte)5))
+              && Convert.ToInt32(nodeChanged.Parameters.GetValueOrDefault((byte)6)) == keyDrop.Type.Index
+              && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)7)) == keyDrop.Rarity,
               "the active node state carries the inserted key's carriable type and rarity for the client's pedestal model");
-        var witnessNode = Of(witnessPeer, EventCodes.TeleporterNodeStateChanged)
+        var nodeStateChanged = Of(peer2, EventCodes.TeleporterNodeStateChanged)
+            .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
+        Check(nodeStateChanged is not null && Convert.ToByte(nodeStateChanged.Parameters.GetValueOrDefault((byte)1)) == 0
+              && Convert.ToBoolean(nodeStateChanged.Parameters.GetValueOrDefault((byte)2))
+              && Convert.ToBoolean(nodeStateChanged.Parameters.GetValueOrDefault((byte)3))
+              && Convert.ToInt32(nodeStateChanged.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
+              && Convert.ToByte(nodeStateChanged.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
+              "678 follows 677 so the client invokes OnNodeStateChange and refreshes the pedestal tooltip");
+        var destinationNodeChanged = Of(peer2, EventCodes.NewTeleporterNode)
+            .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == destination.Id);
+        Check(destinationNodeChanged is not null && Convert.ToByte(destinationNodeChanged.Parameters.GetValueOrDefault((byte)3)) == 0
+              && !Convert.ToBoolean(destinationNodeChanged.Parameters.GetValueOrDefault((byte)4))
+              && !Convert.ToBoolean(destinationNodeChanged.Parameters.GetValueOrDefault((byte)5))
+              && Convert.ToInt32(destinationNodeChanged.Parameters.GetValueOrDefault((byte)6)) == 0
+              && Convert.ToByte(destinationNodeChanged.Parameters.GetValueOrDefault((byte)7)) == 0,
+              "the paired endpoint is active but has no key model or key data");
+        var witnessNode = Of(witnessPeer, EventCodes.NewTeleporterNode)
             .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
         var witnessConnection = Of(witnessPeer, EventCodes.TeleporterConnectionStateChanged)
             .LastOrDefault(e => Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId);
-        Check(witnessNode is not null && Convert.ToBoolean(witnessNode.Parameters.GetValueOrDefault((byte)3))
+        Check(witnessNode is not null && Convert.ToBoolean(witnessNode.Parameters.GetValueOrDefault((byte)4))
               && witnessConnection is { } shared && Convert.ToInt32(shared.Parameters.GetValueOrDefault((byte)1)) == 0
               && Convert.ToInt64(shared.Parameters.GetValueOrDefault((byte)2)) == instance.TeleporterStateChangedAt[source.ConnectionId],
               "activation and its transition timestamp are shared with every player on the map");
-        var witnessFull = Of(witnessPeer, EventCodes.TeleporterConnectionsFullStateUpdate).LastOrDefault();
-        var sharedIds = witnessFull?.Parameters.GetValueOrDefault((byte)0) as string[];
-        var sharedStates = witnessFull?.Parameters.GetValueOrDefault((byte)1) as byte[];
-        var sharedStamps = witnessFull?.Parameters.GetValueOrDefault((byte)2) as long[];
-        var sharedIndex = sharedIds is null ? -1 : Array.IndexOf(sharedIds, source.ConnectionId);
-        Check(sharedIndex >= 0 && sharedStates?[sharedIndex] == 0 && sharedStamps?[sharedIndex] == instance.TeleporterStateChangedAt[source.ConnectionId],
-              "the full 679 map state also contains the active connection and its highlight timestamp");
+        Check(Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count == fullUpdatesBeforePlacement,
+              "activation sends only the changed 680 connection, not a full 679 refresh that re-registers map labels");
         var activationStateAt = peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionStateChanged
             && Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId);
         var deliveryFinishedAt = peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.DeliverCarriableObjectFinished);
@@ -310,34 +382,89 @@ public static class DragonAreaTest
               "a retrieval request left over from the insertion input is refused while the teleporter stays active");
         MistsTest.Tick(world, clock, DragonAreas.KeyRetrievalInputLockSeconds + 0.1);
 
+        MistsTest.Move(world, s2, destination.KeyInteractionPosition);
+        var remoteRetrieval = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = destination.Id }, 7), encrypted: false);
+        Check(peer2.Responses.ElementAtOrDefault(remoteRetrieval) is { ReturnCode: Smugglers.Refused }
+              && instance.TeleporterConnections[source.ConnectionId]
+              && source.KeyTypeId == keyDrop.Type.Index && destination.KeyTypeId == 0,
+              "the far endpoint cannot remotely retrieve the key left on the source island");
+
+        var returnTeleport = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
+        {
+            wf = world.GameNow, jt = 7, ju = 12, jv = destination.Id, jw = true,
+            jx = destination.KeyInteractionPosition, jy = destination.Direction,
+        }, 8), encrypted: false);
+        MistsTest.Tick(world, clock, Store.DragonAreas.TeleporterUsageSeconds + 0.1);
+        Check(peer2.Responses.ElementAtOrDefault(returnTeleport) is { ReturnCode: 0 }
+              && Vector2.Distance(s2.Player.PositionAt(DateTime.UtcNow), source.SpawnPosition) < 2,
+              "the paired endpoint still carries the open route back to the key's island");
+
         var retrievalResponse = peer2.Responses.Count;
-        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 7), encrypted: false);
+        var retrieveStartsBefore = Of(peer2, EventCodes.RetrieveCarriableObjectStart).Count;
+        var simpleStartsBefore = Of(peer2, EventCodes.DoSimpleActionStart).Count;
+        var retrieveBarStartsBefore = Of(peer2, EventCodes.DoSimpleActionStart).Count(e =>
+            Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)5)) == source.Id
+            && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)3)) == 12);
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 9), encrypted: false);
+        MistsTest.Tick(world, clock, 0.11);
         var retrievalStart = peer2.Responses.ElementAtOrDefault(retrievalResponse);
+        Check(retrievalStart is { ReturnCode: 0 }
+              && Of(peer2, EventCodes.RetrieveCarriableObjectStart).Count == retrieveStartsBefore
+              && Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBefore,
+              "the retrieval response settles without painting and then cancelling a one-frame action bar");
+        MistsTest.Tick(world, clock, 0.11);
         var retrieving = Of(peer2, EventCodes.RetrieveCarriableObjectStart).LastOrDefault();
+        var retrieveBarStart = Of(peer2, EventCodes.DoSimpleActionStart).LastOrDefault(e =>
+            Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)5)) == source.Id
+            && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)3)) == 12);
         Check(retrievalStart is { ReturnCode: 0 } && retrieving is not null
               && Convert.ToInt64(retrieving.Parameters.GetValueOrDefault((byte)3)) == source.Id
               && Convert.ToInt32(retrieving.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
-              && Convert.ToByte(retrieving.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
-              "RetrieveCarriableObjectStart 543 begins a key-retrieval channel on the active pedestal");
+              && Convert.ToByte(retrieving.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity
+              && Convert.ToInt64(retrieving.Parameters.GetValueOrDefault((byte)2))
+                 > Convert.ToInt64(retrieving.Parameters.GetValueOrDefault((byte)1)),
+              "retrieving from the source pedestal starts a timed RetrieveCarriableObjectStart action bar");
+        Check(retrievalStart is not null && retrieving is not null
+              && peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrievalStart))
+                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrieving)),
+              "the retrieval response reaches the client before the start events that establish the action bar");
+        Check(Of(peer2, EventCodes.DoSimpleActionStart).Count(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)5)) == source.Id
+                  && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)3)) == 12) == retrieveBarStartsBefore + 1
+              && retrieveBarStart is not null
+              && Convert.ToInt64(retrieveBarStart.Parameters.GetValueOrDefault((byte)2))
+                 - Convert.ToInt64(retrieveBarStart.Parameters.GetValueOrDefault((byte)1))
+                 == SpellCasts.Seconds(keyDrop.Type.DeliverSeconds),
+              "retrieval ends in the verified SimpleAction 12 state for the full progress bar");
         Check(Of(peer2, EventCodes.LosingCarriableObjectStart).LastOrDefault(e =>
                   Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id) is { } losing
               && Convert.ToInt32(losing.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Type.Index
               && Convert.ToByte(losing.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Rarity,
               "the pedestal also enters the losing-carriable animation for its inserted key");
-        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectCancelRequest(), 8), encrypted: false);
+        var cancelsBefore = Of(peer2, EventCodes.DoSimpleActionCancel).Count;
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectCancelRequest(), 10), encrypted: false);
         Check(instance.TeleporterConnections[source.ConnectionId] && source.KeyTypeId == keyDrop.Type.Index
               && world.Carriables.Of(s2.Player!) is null
               && Of(peer2, EventCodes.RetrieveCarriableObjectCancel).Any(e =>
-                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == s2.Player.Id),
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == s2.Player.Id)
+              && Of(peer2, EventCodes.DoSimpleActionCancel).Count == cancelsBefore + 1,
               "cancelling retrieval leaves the key inserted and the teleporter active");
-        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 9), encrypted: false);
+        var simpleBarFinishesBefore = Of(peer2, EventCodes.DoSimpleActionFinished).Count;
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 11), encrypted: false);
+        MistsTest.Tick(world, clock, 0.22);
         MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(!instance.TeleporterConnections[source.ConnectionId]
               && source.State == DragonAreaTeleporterState.Inactive && source.KeyTypeId == 0
               && teleporters.Where(n => n.ConnectionId == source.ConnectionId).All(n => n.KeyTypeId == 0)
+              && !instance.TeleporterKeyNodeIds.ContainsKey(source.ConnectionId)
               && world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey
               && Of(peer2, EventCodes.RetrieveCarriableObjectFinished).LastOrDefault() is { } retrieved
-              && Convert.ToInt32(retrieved.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index,
+              && Convert.ToInt32(retrieved.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
+              && Of(peer2, EventCodes.DoSimpleActionFinished).Count == simpleBarFinishesBefore + 1
+              && Convert.ToInt64(Of(peer2, EventCodes.DoSimpleActionFinished).Last()
+                  .Parameters.GetValueOrDefault((byte)3)) == source.Id,
               "retrieving the key puts it back into the player's hands and closes both endpoints of the connection");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } carriedAgain
               && Convert.ToInt32(carriedAgain.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
@@ -350,6 +477,31 @@ public static class DragonAreaTest
               && Convert.ToInt32(lost.Parameters.GetValueOrDefault((byte)3)) == keyDrop.Type.Index
               && Convert.ToByte(lost.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Rarity,
               "the node's losing-carriable animation completes after its key data is cleared");
+        var clearedNodes = Of(peer2, EventCodes.NewTeleporterNode)
+            .Where(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) is var id && (id == source.Id || id == destination.Id))
+            .GroupBy(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)))
+            .ToDictionary(g => g.Key, g => g.Last());
+        Check(clearedNodes.Count == 2
+              && clearedNodes.Values.All(e => Convert.ToByte(e.Parameters.GetValueOrDefault((byte)3)) == 1
+                  && !Convert.ToBoolean(e.Parameters.GetValueOrDefault((byte)4))
+                  && !Convert.ToBoolean(e.Parameters.GetValueOrDefault((byte)5))
+                  && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)6)) == 0
+                  && Convert.ToByte(e.Parameters.GetValueOrDefault((byte)7)) == 0),
+              "retrieving the key clears the key-present state and item data on both pedestals ("
+              + string.Join(", ", Of(peer2, EventCodes.NewTeleporterNode)
+                  .Where(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) is var id && (id == source.Id || id == destination.Id))
+                  .TakeLast(6)
+                  .Select(e => $"#{e.Parameters.GetValueOrDefault((byte)0)}:{e.Parameters.GetValueOrDefault((byte)3)}/"
+                               + $"{e.Parameters.GetValueOrDefault((byte)4)}/{e.Parameters.GetValueOrDefault((byte)6)}"))
+              + ")");
+        Check(Of(peer2, EventCodes.TeleporterNodeStateChanged).LastOrDefault(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id) is { } retrievedNodeState
+              && Convert.ToByte(retrievedNodeState.Parameters.GetValueOrDefault((byte)1)) == 1
+              && !Convert.ToBoolean(retrievedNodeState.Parameters.GetValueOrDefault((byte)2))
+              && !Convert.ToBoolean(retrievedNodeState.Parameters.GetValueOrDefault((byte)3))
+              && Convert.ToInt32(retrievedNodeState.Parameters.GetValueOrDefault((byte)4)) == 0
+              && Convert.ToByte(retrievedNodeState.Parameters.GetValueOrDefault((byte)5)) == 0,
+              "678 clears the key-present state so the pedestal tooltip changes after retrieval");
         Check(Of(peer2, EventCodes.TeleporterConnectionStateChanged).LastOrDefault(e =>
                   Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId) is { } closed
               && Convert.ToInt32(closed.Parameters.GetValueOrDefault((byte)1)) == 1
@@ -381,6 +533,7 @@ public static class DragonAreaTest
         var redirectDestination = teleporters.Single(n => n != redirectSource && n.ConnectionId == redirectSource.ConnectionId);
         MistsTest.Move(world, s2, redirectSource.KeyInteractionPosition);
         lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = redirectSource.Id }, 11), encrypted: false);
+        MistsTest.Tick(world, clock, 0.22);
         MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(instance.TeleporterConnections[redirectSource.ConnectionId]
               && !instance.TeleporterConnections[source.ConnectionId] && world.Carriables.Of(s2.Player!) is null,
@@ -422,8 +575,8 @@ public static class DragonAreaTest
             Check(Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count == questEvents + 1 && quest is not null
                   && Convert.ToByte(quest.Parameters.GetValueOrDefault((byte)0)) ==
                   (i == youngDrakes.Count - 1 ? (byte)DragonAreaMainQuestState.BossSpawned : (byte)DragonAreaMainQuestState.Started)
-                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)2)) == i + 1
-                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)3)) == youngDrakes.Count,
+                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)2)) == youngDrakes.Count
+                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)3)) == i + 1,
                   $"young drake {i + 1}/{youngDrakes.Count} sends 691 with its main-quest progress and the boss state at the fourth");
             Check(Of(peer2, EventCodes.LocalQuestProgressUpdate).Count == localQuestEvents + 1
                   && Of(peer2, EventCodes.LocalQuestProgressUpdate).Last().Parameters.GetValueOrDefault((byte)2) is bool[] { Length: 1 } done && done[0],

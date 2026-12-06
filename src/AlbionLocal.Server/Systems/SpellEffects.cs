@@ -449,7 +449,8 @@ public static class SpellEffects
     /// and pull the time of their path (<see cref="SpellMovement.Seconds"/>), crowd control <see cref="CcDuration"/> (its
     /// diminishing return raised), every other time × 1000 (0 = until removed). damageshield: its <see cref="SubEffect.Shield"/>.
     /// </summary>
-    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now)
+    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now,
+        IUnit? movementTarget = null, Vector2? point = null)
     {
         var tag = node.Name.LocalName;
         if (!Listed.Contains(tag)) return null;
@@ -464,7 +465,7 @@ public static class SpellEffects
         };
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
         var moved = tag is "knockback" or "pull";
-        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now); // the path's time, not scaled
+        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now, movementTarget, point); // the path's time, not scaled
         var sub = new SubEffect(node, index) { Active = true };
         if (tag == "damageshield")
         {

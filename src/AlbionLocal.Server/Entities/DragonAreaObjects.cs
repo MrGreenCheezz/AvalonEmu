@@ -115,8 +115,8 @@ public enum DragonAreaTeleporterState : byte
 /// <summary>
 /// A teleporter node of a dragon area template (NewTeleporterNode 677, a3z -> dfl). Every island-to-island
 /// connection has two nodes sharing <see cref="ConnectionId"/>; the node's spawnpos is where a player arrives after
-/// travelling through the paired node. The event's two booleans are the pedestal flag and whether key data is present;
-/// eeb/eec carry that key's item type and rarity, both zero for a connection without an inserted key.
+/// travelling through the paired node. Both booleans describe the inserted key, which lets a 677 upsert preserve the
+/// client's key model; eeb/eec carry that key's item type and rarity, both zero for a connection without an inserted key.
 /// </summary>
 public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : WorldObject(id, spawn)
 {
@@ -161,8 +161,8 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
         ed6 = Position,                                // [1]
         ed7 = Direction,                               // [2]
         ed8 = (byte)State,                             // [3]
-        ed9 = true,                                    // [4] pedestal
-        eea = KeyTypeId != 0,                          // [5] key data present
+        ed9 = IsKeyInserted,                           // [4] key present
+        eea = IsKeyInserted,                           // [5] key data present
         eeb = KeyTypeId,                               // [6]
         eec = KeyRarity,                               // [7]
     };
@@ -171,11 +171,14 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
     {
         ddn = Id,
         eej = (byte)State,
-        eek = true,
-        eel = KeyTypeId != 0,
+        eek = IsKeyInserted,
+        eel = IsKeyInserted,
         eem = KeyTypeId,
         een = KeyRarity,
     };
+
+    /// <summary>The key flag drives the client's pedestal model; clearing it removes the key after retrieval.</summary>
+    public bool IsKeyInserted => KeyTypeId != 0;
 
     public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
     {

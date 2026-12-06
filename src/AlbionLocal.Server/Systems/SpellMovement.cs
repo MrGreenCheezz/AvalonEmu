@@ -82,13 +82,19 @@ public static class SpellMovement
     /// The time of a knockback or pull path (its listed duration, SPEC §5.1): knockback distance / movespeed; pull from
     /// <paramref name="target"/> to enddistance from <paramref name="caster"/> at movespeed. 0 = no move.
     /// </summary>
-    public static double Seconds(XElement node, IUnit caster, IUnit target, long now)
+    public static double Seconds(XElement node, IUnit caster, IUnit target, long now,
+        IUnit? movementTarget = null, Vector2? point = null)
     {
         var speed = SpellTemplate.Float(node, "movespeed", 10);
         if (speed <= 0) return 0;
         if (node.Name.LocalName == "knockback") return SpellTemplate.Float(node, "distance") / speed;
-        if (caster == target) return 0;
-        var length = Vector2.Distance(PositionOf(caster, now), PositionOf(target, now)) - SpellTemplate.Float(node, "enddistance", 1);
+        var toTarget = node.Name.LocalName == "pull"
+            && string.Equals((string?)node.Attribute("pullwhere"), "ToTarget", StringComparison.OrdinalIgnoreCase);
+        var anchor = toTarget && movementTarget is not null
+            ? PositionOf(movementTarget, now)
+            : PositionOf(caster, now);
+        if (PositionOf(target, now) == anchor) return 0;
+        var length = Vector2.Distance(PositionOf(target, now), anchor) - SpellTemplate.Float(node, "enddistance", 1);
         return Math.Max(0, length) / speed;
     }
 
@@ -99,15 +105,25 @@ public static class SpellMovement
     /// enddistance for a pull, away from the source for a fear (initialdirection awayfromsource; random: any way) at movespeed, else
     /// the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the listed time. <paramref name="fromArea"/>: no key 9.
     /// </summary>
-    public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start, bool fromArea)
+    public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start,
+        bool fromArea, IUnit? movementTarget = null, Vector2? point = null)
     {
         if (unit.Map is not { } map || sub.DurationMs <= 0) return;
         var node = sub.Node;
         var tag = sub.Tag;
         var here = PositionOf(unit, start);
         var seconds = sub.DurationMs / 1000.0;
-        var away = here - source;
-        var dir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : Facing(caster is Player cp ? cp.Facing : caster is Mob cm ? cm.Direction : 0);
+        var fromCollision = string.Equals((string?)node.Attribute("fromwhere"), "FromCollisionPoint", StringComparison.OrdinalIgnoreCase);
+        var pullToTarget = tag == "pull"
+            && string.Equals((string?)node.Attribute("pullwhere"), "ToTarget", StringComparison.OrdinalIgnoreCase)
+            && movementTarget is not null;
+        var anchor = pullToTarget ? PositionOf(movementTarget!, start)
+            : tag == "knockback" && unit == caster && fromCollision && point is { } collision ? collision
+            : source;
+        var away = here - anchor;
+        var facing = Facing(caster is Player cp ? cp.Facing : caster is Mob cm ? cm.Direction : 0);
+        var fallback = unit == caster && tag == "knockback" ? -facing : facing;
+        var dir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : fallback;
         float speed;
         Vector2 to;
         switch (tag)
@@ -118,7 +134,14 @@ public static class SpellMovement
                 break;
             case "pull":
                 speed = SpellTemplate.Float(node, "movespeed", 10);
-                to = here - dir * (float)(speed * seconds);
+                if (pullToTarget)
+                {
+                    var toward = anchor - here;
+                    dir = toward.LengthSquared() > 1e-6f ? Vector2.Normalize(toward) : facing;
+                    to = here + dir * (float)(speed * seconds);
+                }
+                else
+                    to = here - dir * (float)(speed * seconds);
                 break;
             default:
                 if ((string?)node.Attribute("initialdirection") == "random")

@@ -436,7 +436,7 @@ public static class MobCasts
                     continue;
                 }
                 if (tag != "pulsingspell") reached.Add(unit.Id);
-                if (SpellEffects.Make(world, c.Caster, c.Ap, c.Ap, node, i, unit, c.Ticks) is not { } sub) continue;
+                if (SpellEffects.Make(world, c.Caster, c.Ap, c.Ap, node, i, unit, c.Ticks, c.Target, c.Point) is not { } sub) continue;
                 if (!own.TryGetValue(unit.Id, out var subs))
                 {
                     own[unit.Id] = subs = new SubEffect?[spell.Effects.Count];

@@ -49,6 +49,7 @@ public static class PvpSpellTest
         ("pvp spells T2.4: official, HOWL_SLOW (no damage) by Red A on Blue B: both in combat, the attack penalty, the slow listed {10 A}", DebuffEngages),
         ("pvp spells: HOWL_EFFECT (interruptscasting) on B cancels its cast; its enemyplayers debuffs are on, the enemymobs ones not", InterruptsCasting),
         ("pvp spells T2.5: a knockback on B: ForcedMovement {0 B, 9 A} to B and A, B's own Moves ignored on the path", KnockbackOnPlayer),
+        ("pvp spells: JUMPSHOT2 knocks opposite the aim; GHOSTSTRIKE and Shadow Edge pull through their target by enddistance", SelfMovementAnchors),
         ("pvp spells T2.6/T2.8: a spell's killing hit knocks B down (KnockedDown {2 A}, A among its attackers); on a mounted B it hits the mount bar", KillingHitAndMount),
         ("pvp spells: SWORD_SPIN_DAMAGE's radius node hits the Red player beside the caster (origin 3), not the Blue one (consensual)", RadiusOnPlayers),
         ("pvp spells: a Blue player's knockback on a Red patrol engages it (it may answer him) and its brain leaves the path alone", SpellOnBot),
@@ -474,6 +475,40 @@ public static class PvpSpellTest
         lock (world.Sync) ignored = SpellMovement.Moving(b, world.GameNow) && !SpellMovement.AcceptMove(b, 0, world.GameNow);
         Check(Since(bPeer, mark.Item2).Any(Push) && Since(aPeer, mark.Item1).Any(Push) && ignored,
               $"ForcedMovement {{0 B, 1 2, 9 A}} to B and A; on the path a Move of B without the echo is ignored ({ignored})");
+    }
+
+    private static void SelfMovementAnchors()
+    {
+        using (var arena = new Arena())
+        {
+            var (_, _, me) = arena.Join("Jumper", new InventoryItem("T8_2H_BOW"));
+            var start = me.PositionAt(DateTime.UtcNow);
+            HitAt(arena, me, T("JUMPSHOT2"), start + new Vector2(6, 0));
+            var knock = me.Effects.Forced;
+            Check(knock is { Kind: 2 } && knock.To.X < start.X - 1,
+                  $"JUMPSHOT2 aims +x and knocks its caster -x: {start} -> {knock?.To} (kind {knock?.Kind})");
+        }
+
+        using (var arena = new Arena())
+        {
+            var (_, _, me) = arena.Join("Ghost", new InventoryItem("T8_2H_DUALSICKLE_UNDEAD"));
+            var start = me.PositionAt(DateTime.UtcNow);
+            var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(7, 0));
+            Hit(arena, me, T("GHOSTSTRIKE"), target);
+            var pull = me.Effects.Forced;
+            Check(pull is { Kind: 4 } && pull.To.X > target.Position.X + 4,
+                  $"GHOSTSTRIKE pulls its caster through the target by enddistance -5: {start} -> {pull?.To}, target {target.Position} (kind {pull?.Kind})");
+        }
+
+        using (var arena = new Arena())
+        {
+            var (_, _, me) = arena.Join("Shadow", new InventoryItem("T8_MAIN_DAGGER"));
+            var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(7, 0));
+            Hit(arena, me, T("SKILLSHOT_TELEPORT_EFFECT"), target);
+            var pull = me.Effects.Forced;
+            Check(pull is { Kind: 4 } && pull.To.X > target.Position.X + 1,
+                  $"SKILLSHOT_TELEPORT_EFFECT (Shadow Edge) pulls its caster behind the hit target: {pull?.To}, target {target.Position} (kind {pull?.Kind})");
+        }
     }
 
     private static void KillingHitAndMount()

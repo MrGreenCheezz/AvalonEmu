@@ -221,6 +221,11 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
     /// </summary>
     protected override void AfterResponse(OperationCodes code, AlbionResponse resp)
     {
+        if (code is OperationCodes.DeliverCarriableObjectStart or OperationCodes.RetrieveCarriableObjectStart)
+        {
+            if (Player is { } carried && resp.ReturnCode == 0) world.DragonAreas.AfterRequestResponse(carried);
+            return;
+        }
         if (code == OperationCodes.Say)
         {
             SendChatSay(); // the Say line as ChatSay, after its SayResponse (stage 7 SPEC §5)
