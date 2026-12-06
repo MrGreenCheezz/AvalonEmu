@@ -273,8 +273,10 @@ public static class DragonAreaTest
               && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
               "the active node state carries the inserted key's carriable type and rarity for the client's pedestal model");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } released
+              && Convert.ToInt32(released.Parameters.GetValueOrDefault((byte)1)) == -1
+              && Convert.ToByte(released.Parameters.GetValueOrDefault((byte)2)) == 0
               && !Convert.ToBoolean(released.Parameters.GetValueOrDefault((byte)3)),
-              "placing the key sends CarriedObjectUpdate inactive and removes it from the client's hands");
+              "placing the key sends CarriedObjectUpdate -1/0 inactive and removes it from the client's hands");
 
         var asked = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest

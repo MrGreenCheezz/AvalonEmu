@@ -92,8 +92,8 @@ public sealed class Carriables(World world)
         p.SendAround(new CarriedObjectUpdateEvent
         {
             bui = p.Id,
-            buj = c.Type.Index,
-            buk = c.Rarity,
+            buj = -1, // the client resolves the carried rarity from this type; -1 is the explicit "none"
+            buk = 0,
             bul = false,
             bum = world.GameNow,
         });
