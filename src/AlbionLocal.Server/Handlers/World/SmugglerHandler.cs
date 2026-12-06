@@ -35,6 +35,12 @@ public sealed partial class WorldSession
     private AlbionResponse? DeliverCarriableObjectStart(DeliverCarriableObjectStartRequest req)
     {
         if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
+        if (world.DragonAreas.TryStartKeyDelivery(player, req.jn, out var dragonWhy))
+        {
+            if (dragonWhy is null) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' dragon key delivery #{req.jn} refused: {dragonWhy}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
         if (world.Abyss.TryStartDelivery(player, req.jn, out var abyssWhy))
         {
             if (abyssWhy is null) return new GenericResponse();
@@ -56,7 +62,8 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.DeliverCarriableObjectCancel, Status = SessionStatus.InWorld)]
     private AlbionResponse? DeliverCarriableObjectCancel(DeliverCarriableObjectCancelRequest req)
     {
-        if (Player is { } player && !world.Abyss.CancelDelivery(player, "cancelled by the client")
+        if (Player is { } player && !world.DragonAreas.CancelKeyDelivery(player, "cancelled by the client")
+            && !world.Abyss.CancelDelivery(player, "cancelled by the client")
             && !world.Mists.CancelHurtWispDelivery(player, "cancelled by the client"))
             world.Smugglers.Cancel(player, "cancelled by the client");
         return new GenericResponse();

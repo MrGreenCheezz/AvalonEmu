@@ -253,19 +253,28 @@ public static class DragonAreaTest
         Check(Vector2.Distance(s2.Player.PositionAt(DateTime.UtcNow), beforeInactive) < 0.1,
               "an inactive island teleporter does not teleport");
 
-        lock (world.Sync) s2.OnRequest(Request(new UseFunctionRequest { aia = 69 }, 5), encrypted: false);
+        var deliveryResponse = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = source.Id }, 5), encrypted: false);
+        var deliveryStart = peer2.Responses.ElementAtOrDefault(deliveryResponse);
+        var placeStart = Of(peer2, EventCodes.DeliverCarriableObjectStart).LastOrDefault();
+        Check(deliveryStart is { ReturnCode: 0 } && placeStart is not null
+              && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)3)) == source.Id,
+              "the client's DeliverCarriableObjectStart on the pedestal is accepted and starts the key-placement channel");
+        MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(instance.TeleporterConnections[source.ConnectionId] && source.State == DragonAreaTeleporterState.Active
-              && world.Carriables.Of(s2.Player!) is null,
-              "the carried island key activates the teleporter and is consumed");
+              && world.Carriables.Of(s2.Player!) is null
+              && Of(peer2, EventCodes.DeliverCarriableObjectFinished).LastOrDefault() is { } placeFinished
+              && Convert.ToInt32(placeFinished.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index,
+              "the key-placement channel completes, activates the teleporter and consumes the key");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } released
               && !Convert.ToBoolean(released.Parameters.GetValueOrDefault((byte)3)),
-              "activating the pedestal sends CarriedObjectUpdate inactive and removes the key from the client's hands");
+              "placing the key sends CarriedObjectUpdate inactive and removes it from the client's hands");
 
         var asked = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
         {
             wf = world.GameNow, jt = 7, ju = 12, jv = source.Id, jw = true, jx = source.KeyInteractionPosition, jy = source.Direction,
-        }, 5), encrypted: false);
+        }, 6), encrypted: false);
         var start = peer2.Responses.ElementAtOrDefault(asked);
         MistsTest.Tick(world, clock, 0.1);
         var arrived = s2.Player!.PositionAt(DateTime.UtcNow);

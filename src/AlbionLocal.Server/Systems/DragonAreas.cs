@@ -120,6 +120,9 @@ public sealed class DragonAreas(World world)
     private readonly Dictionary<string, DragonAreaInstance> _instances = new(StringComparer.Ordinal);
     private readonly List<Task> _builds = [];
     private readonly Dictionary<Player, (TimeSpan Due, int Attempt)> _teleporterSync = [];
+    private readonly Dictionary<Player, TeleporterKeyDelivery> _teleporterKeyDeliveries = [];
+
+    private sealed record TeleporterKeyDelivery(Map Map, DragonAreaTeleporterNode Node, TimeSpan Due);
 
     /// <summary>A player using an entrance: its state and stamps, and the clock time its channel ends.</summary>
     public sealed class Using(DragonAreaEntrance entrance)
@@ -660,6 +663,7 @@ public sealed class DragonAreas(World world)
             foreach (var p in map.Players.Values.ToList())
             {
                 _teleporterSync.Remove(p);
+                _teleporterKeyDeliveries.Remove(p);
                 if (p.Session.Status != Network.SessionStatus.InWorld || p.Session.Player != p)
                 {
                     world.Maps.Remove(p, world.Clock.Now);
@@ -688,6 +692,15 @@ public sealed class DragonAreas(World world)
     public void Update()
     {
         var now = world.Clock.Now;
+        foreach (var (p, delivery) in _teleporterKeyDeliveries.ToList())
+        {
+            if (p.Session.Player != p || p.Map != delivery.Map || p.Combat.Down is not null)
+            {
+                CancelKeyDelivery(p, p.Map != delivery.Map ? "left the map" : "knocked down");
+                continue;
+            }
+            if (now >= delivery.Due) FinishKeyDelivery(p, delivery);
+        }
         foreach (var (p, sync) in _teleporterSync.ToList())
         {
             if (p.Session.Player != p || p.Map is not { } map || Find(map.Cluster) is not { } instance)
@@ -939,6 +952,95 @@ public sealed class DragonAreas(World world)
         Expeditions.Tell(p, "Dragon teleporter connection deactivated.");
         Log.Info("world", $"'{p.Character.Name}' deactivates dragon teleporter {node.ConnectionId}");
         return true;
+    }
+
+    /// <summary>
+    /// DeliverCarriableObjectStart for a teleporter node's key pedestal. False means the id is not a node of the current
+    /// Ancient Lands instance; true means it is and the delivery either started (<paramref name="why"/> null) or was refused.
+    /// </summary>
+    public bool TryStartKeyDelivery(Player p, long nodeId, out string? why)
+    {
+        why = null;
+        if (p.Map is not { } map || Find(map.Cluster) is not { } instance
+            || instance.Teleporters.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+            return false;
+        if (p.Combat.Down is { } down) { why = $"knocked down ({down.Kind})"; return true; }
+        if (world.Carriables.Of(p) is not { } carried) { why = "carries nothing"; return true; }
+        if (carried.Type.Name != IslandKey)
+        {
+            why = $"the dragon pedestal takes no {carried.Type.Name}";
+            return true;
+        }
+        if (_teleporterKeyDeliveries.ContainsKey(p) || world.Smugglers.Busy(p) || world.Abyss.Busy(p) || world.Carriables.PickingUp(p))
+        {
+            why = "another pickup or delivery is under way";
+            return true;
+        }
+        if (!instance.TeleporterConnections.TryGetValue(node.ConnectionId, out var active))
+        {
+            why = "this dragon teleporter has no valid connection";
+            return true;
+        }
+        if (active)
+        {
+            why = "this dragon teleporter connection is already active";
+            return true;
+        }
+        var at = p.PositionAt(DateTime.UtcNow);
+        var distance = Vector2.Distance(at, node.KeyInteractionPosition);
+        if (distance > 12)
+        {
+            why = string.Create(CultureInfo.InvariantCulture, $"{distance:0.#} m from the key pedestal");
+            return true;
+        }
+        Mounts.BeforeAction(p, "places a dragon island key");
+        var seconds = Math.Max(0.1, carried.Type.DeliverSeconds);
+        var now = world.GameNow;
+        _teleporterKeyDeliveries[p] = new TeleporterKeyDelivery(map, node, world.Now + TimeSpan.FromSeconds(seconds));
+        p.SendAround(new DeliverCarriableObjectStartEvent
+        {
+            ddn = p.Id, b2v = now, b2w = now + SpellCasts.Seconds(seconds), b2x = node.Id,
+            b2y = carried.Type.Index, b2z = carried.Rarity, Extra = new() { [4] = carried.Type.Index },
+        });
+        map.SendToObservers(node, new ReceiveCarriableObjectStartEvent { ddn = node.Id, dsx = carried.Rarity, dsy = carried.Type.Index });
+        return true;
+    }
+
+    /// <summary>DeliverCarriableObjectCancel (305) for a dragon pedestal, else false.</summary>
+    public bool CancelKeyDelivery(Player p, string why)
+    {
+        if (!_teleporterKeyDeliveries.Remove(p)) return false;
+        p.SendAround(new DeliverCarriableObjectCancelEvent { ddn = p.Id, b2q = world.Carriables.Of(p)?.Type.Index ?? 0 });
+        Log.Info("world", $"'{p.Character.Name}' dragon key delivery cancelled: {why}");
+        return true;
+    }
+
+    private void FinishKeyDelivery(Player p, TeleporterKeyDelivery delivery)
+    {
+        _teleporterKeyDeliveries.Remove(p);
+        if (p.Map != delivery.Map || delivery.Node.Map != delivery.Map || !delivery.Map.Objects.ContainsKey(delivery.Node.Id)
+            || world.Carriables.Of(p)?.Type.Name != IslandKey
+            || Find(delivery.Map.Cluster) is not { } instance
+            || Vector2.Distance(p.PositionAt(DateTime.UtcNow), delivery.Node.KeyInteractionPosition) > 14)
+        {
+            p.SendAround(new DeliverCarriableObjectCancelEvent { ddn = p.Id, b2q = world.Carriables.Of(p)?.Type.Index ?? 0 });
+            Log.Info("world", $"'{p.Character.Name}' dragon key delivery dropped: its key, node or instance moved");
+            return;
+        }
+        if (world.Carriables.Release(p) is not { } carried)
+        {
+            p.SendAround(new DeliverCarriableObjectCancelEvent { ddn = p.Id });
+            return;
+        }
+        p.SendAround(new DeliverCarriableObjectFinishedEvent
+        {
+            ddn = p.Id, b2r = carried.Type.Index, b2s = carried.Rarity, Extra = new() { [1] = carried.Type.Index },
+        });
+        delivery.Map.SendToObservers(delivery.Node,
+            new ReceiveCarriableObjectFinishedEvent { ddn = delivery.Node.Id, dst = true, dsu = carried.Rarity, dsv = carried.Type.Index });
+        SetTeleporterConnection(p, instance, delivery.Node.ConnectionId, true);
+        Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
+        Log.Info("world", $"'{p.Character.Name}' places {IslandKey} on dragon teleporter {delivery.Node.GroupId} ({delivery.Node.ConnectionId})");
     }
 
     /// <summary>
