@@ -266,6 +266,12 @@ public static class DragonAreaTest
               && Of(peer2, EventCodes.DeliverCarriableObjectFinished).LastOrDefault() is { } placeFinished
               && Convert.ToInt32(placeFinished.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index,
               "the key-placement channel completes, activates the teleporter and consumes the key");
+        var nodeChanged = Of(peer2, EventCodes.TeleporterNodeStateChanged)
+            .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
+        Check(nodeChanged is not null && Convert.ToBoolean(nodeChanged.Parameters.GetValueOrDefault((byte)3))
+              && Convert.ToInt32(nodeChanged.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
+              && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
+              "the active node state carries the inserted key's carriable type and rarity for the client's pedestal model");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } released
               && !Convert.ToBoolean(released.Parameters.GetValueOrDefault((byte)3)),
               "placing the key sends CarriedObjectUpdate inactive and removes it from the client's hands");

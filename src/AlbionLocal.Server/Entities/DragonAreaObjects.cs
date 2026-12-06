@@ -130,6 +130,12 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
 
     public DragonAreaTeleporterState State { get; set; } = DragonAreaTeleporterState.Inactive;
 
+    /// <summary>The carriable type shown in the pedestal after a key was inserted; 0 = no key.</summary>
+    public int KeyTypeId { get; set; }
+
+    /// <summary>The inserted key's rarity (CarriedObjectUpdate and the node's key data use the same levels).</summary>
+    public byte KeyRarity { get; set; }
+
     /// <summary>Where a player arrives from the other endpoint: the tile plus its rotated spawnpos.</summary>
     public Vector2 SpawnPosition => GlobalOffset("spawnpos");
 
@@ -156,9 +162,9 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
         ed7 = Direction,                               // [2]
         ed8 = (byte)State,                             // [3]
         ed9 = true,                                    // [4] pedestal
-        eea = false,                                   // [5] no key data carried by the event
-        eeb = 0,                                       // [6]
-        eec = 0,                                       // [7]
+        eea = KeyTypeId != 0,                          // [5] key data present
+        eeb = KeyTypeId,                               // [6]
+        eec = KeyRarity,                               // [7]
     };
 
     public TeleporterNodeStateChangedEvent Changed() => new()
@@ -166,9 +172,9 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
         ddn = Id,
         eej = (byte)State,
         eek = true,
-        eel = false,
-        eem = 0,
-        een = 0,
+        eel = KeyTypeId != 0,
+        eem = KeyTypeId,
+        een = KeyRarity,
     };
 
     public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)

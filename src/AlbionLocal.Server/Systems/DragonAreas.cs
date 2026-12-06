@@ -942,7 +942,7 @@ public sealed class DragonAreas(World world)
                 return true;
             }
             world.Carriables.Release(p);
-            SetTeleporterConnection(p, instance, node.ConnectionId, true);
+            SetTeleporterConnection(p, instance, node.ConnectionId, true, carried.Type, carried.Rarity);
             Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
             Log.Info("world", $"'{p.Character.Name}' activates dragon teleporter {node.ConnectionId} with {IslandKey}");
             return true;
@@ -1038,7 +1038,7 @@ public sealed class DragonAreas(World world)
         });
         delivery.Map.SendToObservers(delivery.Node,
             new ReceiveCarriableObjectFinishedEvent { ddn = delivery.Node.Id, dst = true, dsu = carried.Rarity, dsv = carried.Type.Index });
-        SetTeleporterConnection(p, instance, delivery.Node.ConnectionId, true);
+        SetTeleporterConnection(p, instance, delivery.Node.ConnectionId, true, carried.Type, carried.Rarity);
         Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
         Log.Info("world", $"'{p.Character.Name}' places {IslandKey} on dragon teleporter {delivery.Node.GroupId} ({delivery.Node.ConnectionId})");
     }
@@ -1105,13 +1105,24 @@ public sealed class DragonAreas(World world)
         return answer;
     }
 
-    private void SetTeleporterConnection(Player p, DragonAreaInstance instance, string connection, bool active)
+    private void SetTeleporterConnection(Player p, DragonAreaInstance instance, string connection, bool active,
+        CarriableType? key = null, byte rarity = 0)
     {
         if (!instance.TeleporterConnections.ContainsKey(connection)) return;
         instance.TeleporterConnections[connection] = active;
         foreach (var node in instance.Teleporters.Where(n => n.ConnectionId == connection))
         {
             node.State = active ? DragonAreaTeleporterState.Active : DragonAreaTeleporterState.Inactive;
+            if (!active)
+            {
+                node.KeyTypeId = 0;
+                node.KeyRarity = 0;
+            }
+            else if (key is not null)
+            {
+                node.KeyTypeId = key.Index;
+                node.KeyRarity = rarity;
+            }
             p.Map?.SendToObservers(node, node.Changed());
             p.Session.Send(node.Changed());
         }
