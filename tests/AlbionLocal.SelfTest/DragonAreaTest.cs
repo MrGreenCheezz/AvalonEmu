@@ -243,6 +243,11 @@ public static class DragonAreaTest
 
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
+        var witness = StarterKit.Default.NewCharacter("W" + Guid.NewGuid().ToString("N")[..10]);
+        (witness.Cluster, witness.PositionX, witness.PositionY) =
+            (instance.Id, source.KeyInteractionPosition.X + 2, source.KeyInteractionPosition.Y);
+        Check(characters.Create(witness), "a second player is created to verify the shared teleporter state");
+        var (witnessSession, witnessPeer, _) = MistsTest.Join(world, witness.Id);
         MistsTest.Move(world, s2, source.KeyInteractionPosition);
         var beforeInactive = s2.Player!.PositionAt(DateTime.UtcNow);
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
@@ -272,26 +277,83 @@ public static class DragonAreaTest
               && Convert.ToInt32(nodeChanged.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
               && Convert.ToByte(nodeChanged.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
               "the active node state carries the inserted key's carriable type and rarity for the client's pedestal model");
+        var witnessNode = Of(witnessPeer, EventCodes.TeleporterNodeStateChanged)
+            .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
+        var witnessConnection = Of(witnessPeer, EventCodes.TeleporterConnectionStateChanged)
+            .LastOrDefault(e => Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId);
+        Check(witnessNode is not null && Convert.ToBoolean(witnessNode.Parameters.GetValueOrDefault((byte)3))
+              && witnessConnection is { } shared && Convert.ToInt32(shared.Parameters.GetValueOrDefault((byte)1)) == 0
+              && Convert.ToInt64(shared.Parameters.GetValueOrDefault((byte)2)) == instance.TeleporterStateChangedAt[source.ConnectionId],
+              "activation and its transition timestamp are shared with every player on the map");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } released
               && Convert.ToInt32(released.Parameters.GetValueOrDefault((byte)1)) == -1
               && Convert.ToByte(released.Parameters.GetValueOrDefault((byte)2)) == 0
               && !Convert.ToBoolean(released.Parameters.GetValueOrDefault((byte)3)),
               "placing the key sends CarriedObjectUpdate -1/0 inactive and removes it from the client's hands");
 
+        var retrievalResponse = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 6), encrypted: false);
+        var retrievalStart = peer2.Responses.ElementAtOrDefault(retrievalResponse);
+        var retrieving = Of(peer2, EventCodes.RetrieveCarriableObjectStart).LastOrDefault();
+        Check(retrievalStart is { ReturnCode: 0 } && retrieving is not null
+              && Convert.ToInt64(retrieving.Parameters.GetValueOrDefault((byte)3)) == source.Id
+              && Convert.ToInt32(retrieving.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
+              && Convert.ToByte(retrieving.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
+              "RetrieveCarriableObjectStart 543 begins a key-retrieval channel on the active pedestal");
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectCancelRequest(), 7), encrypted: false);
+        Check(instance.TeleporterConnections[source.ConnectionId] && source.KeyTypeId == keyDrop.Type.Index
+              && world.Carriables.Of(s2.Player!) is null
+              && Of(peer2, EventCodes.RetrieveCarriableObjectCancel).Any(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == s2.Player.Id),
+              "cancelling retrieval leaves the key inserted and the teleporter active");
+        lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 8), encrypted: false);
+        MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
+        Check(!instance.TeleporterConnections[source.ConnectionId]
+              && source.State == DragonAreaTeleporterState.Inactive && source.KeyTypeId == 0
+              && teleporters.Where(n => n.ConnectionId == source.ConnectionId).All(n => n.KeyTypeId == 0)
+              && world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey
+              && Of(peer2, EventCodes.RetrieveCarriableObjectFinished).LastOrDefault() is { } retrieved
+              && Convert.ToInt32(retrieved.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index,
+              "retrieving the key puts it back into the player's hands and closes both endpoints of the connection");
+        Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } carriedAgain
+              && Convert.ToInt32(carriedAgain.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
+              && Convert.ToByte(carriedAgain.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Rarity
+              && Convert.ToBoolean(carriedAgain.Parameters.GetValueOrDefault((byte)3)),
+              "retrieving the key sends CarriedObjectUpdate active so it can be carried elsewhere");
+        Check(Of(peer2, EventCodes.TeleporterConnectionStateChanged).LastOrDefault(e =>
+                  Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId) is { } closed
+              && Convert.ToInt32(closed.Parameters.GetValueOrDefault((byte)1)) == 1
+              && Of(witnessPeer, EventCodes.TeleporterConnectionStateChanged).LastOrDefault(e =>
+                  Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId) is { } witnessClosed
+              && Convert.ToInt32(witnessClosed.Parameters.GetValueOrDefault((byte)1)) == 1,
+              "the closed connection is broadcast to every player with its inactive state and transition timestamp");
+
+        var redirectSource = teleporters.First(n => n.ConnectionId != source.ConnectionId);
+        var redirectDestination = teleporters.Single(n => n != redirectSource && n.ConnectionId == redirectSource.ConnectionId);
+        MistsTest.Move(world, s2, redirectSource.KeyInteractionPosition);
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = redirectSource.Id }, 9), encrypted: false);
+        MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
+        Check(instance.TeleporterConnections[redirectSource.ConnectionId]
+              && !instance.TeleporterConnections[source.ConnectionId] && world.Carriables.Of(s2.Player!) is null,
+              "the retrieved key redirects the route by activating a different teleporter connection");
+        lock (world.Sync) witnessSession.OnDisconnected("shared teleporter check done");
+
         var asked = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
         {
-            wf = world.GameNow, jt = 7, ju = 12, jv = source.Id, jw = true, jx = source.KeyInteractionPosition, jy = source.Direction,
-        }, 6), encrypted: false);
+            wf = world.GameNow, jt = 7, ju = 12, jv = redirectSource.Id, jw = true,
+            jx = redirectSource.KeyInteractionPosition, jy = redirectSource.Direction,
+        }, 10), encrypted: false);
         var start = peer2.Responses.ElementAtOrDefault(asked);
         MistsTest.Tick(world, clock, 0.1);
         var arrived = s2.Player!.PositionAt(DateTime.UtcNow);
         Check(start is { ReturnCode: 0 } && start.Parameters.GetValueOrDefault((byte)0) is (byte)7
               && start.Parameters.GetValueOrDefault((byte)1) is (byte)12
-              && Of(peer2, EventCodes.DoSimpleActionStart).Any(e => Convert.ToInt64(e.Parameters[5]) == source.Id)
-              && Of(peer2, EventCodes.DoSimpleActionFinished).Any(e => Convert.ToInt64(e.Parameters[3]) == source.Id)
-              && Vector2.Distance(arrived, destination.SpawnPosition) < 2,
-              $"UseTeleporterNode action 12: {source.GroupId} -> {destination.GroupId}, arrival {arrived} (expected {destination.SpawnPosition})");
+              && Of(peer2, EventCodes.DoSimpleActionStart).Any(e => Convert.ToInt64(e.Parameters[5]) == redirectSource.Id)
+              && Of(peer2, EventCodes.DoSimpleActionFinished).Any(e => Convert.ToInt64(e.Parameters[3]) == redirectSource.Id)
+              && Vector2.Distance(arrived, redirectDestination.SpawnPosition) < 2,
+              $"UseTeleporterNode action 12: {redirectSource.GroupId} -> {redirectDestination.GroupId}, "
+              + $"arrival {arrived} (expected {redirectDestination.SpawnPosition})");
 
         for (var i = 0; i < youngDrakes.Count; i++)
         {
