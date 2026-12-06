@@ -119,6 +119,7 @@ public sealed class DragonAreas(World world)
     private readonly List<DragonAreaEntrance> _entrances = [];
     private readonly Dictionary<string, DragonAreaInstance> _instances = new(StringComparer.Ordinal);
     private readonly List<Task> _builds = [];
+    private readonly Dictionary<Player, (TimeSpan Due, int Attempt)> _teleporterSync = [];
 
     /// <summary>A player using an entrance: its state and stamps, and the clock time its channel ends.</summary>
     public sealed class Using(DragonAreaEntrance entrance)
@@ -658,6 +659,7 @@ public sealed class DragonAreas(World world)
         {
             foreach (var p in map.Players.Values.ToList())
             {
+                _teleporterSync.Remove(p);
                 if (p.Session.Status != Network.SessionStatus.InWorld || p.Session.Player != p)
                 {
                     world.Maps.Remove(p, world.Clock.Now);
@@ -686,6 +688,18 @@ public sealed class DragonAreas(World world)
     public void Update()
     {
         var now = world.Clock.Now;
+        foreach (var (p, sync) in _teleporterSync.ToList())
+        {
+            if (p.Session.Player != p || p.Map is not { } map || Find(map.Cluster) is not { } instance)
+            {
+                _teleporterSync.Remove(p);
+                continue;
+            }
+            if (now < sync.Due) continue;
+            TellTeleporterConnections(p, instance);
+            if (sync.Attempt == 0) _teleporterSync[p] = (now + TimeSpan.FromSeconds(3), 1);
+            else _teleporterSync.Remove(p);
+        }
         foreach (var e in _entrances.ToList())
         {
             if (e.Map is not { } map || map.Unloaded) { _entrances.Remove(e); continue; }
@@ -802,7 +816,9 @@ public sealed class DragonAreas(World world)
             edp = instance.Energy.GetValueOrDefault(p.Character.Id) * 10_000L,
         });
         TellLocalQuests(p, instance);
-        TellTeleporterConnections(p, instance);
+        // Node creation is applied by the client after the spawn events; sending 679 in the same Join batch can run
+        // before those dynamic objects are registered. Repeat it briefly after the world is visible.
+        _teleporterSync[p] = (world.Now + TimeSpan.FromSeconds(1), 0);
     }
 
     private void SetMainQuest(DragonAreaInstance instance, DragonAreaMainQuestState state, int progress)
@@ -835,7 +851,7 @@ public sealed class DragonAreas(World world)
             d8s = [.. objectives.Select(o => new[] { o.Finished })],
             d8t = [.. objectives.Select(o => o.Finished ? (byte)3 : (byte)1)],
             d8u = [.. objectives.Select(o => o.Finished ? 1f : 0f)],
-            d8v = [.. objectives.Select(_ => "{\"RelevantMobCountInArea\":1}")],
+            d8v = [.. objectives.Select(_ => "{\"RelevantMobCountForKillPercentageInArea\":1}")],
             d8w = [.. objectives.Select(_ => false)],
             d8x = [.. objectives.Select(o => o.Position)],
             d8y = [.. objectives.Select(_ => (byte)0)],
@@ -865,6 +881,7 @@ public sealed class DragonAreas(World world)
     public bool FunctionUsed(Player p, int function)
     {
         if (function is not (68 or 69 or 70) || p.Map is not { } map || Find(map.Cluster) is not { } instance) return false;
+        TellTeleporterConnections(p, instance);
         var node = instance.Teleporters
             .Where(n => n.Map == map)
             .MinBy(n => Vector2.Distance(n.KeyInteractionPosition, p.PositionAt(DateTime.UtcNow)));
@@ -1021,7 +1038,7 @@ public sealed class DragonAreas(World world)
 
         var keyGuardian = mob.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase)
             || mob.Template.Name.Contains("BOSS", StringComparison.OrdinalIgnoreCase);
-        Vector2? keyAt = instance.KeyPedestalByMob.GetValueOrDefault(mob.Id);
+        Vector2? keyAt = instance.KeyPedestalByMob.TryGetValue(mob.Id, out var mappedKeyAt) ? mappedKeyAt : null;
         if (keyAt is null && keyGuardian && instance.KeyPedestals.Count > 0)
         {
             var nearest = instance.KeyPedestals.MinBy(p => Vector2.Distance(p, mob.Position));

@@ -17,6 +17,10 @@
 - Key pedestals now use the client's `localquestrewardspawnlocation` points instead of decorative marker names. Every outer
   island chest is paired with its own key-bearing Keeper or camp boss; killing that guardian creates the key at that island's
   pedestal and sends `DragonAreaTeleporterKeyUpdate` (698) for the key location.
+- Fixed the unbound-struct lookup that made unrelated mob deaths drop island keys at `(0, 0)`. Teleporter connection state
+  (679) is now sent after the client has applied the `NewTeleporterNode` events, with one retry, so pedestals can accept the
+  carried key. The primary-quest text argument now matches the client's
+  `RelevantMobCountForKillPercentageInArea` variable.
 
 ## 2026-12-06 — Day 7 Abyssal Depths closed loop
 

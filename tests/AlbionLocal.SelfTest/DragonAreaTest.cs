@@ -141,6 +141,7 @@ public static class DragonAreaTest
               $"550: RC 0; the push {{0 @DRAGONAREA@<guid>, 3 a88, 4 DRAGON_AREA_1_TO_1_ORANGE, 5 6}} (got {entered.ReturnCode}, keys {string.Join(",", push.Parameters.Keys)})");
 
         var (s2, peer2, join) = MistsTest.Join(world, hero.Id);
+        MistsTest.Tick(world, clock, 1.1);
         var inside = s2.Player!.Map!;
         var exits = Of(peer2, EventCodes.NewDragonAreaExit);
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
