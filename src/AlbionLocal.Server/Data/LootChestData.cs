@@ -52,6 +52,10 @@ public sealed class LootChestData
                 // public issue #19 (analysis/work/coffers/SPEC.md §1): the contested treasures' countdown, PvP circle, channel and size
                 ProtectionSeconds = D(c, "protectiontimeseconds", 0), PvpZoneRadius = D(c, "pvpzoneradius", 0),
                 AlwaysChannel = (string?)c.Attribute("alwaysrequireschanneling") == "true", ChestType = (string?)c.Attribute("chesttype") ?? "",
+                RequiredCarriable = (string?)c.Attribute("requiredcarriabletypeforunlock"),
+                RequiredCarriableAmount = Math.Max(0, (int)D(c, "requiredcarriableamountforunlock", 0)),
+                ClusterActivityType = (string?)c.Attribute("clusteractivitytype"),
+                MightReward = (string?)c.Attribute("mightreward"),
             });
         }
         // The spawnpoint kinds of the file (stageH bosses SPEC §4.2-4.4; LootChestSpawnpointChestUpgrade, the Roads of Avalon chests,
@@ -219,6 +223,15 @@ public sealed record LootChestTemplate(string Name, string Prefab, string? NameL
 
     /// <summary>chesttype (treasurecoffer, treasurechestsmall, treasurechestmedium, treasurechestlarge, factionchest…); "" without.</summary>
     public string ChestType { get; init; } = "";
+
+    /// <summary>requiredcarriabletypeforunlock: a key chest's carriable type (HELL_DUNGEON_KEY).</summary>
+    public string? RequiredCarriable { get; init; }
+
+    public int RequiredCarriableAmount { get; init; }
+
+    public string? ClusterActivityType { get; init; }
+
+    public string? MightReward { get; init; }
 
     /// <summary>
     /// NewLootChest key 4, the tile the client places (clj.arn 0x180B496D0: "No tileid set loot chest" and nothing placed without one;

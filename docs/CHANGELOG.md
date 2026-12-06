@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-06 — Day 7 Abyssal Depths closed loop
+
+- **Souls**: `helldungeons.xml`'s `helldungeonsouldropsetup` is applied to mobs by `mobtypecategory`. Orange Depths use
+  2% for standard and champion mobs and 100% for minibosses and bosses. A drop is the actual `HELL_DUNGEON_SOUL`
+  carriable, so the normal pickup, carry buff, mount lock and loss-on-death paths apply.
+- **Soul shrines**: each live floor receives a three-slot `helldungeonsoulshrine`. The client's 625/626 protocol carries the
+  Protected, WaitingForSoul, AllSlotsOccupied and Depleted states plus each soul's character and timestamp. Nearby DEMON
+  guards keep it protected; three delivered souls create the three `HD_DEMON_SOUL_REWARD` chests at the client-authored
+  reward positions.
+- **Treasures and keys**: the mode's CHEST and COFFER rules now use `treasuredistribution.bin`'s HellDungeon draws and
+  block windows, with real loot chest rolls. The final floor schedules its key carriables, a duo vault requires 3 keys and
+  a trio vault 5, and the key count is sent in NewLootChest/UpdateLootChest key 29. Opening the vault creates chest exit
+  636 and its 60 s return route.
+- **Extraction**: a soul delivered to the soul exit opens it for the mode's 30 s. The open exit and the key-vault chest
+  exit both return through the floor's preserved Hell Den arrival. A soul can also be offered at a resurrection shrine
+  to revive a downed party member at 30% health.
+- **Testing**: the Abyss regression now covers exact drop data, a boss soul drop, guard clearing, three shrine offerings
+  and rewards, timed chests and coffers, scheduled keys, the 3-key vault, chest exit creation and the soul exit. GM
+  testing commands are `.abyss soul` and `.abyss key [count]`.
+
 ## 2026-12-06 — Day 6 complete spell coverage and the Ancient Lands loop
 
 - **Spell coverage**: the start-up report now covers all **125 of 125** effect kinds: **123 run** and the two account unlock

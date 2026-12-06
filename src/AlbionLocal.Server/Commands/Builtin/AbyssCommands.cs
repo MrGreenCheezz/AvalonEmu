@@ -39,4 +39,28 @@ public static class AbyssCommands
         ctx.World.Abyss.Close(instance, "closed by a GM");
         ctx.Reply($"{instance} closed");
     }
+
+    /// <summary>.abyss soul: a Hell Dungeon soul next to the GM, for testing the pickup and shrine/exit.</summary>
+    [Command("abyss soul", Level = AccountLevel.GameMaster, Help = "puts a Hell Dungeon soul next to you")]
+    public static void Soul(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        if (player.Map is not { } map || ctx.World.Abyss.Find(map.Cluster) is null) throw new CommandError("you are in no Abyssal Depths floor");
+        var drop = ctx.World.Abyss.SpawnSoul(map, player.PositionAt(DateTime.UtcNow) + new System.Numerics.Vector2(2, 0))
+            ?? throw new CommandError("hell dungeon soul data is unavailable");
+        ctx.Reply($"{drop} spawned");
+    }
+
+    /// <summary>.abyss key [count]: Hell Dungeon keys next to the GM for the final floor's vault.</summary>
+    [Command("abyss key [count]", Level = AccountLevel.GameMaster, Help = "puts one or more Hell Dungeon keys next to you: [count, default 1]")]
+    public static void Key(CommandContext ctx, int count = 1)
+    {
+        var player = ctx.RequirePlayer();
+        if (player.Map is not { } map || ctx.World.Abyss.Find(map.Cluster) is null) throw new CommandError("you are in no Abyssal Depths floor");
+        var made = 0;
+        for (var i = 0; i < Math.Clamp(count, 1, 20); i++)
+            if (ctx.World.Abyss.SpawnKey(map, player.PositionAt(DateTime.UtcNow) + new System.Numerics.Vector2(2 + i % 4, i / 4)) is not null) made++;
+        if (made == 0) throw new CommandError("hell dungeon key data is unavailable");
+        ctx.Reply($"{made} Hell Dungeon key(s) spawned");
+    }
 }

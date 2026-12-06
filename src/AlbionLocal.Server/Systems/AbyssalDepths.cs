@@ -67,7 +67,7 @@ public sealed class AbyssInstance(AbyssBuild build)
 /// Not run: souls, soul shrines and soul exits' use, keys and key chests, the chest exit, the treasures, the shutdown damage (SPEC §6).
 /// Under <see cref="World.Sync"/>, except the builds.
 /// </summary>
-public sealed class AbyssalDepths(World world)
+public sealed partial class AbyssalDepths(World world)
 {
     /// <summary>Op 532's return codes (HellDungeonEntranceGui.DisplayUsageError 0x18105D840 / OnRegisterResponse 0x18105E110).</summary>
     public const short NotFound = 21280, OutOfRange = 21281, EntranceClosed = 21282, AlreadyEntering = 21283, Blocked = 21284, Disabled = 21285,
@@ -358,6 +358,7 @@ public sealed class AbyssalDepths(World world)
                     objects.Add(new AbyssResurrectionShrine(world.ObjectIds.Next(), s));
                     break;
             }
+        objects.AddRange(Day7Objects(map, instance, template));
         if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
             map.Difficulty = group.GetValueOrDefault(instance.Level);
         Log.Info("world", $"{instance}: {objects.OfType<AbyssExit>().Count(e => e.Upward)} upward, {open}/{downs.Count} downward open, "
@@ -412,6 +413,7 @@ public sealed class AbyssalDepths(World world)
     public void Close(AbyssInstance instance, string why)
     {
         if (instance.Closed) return;
+        CloseDay7(instance);
         instance.Closed = true;
         if (world.Maps.Find(instance.Id) is { } map)
         {
@@ -443,6 +445,7 @@ public sealed class AbyssalDepths(World world)
     public void Update()
     {
         var now = world.Clock.Now;
+        UpdateDay7(now);
         var data = world.Clusters?.HellDungeonsIfLoaded;
         foreach (var e in _entrances.ToList())
         {

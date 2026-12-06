@@ -33,6 +33,19 @@ public sealed class HellDungeonData
     /// <summary>&lt;globalsettings chestexitprefabtilename&gt;, chestexitchannelseconds (2), chestexitclosetimeseconds (60).</summary>
     public string ChestExitTile { get; private init; } = "HIGHLAND_DEAD_DNG_HELL_EXIT_CHEST";
 
+    public double ChestExitChannelSeconds { get; private init; } = 2;
+
+    public double ChestExitCloseSeconds { get; private init; } = 60;
+
+    /// <summary>&lt;globalsettings soulcarriabletype&gt; and soulcarriablerarity: the client's HELL_DUNGEON_SOUL carriable.</summary>
+    public string SoulCarriable { get; private init; } = "HELL_DUNGEON_SOUL";
+
+    public byte SoulCarriableRarity { get; private init; } = 0;
+
+    /// <summary>The soul-drop chances by mobs.xml mobtypecategory, named by the maps' souldropsetup.</summary>
+    public IReadOnlyDictionary<string, HellDungeonSoulDropSetup> SoulDropSetups { get; private init; } =
+        new Dictionary<string, HellDungeonSoulDropSetup>(StringComparer.Ordinal);
+
     /// <summary>&lt;modetypesetting playerdeathvisualevent&gt; and the rest are client-side only.</summary>
     public IReadOnlyList<HellDungeonMode> Modes { get; private init; } = [];
 
@@ -69,10 +82,37 @@ public sealed class HellDungeonData
         static string S(XElement e, string a) => (string?)e.Attribute(a) ?? "";
         static bool B(XElement e, string a) => string.Equals((string?)e.Attribute(a), "true", StringComparison.OrdinalIgnoreCase);
         static IReadOnlyList<(string, double)> Rolls(XElement? e) => [.. e?.Elements("layertag").Select(l => (S(l, "name"), D(l, "weight", 1))).Where(l => l.Item2 > 0) ?? []];
-        var modes = (root.Element("helldungeonmodes")?.Elements("helldungeonmode") ?? []).Select((m, i) => new HellDungeonMode(i, S(m, "name"), S(m, "clustertype"),
-            S(m, "clusterdisplayname"), (int)D(m, "maxteamsize", 1), S(m, "mapset"), D(m, "soulexitopenduration", 0), D(m, "itempowerrequirement", 0))
+        var soulSetups = new Dictionary<string, HellDungeonSoulDropSetup>(StringComparer.Ordinal);
+        foreach (var setup in root.Element("helldungeonsouldropsetups")?.Elements("helldungeonsouldropsetup") ?? [])
         {
-            DifficultyGroup = (string?)m.Attribute("instancerandomdungeondifficultygroup"),
+            if (S(setup, "name") is not { Length: > 0 } name) continue;
+            soulSetups[name] = new HellDungeonSoulDropSetup(name,
+                setup.Elements("mobcategory").Select(c => (S(c, "category").ToLowerInvariant(), D(c, "chance", 0)))
+                    .Where(c => c.Item1.Length > 0 && c.Item2 > 0)
+                    .ToDictionary(c => c.Item1, c => Math.Min(1, c.Item2), StringComparer.Ordinal));
+        }
+        var modes = (root.Element("helldungeonmodes")?.Elements("helldungeonmode") ?? []).Select((m, i) =>
+        {
+            var treasures = new List<HellDungeonTreasureRule>();
+            var keys = new List<HellDungeonKeySpawn>();
+            foreach (var level in m.Elements("difficultylevel"))
+            {
+                var difficulty = (int)D(level, "level", 0);
+                foreach (var k in level.Elements("keyspawn"))
+                    keys.Add(new HellDungeonKeySpawn(difficulty, Math.Max(0, D(k, "keyspawndelayinseconds", 0)),
+                        Math.Max(0, D(k, "spawnminimumdistance", 0)), Math.Max(1, (int)D(k, "keyamount", 1))));
+            }
+            foreach (var t in m.Element("treasures")?.Elements("subtype") ?? [])
+                treasures.Add(new HellDungeonTreasureRule(
+                    S(t, "name").ToUpperInvariant(), Math.Max(1, (int)D(t, "rolls", 1)), Math.Clamp(D(t, "chance", 1), 0, 1),
+                    Math.Max(0, D(t, "initialblocktimeseconds", 0)), Math.Max(0, D(t, "finalblocktimeseconds", D(t, "initialblocktimeseconds", 0))),
+                    (int)D(t, "mindifficulty", 0)));
+            return new HellDungeonMode(i, S(m, "name"), S(m, "clustertype"), S(m, "clusterdisplayname"), (int)D(m, "maxteamsize", 1),
+                S(m, "mapset"), D(m, "soulexitopenduration", 0), D(m, "itempowerrequirement", 0))
+            {
+                DifficultyGroup = (string?)m.Attribute("instancerandomdungeondifficultygroup"),
+                Treasures = treasures, KeySpawns = keys,
+            };
         }).ToList();
         var sets = new Dictionary<string, IReadOnlyList<HellDungeonMap>>(StringComparer.Ordinal);
         foreach (var s in root.Element("helldungeonmaps")?.Elements("mapset") ?? [])
@@ -83,6 +123,7 @@ public sealed class HellDungeonData
                     Weight = D(m, "weight", 1), SoftLimit = (int)D(m, "softplayerlimitmax", 16), DownwardOpenMin = (int)D(m, "downwardexitsopenmin", 0),
                     DownwardOpenMax = (int)D(m, "downwardexitsopenmax", 0), CloseSeconds = D(m, "clusterclosetime", 300), ShutdownStartSeconds = D(m, "clustershutdownstart", 720),
                     ShutdownDamageSeconds = D(m, "clustershutdowndamagestart", 900), ShutdownSeconds = D(m, "clustershutdowntime", 1020),
+                    SoulDropSetup = S(m, "souldropsetup"),
                 })];
         var pools = new Dictionary<string, DragonTemplatePool>(StringComparer.Ordinal);
         foreach (var p in root.Element("helldungeontemplates")?.Elements("templatepool") ?? [])
@@ -124,6 +165,11 @@ public sealed class HellDungeonData
             CityPartySeconds = g is null ? 60 : D(g, "citypartyentrancetimer", 60),
             DownwardPartySeconds = g is null ? 300 : D(g, "downwardpartyentrancetimer", 300),
             ChestExitTile = G("chestexitprefabtilename", "HIGHLAND_DEAD_DNG_HELL_EXIT_CHEST"),
+            ChestExitChannelSeconds = g is null ? 2 : D(g, "chestexitchannelseconds", 2),
+            ChestExitCloseSeconds = g is null ? 60 : D(g, "chestexitclosetimeseconds", 60),
+            SoulCarriable = G("soulcarriabletype", "HELL_DUNGEON_SOUL"),
+            SoulCarriableRarity = (byte)(g is null ? 0 : D(g, "soulcarriablerarity", 0)),
+            SoulDropSetups = soulSetups,
             Modes = modes, MapSets = sets, Pools = pools, Masters = masters, Templates = templates,
             Factions = [.. root.Element("factionweightingtable")?.Elements("faction").Select(f => (S(f, "id"), D(f, "weight", 1))).Where(f => f.Item2 > 0) ?? []],
         };
@@ -137,6 +183,10 @@ public sealed class HellDungeonData
 public sealed record HellDungeonMode(int Id, string Name, string ClusterType, string DisplayName, int MaxTeam, string MapSet, double SoulExitOpenSeconds, double ItemPower)
 {
     public string? DifficultyGroup { get; init; }
+
+    public IReadOnlyList<HellDungeonTreasureRule> Treasures { get; init; } = [];
+
+    public IReadOnlyList<HellDungeonKeySpawn> KeySpawns { get; init; } = [];
 }
 
 /// <summary>
@@ -155,6 +205,20 @@ public sealed record HellDungeonMap(string Id, int Level, string Master, string 
     public double ShutdownDamageSeconds { get; init; } = 900;
     public double ShutdownSeconds { get; init; } = 1020;
 
+    public string SoulDropSetup { get; init; } = "";
+
     /// <summary>The templates folder of the subbiome (dead → DEAD).</summary>
     public string Folder => SubBiome.ToLowerInvariant() switch { "dead" => "DEAD", "red" => "RED", "green" => "GREEN", _ => "NONE" };
 }
+
+/// <summary>A map's mobtypecategory soul-drop setup: the chance a killed mob of the category leaves a HELL_DUNGEON_SOUL.</summary>
+public sealed record HellDungeonSoulDropSetup(string Name, IReadOnlyDictionary<string, double> Chances)
+{
+    public double Chance(string category) => Chances.GetValueOrDefault(category);
+}
+
+/// <summary>A mode treasure subtype: rolls at once, spawn chance, the unlock window and the first floor it may appear on.</summary>
+public sealed record HellDungeonTreasureRule(string Subtype, int Rolls, double Chance, double InitialBlockSeconds, double FinalBlockSeconds, int MinDifficulty);
+
+/// <summary>A keyspawn entry of a level: its delay from the floor's start, the minimum spawn distance and the total keys it adds.</summary>
+public sealed record HellDungeonKeySpawn(int Level, double DelaySeconds, double MinimumDistance, int Amount);

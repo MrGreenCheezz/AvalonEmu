@@ -87,6 +87,9 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
     /// <summary>Protected by mobs (key 19 with <see cref="MinimapDisplay"/>; event 395 changes it).</summary>
     public bool ProtectedByMobs { get; set; }
 
+    /// <summary>Key 29: the carriables delivered towards <see cref="LootChestTemplate.RequiredCarriableAmount"/> (the Hell Dungeon key chest).</summary>
+    public short DeliveredCarriables { get; set; }
+
     /// <summary>
     /// StageH PvE (Dungeons:BossChests): the object ids of the bosses guarding a BossLocked dungeon chest, fixed at its first check
     /// (<see cref="Systems.RandomDungeons.BossChecks"/>); null before it and for every other chest.
@@ -216,7 +219,7 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
             d4u = !Personal,                            // [15] (26)
             d4v = mine,                                 // [16] the viewer's ChestState (23)
             d4w = since,                                // [17] its stamp (24)
-            d4x = 0,                                    // [18] carriables (29)
+            d4x = DeliveredCarriables,                  // [18] carriables (29)
             d4y = 0,                                    // [19] FlaggingStatus (31)
         };
         e.Extra = Zeros(e, [1, 2, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19]);
@@ -254,7 +257,7 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
             c4o = ProtectedByMobs && MinimapDisplay,    // [19] read only with a MinimapDisplay
             c4q = RarityFor(mine),                      // [21] rarity, −1 hidden
             c4s = mine,                                 // [23] ChestState for this viewer → clj+0x8C
-            c4y = 0,                                    // [29] carriables delivered
+            c4y = DeliveredCarriables,                  // [29] carriables delivered
             c40 = 0,                                    // [31] FlaggingStatus
             c4w = PvpZone,                              // [27] a treasure's PvP circle up (issue #19; absent = false otherwise)
             c4p = TreasureGuid?.ToString(),             // [20] a listed treasure's Guid (issue #23; absent otherwise)

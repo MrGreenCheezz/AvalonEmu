@@ -885,7 +885,7 @@ public sealed class RandomDungeons(World world)
     /// </summary>
     public void BossChecks(Map map)
     {
-        if (!Settings.BossChests || !DungeonLayout.IsInstance(map.Cluster) && !MistsIds.IsDungeon(map.Cluster)) return; // stageL mists phase B: Knightfall Abbey's boss chests
+        if (!Settings.BossChests || !DungeonLayout.IsInstance(map.Cluster) && !MistsIds.IsDungeon(map.Cluster) && !HellDungeonIds.IsInstance(map.Cluster)) return;
 
         var locked = map.Objects.Values.OfType<LootChest>().Where(c => c.LockState == BossLocked && !c.Personal).ToList();
         if (locked.Count == 0) return;
@@ -908,16 +908,20 @@ public sealed class RandomDungeons(World world)
     /// .rd chest: a chest of LootChestSpawnpoint <paramref name="spawnpoint"/> at <paramref name="position"/> on <paramref name="map"/> (any map:
     /// the client check of SPEC §13 and the self-test), with the floor's tier and level inside a dungeon, the cluster's tier elsewhere.
     /// </summary>
-    public LootChest SpawnChest(Map map, string spawnpoint, Vector2 position, float direction)
+    public LootChest SpawnChest(Map map, string spawnpoint, Vector2 position, float direction, byte? state = null)
     {
         var data = world.Clusters?.LootChestsIfLoaded ?? throw new InvalidOperationException("lootchests.xml is not read (no dungeon floor with chests resolved yet)");
-        if (!data.Spawnpoints.TryGetValue(spawnpoint, out var behaviour)) throw new InvalidOperationException($"{spawnpoint} is no LootChestSpawnpoint of lootchests.xml");
+        if (!data.Spawnpoints.TryGetValue(spawnpoint, out var behaviour))
+        {
+            if (!data.Chests.ContainsKey(spawnpoint)) throw new InvalidOperationException($"{spawnpoint} is no LootChestSpawnpoint or LootChest of lootchests.xml");
+            behaviour = new ChestSpawnBehaviour(spawnpoint, [(spawnpoint, 1)]) { Entries = [new ChestEntry(spawnpoint, 1, 0, false)] };
+        }
         var point = new LootChestSpawn
         {
             Key = new SpawnKey(map.Cluster, "gm-chest", map.CustomSpawns++), Tile = "", Position = position, Direction = (float)TileMath.Mod360(direction),
             Component = new XElement("lootchestspawnpoint", new XAttribute("spawnbehaviour", spawnpoint)), SpawnBehaviour = spawnpoint, Behaviour = behaviour,
         };
-        var chest = MakeChest(map, point, data) ?? throw new InvalidOperationException($"{spawnpoint} draws no chest lootchests.xml has");
+        var chest = MakeChest(map, point, data, state) ?? throw new InvalidOperationException($"{spawnpoint} draws no chest lootchests.xml has");
         map.AddObject(chest);
         BossChecks(map); // a boss chest with no boss on the floor opens at once
         return chest;
@@ -963,6 +967,7 @@ public sealed class RandomDungeons(World world)
         if (!chest.MayOpen(p)) return $"locked (ChestState {chest.ViewerState(p).State})";
         if (world.Corrupted.ChestRefused(p, chest) is { } refused) return refused; // stageL corrupted: a run's chests are its owner's
         if (world.Hellgates.ChestRefused(p, chest) is { } lost) return lost; // stageL hellgates phase B: a match's chests are the winners'
+        if (world.Abyss.ChestRefused(p, chest) is { } abyss) return abyss; // Day 7: a key vault waits for its keys
         if (world.Territories.ChestRefused(p, chest) is { } notOwner) return notOwner; // stageP P5: a castle chest is its owner guild's (Castles:ChestNeedsOwnership)
         if (chest.RolledFor(p)) return null;
         var map = chest.Map!;
@@ -995,6 +1000,7 @@ public sealed class RandomDungeons(World world)
         chest.RollFor(p, items, world.GameNow);
         if (chest.Personal) p.Session.Send(chest.Update(p)); // its own Open (or Empty); the others keep theirs
         else foreach (var o in map.ObserversOf(chest)) o.Session.Send(chest.Update(o)); // Open (or Empty) for all at once, the full state per viewer
+        world.Abyss.ChestOpened(p, chest); // Day 7: a key vault creates its chest exit
         world.WorldChests.Opened(chest, p);
         world.TreasureCoffers.Opened(chest); // issue #19: a treasure goes 300 s after its opening
         world.Vanity.ChestOpened(p, chest); // stageN vanity: a boss chest's first roll may drop a cosmetic

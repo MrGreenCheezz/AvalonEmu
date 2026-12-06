@@ -22,6 +22,9 @@ public sealed class TreasureDistributionData
     /// <summary>The &lt;Distribute&gt; entries of <see cref="Subtypes"/>, in file order.</summary>
     public IReadOnlyList<TreasureDistribute> Distributes { get; private init; } = [];
 
+    /// <summary>The Hell Dungeon CHEST and COFFER draws: their own &lt;HellDungeon&gt; distribution.</summary>
+    public IReadOnlyList<HellDungeonTreasureDistribute> HellDungeonDistributes { get; private init; } = [];
+
     /// <summary>
     /// The treasure kinds of the client's list (bfz.jo; the element names its entry parser bfz.abo(XmlElement, bfv) and the definition
     /// sections create one per name of).
@@ -53,6 +56,10 @@ public sealed class TreasureDistributionData
             .OrderBy(d => d.ClusterType is null) // a clustertype's own entry before a continent-wide one
             .Select(d => d.Tiers.GetValueOrDefault(tier)).FirstOrDefault(t => t is not null);
 
+    /// <summary>The Hell Dungeon draw of a mode clustertype, subtype and floor tier.</summary>
+    public HellDungeonTreasureDistribute? HellDungeonDrawFor(string subtype, string clusterType, int tier) =>
+        HellDungeonDistributes.FirstOrDefault(d => d.Subtype == subtype && d.ClusterType == clusterType && d.Tier == tier);
+
     public static TreasureDistributionData Load(XElement root)
     {
         static double D(XElement e, string a, double fallback) =>
@@ -66,6 +73,7 @@ public sealed class TreasureDistributionData
                     NotInConflictZone = (string?)c.Attribute("notinconflictzone") == "true",
                 });
         var distributes = new List<TreasureDistribute>();
+        var hellDungeon = new List<HellDungeonTreasureDistribute>();
         foreach (var d in root.Element("GameobjectDistribution")?.Elements("Distribute") ?? [])
         {
             var subtype = ((string?)d.Attribute("subtype") ?? "").ToUpperInvariant();
@@ -80,7 +88,18 @@ public sealed class TreasureDistributionData
                     (int)D(r, "maxslotsused", 1), D(r, "activationtimemin", 0), D(r, "activationtimemax", 0), D(r, "positioncooldown", 0),
                     D(r, "activationchance", 1), entries, r.Elements("None").Sum(x => D(x, "weight", 0))));
             }
-            distributes.Add(new TreasureDistribute((string?)d.Attribute("continent") ?? "", subtype, (string?)d.Attribute("clustertype"), tiers));
+            var clusterType = (string?)d.Attribute("clustertype");
+            distributes.Add(new TreasureDistribute((string?)d.Attribute("continent") ?? "", subtype, clusterType, tiers));
+            if (clusterType is null) continue;
+            foreach (var t in d.Elements("ClusterTier"))
+            {
+                if (t.Element("HellDungeon") is not { } h) continue;
+                var entries = h.Elements("TreasureLootchest")
+                    .Select(x => ((string?)x.Attribute("name") ?? "", D(x, "weight", 1)))
+                    .Where(x => x.Item1.Length > 0 && x.Item2 > 0).ToList();
+                hellDungeon.Add(new HellDungeonTreasureDistribute(subtype, clusterType, (int)D(t, "tier", 0),
+                    Math.Max(1, (int)D(h, "maxslotsused", 1)), D(h, "positioncooldown", 0), entries));
+            }
         }
         // StageR dragon areas: the DRAGONAREA_ENTRANCE distributes, per cluster tier their <Event>s with <TreasureDragonAreaEntrance> and <None> weights.
         var entrances = new List<DragonEntranceDistribute>();
@@ -100,7 +119,10 @@ public sealed class TreasureDistributionData
         foreach (var e in root.Descendants().Where(e => ClientKinds.Contains(e.Name.LocalName)))
             if (((string?)e.Attribute("uniquename") ?? (string?)e.Attribute("name")) is { Length: > 0 } name)
                 index.TryAdd((e.Name.LocalName, name), index.Count + 2); // after NONE and HUNTSPOTGENERIC
-        return new TreasureDistributionData { Lootchests = chests, Distributes = distributes, DragonEntrances = entrances, _clientIndex = index };
+        return new TreasureDistributionData
+        {
+            Lootchests = chests, Distributes = distributes, HellDungeonDistributes = hellDungeon, DragonEntrances = entrances, _clientIndex = index,
+        };
     }
 
     /// <summary>The subtype of the dragon area entrances' distributes (group TRACKING).</summary>
@@ -148,3 +170,7 @@ public sealed record TreasureDistribute(string Continent, string Subtype, string
 /// </summary>
 public sealed record TreasureDraw(int Slots, double MinSeconds, double MaxSeconds, double CooldownSeconds, double Chance,
     IReadOnlyList<(string Name, double Weight)> Entries, double NoneWeight);
+
+/// <summary>A Hell Dungeon &lt;HellDungeon&gt; draw: its clustertype, subtype, tier, at-once limit and the weighted treasure chest definitions.</summary>
+public sealed record HellDungeonTreasureDistribute(string Subtype, string ClusterType, int Tier, int Slots, double CooldownSeconds,
+    IReadOnlyList<(string Name, double Weight)> Entries);

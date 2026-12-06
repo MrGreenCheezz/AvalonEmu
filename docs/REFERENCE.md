@@ -173,14 +173,26 @@ limit), else a new one built off the world thread (the a9c layout: HELLDNG_MASTE
 layers; the client builds exactly these), pushed as ChangeCluster {0 "@HELLDUNGEON@guid", 3 a9c, 4 the mode's clustertype, 5 the tier},
 with the way back and the HELL_DUNGEON_JOINED_FROM_STATIC_ENTRANCE_DEBUFF. Inside: the templates' demons at the mode's difficulty level,
 HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den, 5-8 of
-the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) closed, the
-resurrection shrines (627) standing; at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog
-keeps the layout, a floor that is gone sends the character back. Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`,
-`CheckItemPower` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den you stand in), `.abyss shut`
-(the floor you are in). Not done (no capture, server rules unknown): souls, soul and room shrines, the soul exit's and the shrines' use,
-keys, key chests and the chest exit (636), treasures and loot chests, the party binding of the entrance (534-536), the real matchmaking,
-the shutdown damage spells. Not checked in the client yet: the entrance and its window, the floors as the client builds them, the exits,
-the 622 shutdown display.
+the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) and the
+resurrection shrines (627); at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog keeps
+the layout, a floor that is gone sends the character back.
+
+Day 7 completes the first playable loot/extraction loop. `helldungeonsouldropsetup` gives each mob category its soul chance
+(orange: standard/champion 2%, miniboss/boss 100%), and a kill leaves the real `HELL_DUNGEON_SOUL` carriable. A floor has a
+three-slot `helldungeonsoulshrine`; DEMON guards keep it Protected, then it accepts souls. Event 625 and update 626 carry the
+client's Protected / WaitingForSoul / AllSlotsOccupied / Depleted state, the slot flags, soul Guids and timestamps. The third
+soul creates three `HD_DEMON_SOUL_REWARD` chests at the tile's authored reward positions. A soul delivered to a resurrection
+shrine raises a downed party member at 30%, while a soul delivered to the floor's soul exit opens that exit for the mode's 30 s.
+
+The mode's CHEST/COFFER rules use `treasuredistribution.bin`'s `<HellDungeon>` draws and their initial/final block windows;
+`HD_TREASURE_CHEST_*` and `HD_TREASURE_COFFER_*` are real loot chests. Mob-layer boss chests use the normal BossLocked path.
+On the final floor the keyspawn schedule creates `HELL_DUNGEON_KEY` carriables; the duo key vault needs 3 and the trio vault 5.
+The delivered count is NewLootChest/UpdateLootChest key 29. Opening the vault creates chest exit 636 for 60 s, and both chest and
+soul exits return through the preserved Hell Den arrival. Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`,
+`CheckItemPower` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]`, `.abyss shut`, `.abyss soul`, `.abyss key [count]`.
+Not done: the entrance's official party binding (534-536), real matchmaking, shutdown damage spells and exact official room-level
+reward composition. Not checked in the client yet: the entrance and matchmaking window, soul shrine visuals and update 626, the
+timed treasure placements, chest exit 636 and the 622 shutdown display.
 
 The character database gets new columns (schema v2: facing, previous cluster, pending transfer) the first time this
 version starts; a server build from before step 13 then refuses the file ("schema version 2 is newer").

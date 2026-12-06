@@ -813,7 +813,7 @@ public sealed class ClusterTemplate
                     case "namedmarkerpoint" when A("name") is "HellDungeonPlayerSpawnpoint":
                         MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = "HellDungeonPlayerSpawnpoint" });
                         break;
-                    case "helldungeonupwardexit" or "helldungeondownwardexit" or "helldungeosoulexit" or "resurrectionshrine":
+                    case "helldungeonupwardexit" or "helldungeondownwardexit" or "helldungeosoulexit" or "resurrectionshrine" or "helldungeonsoulshrine":
                     case "mistswispspawn" or "unrestrictedpvpzone":
                         MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = c.Name.LocalName });
                         break;

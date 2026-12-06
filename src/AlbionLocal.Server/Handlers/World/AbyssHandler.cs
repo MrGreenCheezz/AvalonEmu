@@ -35,12 +35,30 @@ public sealed partial class WorldSession
     private bool AbyssChange(Player player, ChangeClusterRequest req, out ChangeClusterResponse? response)
     {
         response = null;
-        if (player.Map is not { } map || !map.Objects.TryGetValue(req.ee, out var o) || o is not AbyssExit exit) return false;
+        if (player.Map is not { } map || !map.Objects.TryGetValue(req.ee, out var o)) return false;
         if (player.Combat.Down is { } down)
         {
             response = Refuse(player, req.ee, ChangeClusterRefusal.NotNearAnExit, $"knocked down ({down.Kind})");
             return true;
         }
+        if (o is AbyssChestExit chestExit)
+        {
+            if (Reach(player, map, chestExit.Position, new Vector2(world.DungeonSettings.MinSquare), chestExit.Kind) is { } chestRefused)
+            {
+                response = Refuse(player, req.ee, chestRefused.Code, chestRefused.Why);
+                return true;
+            }
+            if (world.GameNow < chestExit.OpensAt)
+            {
+                response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, "the chest exit is not open yet");
+                return true;
+            }
+            var chestTo = world.Abyss.Out(player, world.Abyss.Find(map.Cluster));
+            Commit(player, chestTo, $"abyss:{map.Cluster}:chest-exit");
+            response = new ChangeClusterResponse { anu = chestTo.Cluster };
+            return true;
+        }
+        if (o is not AbyssExit exit) return false;
         if (Reach(player, map, exit.Position, Vector2.Max(exit.Size, new Vector2(world.DungeonSettings.MinSquare)), exit.Kind) is { } refused)
         {
             response = Refuse(player, req.ee, refused.Code, refused.Why);
@@ -53,6 +71,18 @@ public sealed partial class WorldSession
             var to = abyss.Out(player, from);
             Commit(player, to, $"abyss:{map.Cluster}:up");
             response = new ChangeClusterResponse { anu = to.Cluster };
+            return true;
+        }
+        if (exit.ExitKind == "helldungeosoulexit")
+        {
+            if (exit.State != 0 || world.GameNow < exit.Stamp)
+            {
+                response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, "the soul exit is closed");
+                return true;
+            }
+            var soulTo = abyss.Out(player, from);
+            Commit(player, soulTo, $"abyss:{map.Cluster}:soul-exit");
+            response = new ChangeClusterResponse { anu = soulTo.Cluster };
             return true;
         }
         if (!exit.Downward || exit.State != (int)AbyssDownwardState.Open)

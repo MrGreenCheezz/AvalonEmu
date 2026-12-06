@@ -701,6 +701,7 @@ public static class Combat
         // a world boss's for every contributor too (its looters: in an open-world fight most of them are not in the killer's party).
         IReadOnlyList<Player> credited = bossLooters is null ? group : [.. group.Union(bossLooters)];
         world.DragonAreas.Killed(map, mob, killer, credited);
+        world.Abyss.Killed(map, mob); // Day 7: the floor's soul-drop setup
         AlbionJournal.Killed(map, killer, mob, credited);
         TutorialJourney.MobKilled(killer, mob);
         world.Bounties.Killed(map, killer, mob, credited);

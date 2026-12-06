@@ -29,6 +29,9 @@ public sealed class SmugglerData
     /// <summary>The carriable type of the smugglers' crates.</summary>
     public const string Crate = "SMUGGLERS_CRATE";
 
+    /// <summary>The Hell Dungeon key chest carriable.</summary>
+    public const string Key = "HELL_DUNGEON_KEY";
+
     public IReadOnlyList<PileDefinition> Piles { get; private init; } = [];
 
     public IReadOnlyList<CarriableType> Carriables { get; private init; } = [];

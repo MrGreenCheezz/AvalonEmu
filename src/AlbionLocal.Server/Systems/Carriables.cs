@@ -165,7 +165,7 @@ public sealed class Carriables(World world)
         if (p.Map is not { } map || !map.Objects.TryGetValue(objectId, out var o) || o is not CarriableDrop drop) return $"no carriable #{objectId} here";
         if (p.Combat.Down is { } down) return $"knocked down ({down.Kind})";
         if (_carried.ContainsKey(p)) return "carries already";
-        if (_pickups.ContainsKey(p) || world.Smugglers.Busy(p)) return "a pickup or delivery is under way";
+        if (_pickups.ContainsKey(p) || world.Smugglers.Busy(p) || world.Abyss.Busy(p)) return "a pickup or delivery is under way";
         if (drop.TakenBy is not null) return "someone else is taking it";
         var at = p.PositionAt(DateTime.UtcNow);
         var reach = (world.Smugglers.Data?.DeliverRange ?? 5) + SpellCasts.RangeTolerance + 1;
