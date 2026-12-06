@@ -33,6 +33,7 @@ internal sealed class TemplateLayout
         "randomdungeonrandomexitpositionmarker", "randomdungeonfixedexit", // stageG dungeons: the exit markers and the fixed exits
         "lootchestspawnpoint", // stageG dungeons: the chests of the reward layers; stageH: the open world's chest spots
         "localquestarea", // stageH bosses: the camp quest circles
+        "localquestmission", "localquestrewardspawnlocation", // stageR dragon areas: primary quest targets and key pedestals
         "expeditionexit", "expeditionnarrator", "expeditioncheckpoint", // stageH expeditions: the instance objects (SPEC §2.7)
         "islandmanagement", // stageH islands: the island management spot (NewIslandManagement, SPEC §1.5)
         "hideoutmanagement", // stageP hideouts: the hideout management (NewHideoutManagement 420)

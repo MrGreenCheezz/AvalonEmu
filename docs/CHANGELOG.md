@@ -11,9 +11,12 @@
   one outer-island group. If a generated layout omitted the authored key camp, the fallback Keeper is placed beside that chest.
 - Added `.dragon key` for GM/client validation: it puts a `DRAGON_AREA_ISLAND_KEY` next to the GM inside an Ancient Lands
   instance, without having to find the key-bearing Spirit Weaver first.
-- Ancient Lands now sends `DragonAreaPlayerJoinedInfo` (690) on join and `DragonAreaMainQuestStateUpdate` (691) on every
-  young-drake kill and the boss kill. The state and 0/4 → 4/4 progress drive the four young-drake and central fire-drake
-  quest markers in the client's minimap and tracker.
+- Ancient Lands now parses `localquestmission` and `localquestrewardspawnlocation`. Joining sends `LocalQuestInfos` (539) with
+  the four young-drake objective positions, and each drake kill finishes its matching objective with `LocalQuestProgressUpdate`
+  (543). `DragonAreaPlayerJoinedInfo` (690) and state updates (691) keep the task tracker in sync.
+- Key pedestals now use the client's `localquestrewardspawnlocation` points instead of decorative marker names. Every outer
+  island chest is paired with its own key-bearing Keeper or camp boss; killing that guardian creates the key at that island's
+  pedestal and sends `DragonAreaTeleporterKeyUpdate` (698) for the key location.
 
 ## 2026-12-06 — Day 7 Abyssal Depths closed loop
 

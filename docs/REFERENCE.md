@@ -162,10 +162,11 @@ Spirit Weaver activates the `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside t
 the island key appears there, not on the corpse. The common fanatics, druids and giants do not carry it. If a layout omits
 the authored key camp, the fallback Keeper is placed beside an outer-island chest. GM: `.dragon entrance [type]`,
 `.dragon key` (a test island key next to the GM), `.dragon list`, `.dragon close`.
-On join the instance sends `DragonAreaPlayerJoinedInfo` (690); each young-drake kill sends
-`DragonAreaMainQuestStateUpdate` (691) with progress 1/4 through 4/4, and the fourth switches the state to `BossSpawned`.
-Killing the fire drake switches it to `BossCleared`. These states drive the client's four drake markers, central boss marker
-and quest tracker.
+On join the instance sends `LocalQuestInfos` (539) for the four `localquestmission` markers, so the minimap has one objective
+per young drake. Each kill completes that objective with 543 and sends `DragonAreaMainQuestStateUpdate` (691) with progress
+1/4 through 4/4; the fourth switches the state to `BossSpawned`. Killing the fire drake switches it to `BossCleared`. The
+`localquestrewardspawnlocation` points are the key pedestals: each outer-island chest is paired with a key-bearing Keeper or
+its camp boss, and that guardian's death creates the key at its own pedestal and announces it with 698.
 Still not modelled: the official quest packets (687-691), Dragon Energy and runestone messages (697/698), interactive
 `teleporternode` routing, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item-power requirement and the exact error
 codes. The first loop uses server-side energy/key progress and the existing loot and exit events. Not checked in the client yet:

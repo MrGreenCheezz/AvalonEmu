@@ -130,6 +130,12 @@ public sealed class ClusterTemplate
     /// <summary>StageH bosses (SPEC §4.4): the localquestarea tiles of the active layers (the rolled camps), each bound to its localquests.xml quest.</summary>
     public IReadOnlyList<LocalQuestAreaSpawn> LocalQuestAreas { get; init; } = [];
 
+    /// <summary>Local quest targets in a template (dragon areas: the four young-drake minmap objectives).</summary>
+    public IReadOnlyList<LocalQuestMissionSpawn> LocalQuestMissions { get; init; } = [];
+
+    /// <summary>Local quest reward/key spawn points in a template (dragon areas: the key pedestal beside an outer chest).</summary>
+    public IReadOnlyList<LocalQuestRewardSpawn> LocalQuestRewardSpawns { get; init; } = [];
+
     /// <summary>
     /// StageH expeditions (SPEC §2.7, §4.2): the ExpeditionExit, ExpeditionNarrator(Finish) and ExpeditionCheckPoint tiles of an expedition
     /// template, in template order; empty on every other cluster.
@@ -532,6 +538,8 @@ public sealed class ClusterTemplate
         public List<LootChestSpawn> ChestPoints = [];
         public readonly List<DragonKeyPedestalSpawn> KeyPedestals = [];
         public List<LocalQuestAreaSpawn> QuestAreas = [];
+        public List<LocalQuestMissionSpawn> QuestMissions = [];
+        public readonly List<LocalQuestRewardSpawn> QuestRewards = [];
         public readonly List<ExpeditionObjectSpawn> ExpeditionObjects = [];
         public readonly List<PlacedCollider> Colliders = [];
         public readonly List<RoadLine> Roads = [];
@@ -867,6 +875,15 @@ public sealed class ClusterTemplate
                     case "localquestarea":
                         QuestAreas.Add(new LocalQuestAreaSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, QuestId = A("questid") ?? "", Radius = TileMath.Float(A("radius")) });
                         break;
+                    case "localquestmission":
+                        QuestMissions.Add(new LocalQuestMissionSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, QuestId = A("questid") ?? "" });
+                        break;
+                    case "localquestrewardspawnlocation":
+                        QuestRewards.Add(new LocalQuestRewardSpawn
+                        {
+                            Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, RewardType = A("rewardspawntype") ?? "",
+                        });
+                        break;
                     // A ground emblem's zone spell (the Roads' and the cities' speed buffs; Systems/SpellZones).
                     case "spellzone" when A("spell") is { Length: > 0 } zoneSpell:
                         SpellZones.Add(new SpellZoneSpot(pos, zoneSpell));
@@ -975,13 +992,15 @@ public sealed class ClusterTemplate
                 catch (Exception e) when (e is InvalidDataException or IOException) { Problem($"treasuredistribution.xml or dragonarea.xml not read, no dragon area entrances: {e.Message}"); }
             }
             // StageH bosses: the quest areas bound to localquests.xml, read now when the cluster has any; and the POI chest cap.
-            if (QuestAreas.Count > 0)
+            if (QuestAreas.Count > 0 || QuestMissions.Count > 0)
             {
                 try
                 {
                     var quests = store.LocalQuests;
                     QuestAreas = [.. QuestAreas.Select(a => a with { Quest = quests.Find(a.QuestId) })];
                     foreach (var a in QuestAreas.Where(a => a.Quest is null)) Problem($"local quest {a.QuestId} not in localquests.xml");
+                    QuestMissions = [.. QuestMissions.Select(m => m with { Quest = quests.Find(m.QuestId) })];
+                    foreach (var m in QuestMissions.Where(m => m.Quest is null)) Problem($"local quest mission {m.QuestId} not in localquests.xml");
                 }
                 catch (Exception e) when (e is InvalidDataException or IOException) { Problem($"localquests.xml not read, no camp quests: {e.Message}"); }
             }
@@ -1048,7 +1067,8 @@ public sealed class ClusterTemplate
                 ExpeditionAgents = Agents, LocationMarkers = Markers, TutorialBlockers = TutorialBlockers, Harvestables = Harvestables, MobSpawnPoints = Mobs, ResourceNodes = Nodes,
                 RealEstates = Estates, FishingZones = Fishing, RespawnPoints = Respawns, Resources = resources, DungeonMarkers = DungeonMarkers, LootChests = ChestPoints,
                 DragonKeyPedestals = KeyPedestals,
-                LocalQuestAreas = QuestAreas, PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
+                LocalQuestAreas = QuestAreas, LocalQuestMissions = QuestMissions, LocalQuestRewardSpawns = QuestRewards,
+                PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
                 InvaderSpawns = InvaderSpawns, HellgateShrines = HellgateShrines, BuffShrines = BuffShrines, HellgateMarkers = HellgateMarkers,
                 HellgateAreas = HellgateAreas, Warcamps = Warcamps, Orbs = Orbs, SpawnBuffs = spawnBuffs, MistsSpots = MistsSpots,
                 Problems = [.. _problems.Select(p => p.Value == 1 ? p.Key : $"{p.Key} (x{p.Value})")],
@@ -1703,6 +1723,19 @@ public sealed record LocalQuestAreaSpawn : ClusterObject
     public required string QuestId { get; init; }
     public float Radius { get; init; }
     public LocalQuest? Quest { get; init; }
+}
+
+/// <summary>A `localquestmission` marker: one map objective at this position.</summary>
+public sealed record LocalQuestMissionSpawn : ClusterObject
+{
+    public required string QuestId { get; init; }
+    public LocalQuest? Quest { get; init; }
+}
+
+/// <summary>A `localquestrewardspawnlocation` marker: where a local quest's reward/key appears.</summary>
+public sealed record LocalQuestRewardSpawn : ClusterObject
+{
+    public required string RewardType { get; init; }
 }
 
 /// <summary>

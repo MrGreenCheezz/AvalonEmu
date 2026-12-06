@@ -148,6 +148,7 @@ public static class DragonAreaTest
         var teleporters = inside.Objects.Values.OfType<DragonAreaTeleporterNode>().ToList();
         var teleporterEvents = Of(peer2, EventCodes.NewTeleporterNode);
         var joinedInfo = Of(peer2, EventCodes.DragonAreaPlayerJoinedInfo).LastOrDefault();
+        var localQuestInfos = Of(peer2, EventCodes.LocalQuestInfos).LastOrDefault();
         var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
@@ -156,18 +157,22 @@ public static class DragonAreaTest
         var nearestKeyChest = instance!.KeyPedestal is { } pedestal
             ? chests.Where(c => !instance.RewardChests.Contains(c.Id)).MinBy(c => Vector2.Distance(c.Position, pedestal))
             : null;
-        var nearestMarker = instance!.KeyPedestal is { } keyAt
-            ? instance.Template.DragonKeyPedestals.MinBy(p => Vector2.Distance(p.Position, keyAt))
+        var pedestalSites = instance!.Template.LocalQuestRewardSpawns.Select(p => p.Position)
+            .Concat(instance.Template.DragonKeyPedestals.Select(p => p.Position)).ToList();
+        Vector2? nearestMarker = instance.KeyPedestal is { } keyAt
+            ? pedestalSites.MinBy(p => Vector2.Distance(p, keyAt))
             : null;
         var pedestalChestDistance = nearestKeyChest is not null && instance.KeyPedestal is { } p ? Vector2.Distance(nearestKeyChest.Position, p) : float.MaxValue;
         var teleporterState = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).LastOrDefault();
         Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
               && chests.Count >= 40 && boss is null && sameBoss == 0 && youngDrakes.Count == 4
               && youngDrakes.All(m => m.Template.Name.Contains("NEUTRAL_DRAKE", StringComparison.OrdinalIgnoreCase))
-              && keyBearer is { } kb && kb.Template.Name.Contains("KEY", StringComparison.Ordinal)
+              && keyBearer is { } kb && (kb.Template.Name.Contains("KEY", StringComparison.Ordinal)
+                  || kb.Template.Name.Contains("BOSS", StringComparison.Ordinal))
               && Vector2.Distance(kb.Position, instance.BossSpawn) > 100
+              && instance.KeyPedestalByMob.Count >= 4 && instance.QuestObjectives.Count == 4
               && instance.KeyPedestal is not null && nearestKeyChest is not null && nearestMarker is not null
-              && Vector2.Distance(instance.KeyPedestal.Value, nearestMarker.Position) < 0.01 && pedestalChestDistance < 8
+              && Vector2.Distance(instance.KeyPedestal.Value, nearestMarker.Value) < 0.01 && pedestalChestDistance < 8
               && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
               && teleporters.All(n => n.Range == AnnounceRange.Cluster) && teleporterEvents.Count == 120
               && joinedInfo is { } ji && Convert.ToByte(ji.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.Started
@@ -179,12 +184,29 @@ public static class DragonAreaTest
               && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
               $"the Join in the instance: {exits.Count} exit(s), {teleporters.Count} teleporter node(s), {mobs} mobs, {chests.Count} chest(s), "
               + $"{youngDrakes.Count} young drake(s), no fire drake yet, key {keyBearer?.Template.Name} on an outer island, "
-              + $"key pedestal marker {pedestalChestDistance:0.#} m from its chest, locked reward {reward?.Id}");
+              + $"{instance.KeyPedestals.Count} key pedestal(s), {instance.KeyPedestalByMob.Count} mapped guardian(s), "
+              + $"key pedestal marker {pedestalChestDistance:0.#} m from its chest, {instance.QuestObjectives.Count} local quest objective(s), "
+              + $"539 keys {(localQuestInfos is null ? "" : string.Join(",", localQuestInfos.Parameters.Keys))}, locked reward {reward?.Id}");
+        Check(localQuestInfos?.Parameters.GetValueOrDefault((byte)0) is Array { Length: 4 } ids,
+              $"539 lists four young-drake objectives (got {localQuestInfos?.Parameters.GetValueOrDefault((byte)0)?.GetType().Name})");
+        Check(localQuestInfos!.Parameters.GetValueOrDefault((byte)1) is Array { Length: 4 } indexes,
+              $"539 carries four localquest indexes (got {localQuestInfos.Parameters.GetValueOrDefault((byte)1)?.GetType().Name})");
+        Check(localQuestInfos.Parameters.GetValueOrDefault((byte)8) is float[] { Length: 8 } positions,
+              $"539 carries four objective positions (got {localQuestInfos.Parameters.GetValueOrDefault((byte)8)?.GetType().Name})");
 
         lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
         var keyDrop = inside.Objects.Values.OfType<CarriableDrop>().Single(d => d.Type.Name == DragonAreas.IslandKey);
+        var keyUpdate = Of(peer2, EventCodes.DragonAreaTeleporterKeyUpdate).LastOrDefault();
+        Vector2? shownKeyAt = keyUpdate?.Parameters.GetValueOrDefault((byte)2) switch
+        {
+            Vector2 vector => vector,
+            float[] { Length: 2 } coords => new Vector2(coords[0], coords[1]),
+            _ => null,
+        };
         Check(Vector2.Distance(keyDrop.Position, instance.KeyPedestal!.Value) < 0.01 && Vector2.Distance(keyDrop.Position, keyBearer!.Position) > 1,
               $"the island key appears on the reward pedestal at {keyDrop.Position}, not on the Spirit Weaver's corpse at {keyBearer!.Position}");
+        Check(shownKeyAt is { } shown && Vector2.Distance(shown, keyDrop.Position) < 0.01,
+              "the guardian's death sends 698 at the island key's own pedestal");
         MistsTest.Move(world, s2, keyDrop.Position);
         lock (world.Sync) Check(world.Carriables.StartPickup(s2.Player!, keyDrop.Id) is null, "the island key drop is in pickup range");
         MistsTest.Tick(world, clock, Math.Max(0.2, keyDrop.Type.PickupSeconds) + 0.1);
@@ -226,6 +248,7 @@ public static class DragonAreaTest
         for (var i = 0; i < youngDrakes.Count; i++)
         {
             var questEvents = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count;
+            var localQuestEvents = Of(peer2, EventCodes.LocalQuestProgressUpdate).Count;
             lock (world.Sync) world.DragonAreas.Killed(inside, youngDrakes[i], s2.Player!, [s2.Player!]);
             var quest = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).LastOrDefault();
             Check(Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count == questEvents + 1 && quest is not null
@@ -234,6 +257,9 @@ public static class DragonAreaTest
                   && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)2)) == i + 1
                   && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)3)) == youngDrakes.Count,
                   $"young drake {i + 1}/{youngDrakes.Count} sends 691 with its main-quest progress and the boss state at the fourth");
+            Check(Of(peer2, EventCodes.LocalQuestProgressUpdate).Count == localQuestEvents + 1
+                  && Of(peer2, EventCodes.LocalQuestProgressUpdate).Last().Parameters.GetValueOrDefault((byte)2) is bool[] { Length: 1 } done && done[0],
+                  $"young drake {i + 1}/{youngDrakes.Count} finishes its own local-quest minimap objective (543)");
             if (i < youngDrakes.Count - 1)
                 Check(!instance.BossSpawned && !inside.Objects.Values.OfType<Mob>().Any(m => m.Template.Name == instance.Mode.BossMob),
                     $"{i + 1} young drake(s) dead: the fire drake is still absent");
