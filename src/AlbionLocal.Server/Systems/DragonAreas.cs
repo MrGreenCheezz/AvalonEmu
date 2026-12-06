@@ -111,6 +111,9 @@ public sealed class DragonAreas(World world)
     /// <summary>The carriable dropped by the island's key-bearing Spirit Weaver and consumed at a teleporter pedestal.</summary>
     public const string IslandKey = "DRAGON_AREA_ISLAND_KEY";
 
+    /// <summary>Ignores a retrieval request still arriving from the input that completed the key insertion.</summary>
+    public const double KeyRetrievalInputLockSeconds = 1.25;
+
     /// <summary>The way back stands this far in front (south) of the entrance [assume].</summary>
     public const float BackOffset = 4;
 
@@ -1052,6 +1055,12 @@ public sealed class DragonAreas(World world)
             why = "this dragon teleporter connection is inactive";
             return true;
         }
+        if (world.GameNow - instance.TeleporterStateChangedAt.GetValueOrDefault(node.ConnectionId, 0)
+            < TimeSpan.FromSeconds(KeyRetrievalInputLockSeconds).Ticks)
+        {
+            why = "the key was just inserted";
+            return true;
+        }
         if (node.KeyTypeId <= 0 || KeyType(node.KeyTypeId) is not { } key)
         {
             why = "this dragon teleporter pedestal has no key to retrieve";
@@ -1108,9 +1117,9 @@ public sealed class DragonAreas(World world)
                 new RetrieveCarriableObjectCancelEvent { ddn = p.Id, dwe = retrieval.TypeId });
             return;
         }
+        SetTeleporterConnection(p, instance, retrieval.Node.ConnectionId, false);
         retrieval.Map.SendToObservers(retrieval.Node,
             new RetrieveCarriableObjectFinishedEvent { ddn = p.Id, dwf = key.Index, dwg = retrieval.Rarity });
-        SetTeleporterConnection(p, instance, retrieval.Node.ConnectionId, false);
         Expeditions.Tell(p, "Dragon teleporter deactivated; the island key is back in your hands.");
         Log.Info("world", $"'{p.Character.Name}' retrieves {IslandKey} from dragon teleporter "
             + $"{retrieval.Node.GroupId} ({retrieval.Node.ConnectionId})");
@@ -1135,13 +1144,13 @@ public sealed class DragonAreas(World world)
             p.SendAround(new DeliverCarriableObjectCancelEvent { ddn = p.Id });
             return;
         }
+        SetTeleporterConnection(p, instance, delivery.Node.ConnectionId, true, carried.Type, carried.Rarity);
         p.SendAround(new DeliverCarriableObjectFinishedEvent
         {
             ddn = p.Id, b2r = carried.Type.Index, b2s = carried.Rarity, Extra = new() { [1] = carried.Type.Index },
         });
         delivery.Map.SendToObservers(delivery.Node,
             new ReceiveCarriableObjectFinishedEvent { ddn = delivery.Node.Id, dst = true, dsu = carried.Rarity, dsv = carried.Type.Index });
-        SetTeleporterConnection(p, instance, delivery.Node.ConnectionId, true, carried.Type, carried.Rarity);
         Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
         Log.Info("world", $"'{p.Character.Name}' places {IslandKey} on dragon teleporter {delivery.Node.GroupId} ({delivery.Node.ConnectionId})");
     }
@@ -1239,7 +1248,11 @@ public sealed class DragonAreas(World world)
             eei = at,
         };
         if (map is not null)
-            foreach (var viewer in map.Players.Values) viewer.Session.Send(changed);
+            foreach (var viewer in map.Players.Values)
+            {
+                viewer.Session.Send(changed);
+                TellTeleporterConnections(viewer, instance);
+            }
     }
 
     /// <summary>
