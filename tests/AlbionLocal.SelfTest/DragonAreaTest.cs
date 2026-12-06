@@ -147,6 +147,7 @@ public static class DragonAreaTest
         var chests = inside.Objects.Values.OfType<LootChest>().ToList();
         var teleporters = inside.Objects.Values.OfType<DragonAreaTeleporterNode>().ToList();
         var teleporterEvents = Of(peer2, EventCodes.NewTeleporterNode);
+        var joinedInfo = Of(peer2, EventCodes.DragonAreaPlayerJoinedInfo).LastOrDefault();
         var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
@@ -169,6 +170,8 @@ public static class DragonAreaTest
               && Vector2.Distance(instance.KeyPedestal.Value, nearestMarker.Position) < 0.01 && pedestalChestDistance < 8
               && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
               && teleporters.All(n => n.Range == AnnounceRange.Cluster) && teleporterEvents.Count == 120
+              && joinedInfo is { } ji && Convert.ToByte(ji.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.Started
+              && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)2)) == 0 && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)3)) == 4
               && teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
               && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1)
               && peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.NewTeleporterNode)
@@ -222,7 +225,15 @@ public static class DragonAreaTest
 
         for (var i = 0; i < youngDrakes.Count; i++)
         {
+            var questEvents = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count;
             lock (world.Sync) world.DragonAreas.Killed(inside, youngDrakes[i], s2.Player!, [s2.Player!]);
+            var quest = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).LastOrDefault();
+            Check(Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count == questEvents + 1 && quest is not null
+                  && Convert.ToByte(quest.Parameters.GetValueOrDefault((byte)0)) ==
+                  (i == youngDrakes.Count - 1 ? (byte)DragonAreaMainQuestState.BossSpawned : (byte)DragonAreaMainQuestState.Started)
+                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)2)) == i + 1
+                  && Convert.ToInt32(quest.Parameters.GetValueOrDefault((byte)3)) == youngDrakes.Count,
+                  $"young drake {i + 1}/{youngDrakes.Count} sends 691 with its main-quest progress and the boss state at the fourth");
             if (i < youngDrakes.Count - 1)
                 Check(!instance.BossSpawned && !inside.Objects.Values.OfType<Mob>().Any(m => m.Template.Name == instance.Mode.BossMob),
                     $"{i + 1} young drake(s) dead: the fire drake is still absent");
@@ -234,8 +245,12 @@ public static class DragonAreaTest
         var questExit = instance.QuestExits.Single();
         MistsTest.Move(world, s2, questExit.Position + new Vector2(3, 3));
         var exitEvents = Of(peer2, EventCodes.DragonAreaExitStatusUpdate).Count;
+        var bossQuestEvents = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count;
         lock (world.Sync) world.DragonAreas.Killed(inside, boss!, s2.Player!, [s2.Player!]);
+        var bossQuest = Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).LastOrDefault();
         Check(instance.BossDefeated && instance.Energy.GetValueOrDefault(hero.Id) > 0
+              && Of(peer2, EventCodes.DragonAreaMainQuestStateUpdate).Count == bossQuestEvents + 1
+              && bossQuest is not null && Convert.ToByte(bossQuest.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.BossCleared
               && instance.QuestExits.All(e => e.State == DragonAreaExitState.Active)
               && Of(peer2, EventCodes.DragonAreaExitStatusUpdate).Skip(exitEvents).Any(e => Convert.ToInt64(e.Parameters[0]) == questExit.Id
                   && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)1)) == 0)

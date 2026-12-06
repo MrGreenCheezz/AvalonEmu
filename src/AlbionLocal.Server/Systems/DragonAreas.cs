@@ -14,6 +14,16 @@ public sealed record DragonAreaBuild(Guid Guid, DragonAreaMode Mode, DragonAreaM
     public string Id => DragonAreaIds.InstanceId(Guid);
 }
 
+/// <summary>DragonAreaMainQuestState in the client data.</summary>
+public enum DragonAreaMainQuestState : byte
+{
+    NotStarted = 0,
+    Started = 1,
+    AllPrimaryQuestsClearedWaitingForBossSpawn = 2,
+    BossSpawned = 3,
+    BossCleared = 4,
+}
+
 /// <summary>
 /// One dragon area instance ("@DRAGONAREA@&lt;guid&gt;"): its build, the way back (in front of the entrance it was entered by), its times from the
 /// map (clusterclosetime: no newcomer after it; clustershutdowntime: everyone out), who was sent in, and the arrival its team shares.
@@ -48,6 +58,12 @@ public sealed class DragonAreaInstance(DragonAreaBuild build)
     public Dictionary<string, bool> TeleporterConnections { get; } = new(StringComparer.Ordinal);
     public long BossId { get; set; }
     public long KeyBearerId { get; set; }
+
+    /// <summary>The client's 690/691 main quest state and its young-drake progress.</summary>
+    public DragonAreaMainQuestState MainQuestState { get; set; } = DragonAreaMainQuestState.Started;
+    public int PrimaryQuestProgress { get; set; }
+    public int PrimaryQuestTarget { get; set; } = 4;
+    public long MainQuestStateAt { get; set; }
 
     /// <summary>The chest-side key pedestal marker nearest the key bearer: the generated key's fixed spawn point.</summary>
     public Vector2? KeyPedestal { get; set; }
@@ -512,6 +528,7 @@ public sealed class DragonAreas(World world)
         {
             Back = entry.Back, Created = now,
             CloseAt = now + TimeSpan.FromSeconds(build.Map.CloseSeconds), ShutdownAt = now + TimeSpan.FromSeconds(Math.Max(60, build.Map.ShutdownSeconds)),
+            MainQuestStateAt = world.GameNow,
         };
         _instances[instance.Id] = instance;
         Log.Info("world", string.Create(CultureInfo.InvariantCulture,
@@ -746,7 +763,36 @@ public sealed class DragonAreas(World world)
                 : "no island key carried";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
             $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, {key}. {objective}"));
+        p.Session.Send(new DragonAreaPlayerJoinedInfoEvent
+        {
+            edj = (byte)instance.MainQuestState,
+            edk = instance.MainQuestStateAt,
+            edl = instance.PrimaryQuestProgress,
+            edm = instance.PrimaryQuestTarget,
+            edn = world.GameNow,
+            edo = world.GameNow + (instance.ShutdownAt - world.Clock.Now).Ticks,
+            edp = instance.Energy.GetValueOrDefault(p.Character.Id) * 10_000L,
+        });
         TellTeleporterConnections(p, instance);
+    }
+
+    private void SetMainQuest(DragonAreaInstance instance, DragonAreaMainQuestState state, int progress)
+    {
+        instance.MainQuestState = state;
+        instance.PrimaryQuestProgress = progress;
+        instance.MainQuestStateAt = world.GameNow;
+    }
+
+    private void TellMainQuest(Map map, DragonAreaInstance instance)
+    {
+        var update = new DragonAreaMainQuestStateUpdateEvent
+        {
+            edj = (byte)instance.MainQuestState,
+            edk = instance.MainQuestStateAt,
+            edl = instance.PrimaryQuestProgress,
+            edm = instance.PrimaryQuestTarget,
+        };
+        foreach (var p in map.Players.Values) p.Session.Send(update);
     }
 
     /// <summary>The 679 full table the client keeps for its teleporter labels and interaction checks.</summary>
@@ -938,15 +984,20 @@ public sealed class DragonAreas(World world)
         if (instance.YoungDrakes.Remove(mob.Id))
         {
             var left = instance.YoungDrakes.Count;
+            SetMainQuest(instance, left == 0 ? DragonAreaMainQuestState.BossSpawned : DragonAreaMainQuestState.Started,
+                instance.PrimaryQuestTarget - left);
+            if (left == 0) SpawnBoss(map, instance);
+            TellMainQuest(map, instance);
             foreach (var p in map.Players.Values)
                 Expeditions.Tell(p, left > 0 ? $"Young drake defeated; {left} remain." : "All young drakes are dead. The fire drake appears.");
-            if (left == 0) SpawnBoss(map, instance);
             return;
         }
 
         if (mob.Id != instance.BossId) return;
         if (instance.BossDefeated) return;
         instance.BossDefeated = true;
+        SetMainQuest(instance, DragonAreaMainQuestState.BossCleared, instance.PrimaryQuestTarget);
+        TellMainQuest(map, instance);
         foreach (var chest in map.Objects.Values.OfType<LootChest>().Where(c => instance.RewardChests.Contains(c.Id)))
         {
             chest.SetState(6, world.GameNow);
