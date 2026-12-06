@@ -319,6 +319,11 @@ public static class DragonAreaTest
               && Convert.ToInt32(retrieving.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
               && Convert.ToByte(retrieving.Parameters.GetValueOrDefault((byte)5)) == keyDrop.Rarity,
               "RetrieveCarriableObjectStart 543 begins a key-retrieval channel on the active pedestal");
+        Check(Of(peer2, EventCodes.LosingCarriableObjectStart).LastOrDefault(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id) is { } losing
+              && Convert.ToInt32(losing.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Type.Index
+              && Convert.ToByte(losing.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Rarity,
+              "the pedestal also enters the losing-carriable animation for its inserted key");
         lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectCancelRequest(), 8), encrypted: false);
         Check(instance.TeleporterConnections[source.ConnectionId] && source.KeyTypeId == keyDrop.Type.Index
               && world.Carriables.Of(s2.Player!) is null
@@ -339,6 +344,12 @@ public static class DragonAreaTest
               && Convert.ToByte(carriedAgain.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Rarity
               && Convert.ToBoolean(carriedAgain.Parameters.GetValueOrDefault((byte)3)),
               "retrieving the key sends CarriedObjectUpdate active so it can be carried elsewhere");
+        Check(Of(peer2, EventCodes.LosingCarriableObjectFinished).LastOrDefault(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id) is { } lost
+              && Convert.ToBoolean(lost.Parameters.GetValueOrDefault((byte)1))
+              && Convert.ToInt32(lost.Parameters.GetValueOrDefault((byte)3)) == keyDrop.Type.Index
+              && Convert.ToByte(lost.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Rarity,
+              "the node's losing-carriable animation completes after its key data is cleared");
         Check(Of(peer2, EventCodes.TeleporterConnectionStateChanged).LastOrDefault(e =>
                   Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId) is { } closed
               && Convert.ToInt32(closed.Parameters.GetValueOrDefault((byte)1)) == 1
@@ -353,10 +364,23 @@ public static class DragonAreaTest
         Check(retrieveStateAt >= 0 && retrieveFinishedAt > retrieveStateAt,
               "the inactive connection state reaches the client before the retrieval action is completed");
 
+        var responsesBeforeDrop = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new CastStartRequest
+        {
+            wf = world.GameNow, dx = 22, d0 = world.Spells!.IdOf("DROP_POWER_CRYSTAL"), d2 = s2.Player.PositionAt(DateTime.UtcNow), d4 = 12,
+        }, 10), encrypted: false);
+        var aDrop = inside.Objects.Values.OfType<CarriableDrop>().LastOrDefault(d => d.Type.Name == DragonAreas.IslandKey && d.TakenBy is null);
+        Check(peer2.Responses.Count == responsesBeforeDrop && world.Carriables.Of(s2.Player!) is null && aDrop is not null,
+              "A's DROP_POWER_CRYSTAL cast releases the carried island key instead of being refused NotInSlot");
+        MistsTest.Move(world, s2, aDrop!.Position);
+        lock (world.Sync) Check(world.Carriables.StartPickup(s2.Player!, aDrop.Id) is null, "the A-dropped key can be picked up again");
+        MistsTest.Tick(world, clock, Math.Max(0.2, aDrop.Type.PickupSeconds) + 0.1);
+        Check(world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey, "the A-dropped key is carried again for the redirect test");
+
         var redirectSource = teleporters.First(n => n.ConnectionId != source.ConnectionId);
         var redirectDestination = teleporters.Single(n => n != redirectSource && n.ConnectionId == redirectSource.ConnectionId);
         MistsTest.Move(world, s2, redirectSource.KeyInteractionPosition);
-        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = redirectSource.Id }, 10), encrypted: false);
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = redirectSource.Id }, 11), encrypted: false);
         MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(instance.TeleporterConnections[redirectSource.ConnectionId]
               && !instance.TeleporterConnections[source.ConnectionId] && world.Carriables.Of(s2.Player!) is null,
@@ -368,9 +392,18 @@ public static class DragonAreaTest
         {
             wf = world.GameNow, jt = 7, ju = 12, jv = redirectSource.Id, jw = true,
             jx = redirectSource.KeyInteractionPosition, jy = redirectSource.Direction,
-        }, 11), encrypted: false);
+        }, 12), encrypted: false);
         var start = peer2.Responses.ElementAtOrDefault(asked);
         MistsTest.Tick(world, clock, 0.1);
+        var actionStart = Of(peer2, EventCodes.DoSimpleActionStart).LastOrDefault(e =>
+            Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)5)) == redirectSource.Id);
+        Check(actionStart is not null
+              && Convert.ToInt64(actionStart.Parameters.GetValueOrDefault((byte)2))
+                 - Convert.ToInt64(actionStart.Parameters.GetValueOrDefault((byte)1))
+                 == SpellCasts.Seconds(Store.DragonAreas.TeleporterUsageSeconds)
+              && Vector2.Distance(s2.Player.PositionAt(DateTime.UtcNow), redirectSource.KeyInteractionPosition) < 2,
+              "the teleporter starts a 1.25 s simple-action channel before moving the player");
+        MistsTest.Tick(world, clock, Store.DragonAreas.TeleporterUsageSeconds + 0.1);
         var arrived = s2.Player!.PositionAt(DateTime.UtcNow);
         Check(start is { ReturnCode: 0 } && start.Parameters.GetValueOrDefault((byte)0) is (byte)7
               && start.Parameters.GetValueOrDefault((byte)1) is (byte)12

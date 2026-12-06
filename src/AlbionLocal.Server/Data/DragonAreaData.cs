@@ -19,6 +19,12 @@ public sealed class DragonAreaData
     /// <summary>&lt;globalsettings clustershutdownalerttimer&gt; (60 s): the warning before an instance shuts down (bzm.abw → bzm+0x28).</summary>
     public double ShutdownAlertSeconds { get; private init; } = 60;
 
+    /// <summary>&lt;globalsettings teleporterusagedurationsec&gt;: the island teleporter interaction channel.</summary>
+    public double TeleporterUsageSeconds { get; private init; } = 1.5;
+
+    /// <summary>&lt;globalsettings teleporterusagebuff&gt;: the buff applied while a teleporter interaction runs.</summary>
+    public string TeleporterUsageBuff { get; private init; } = "";
+
     /// <summary>&lt;entrancetype&gt;s in file order.</summary>
     public IReadOnlyList<DragonEntranceType> EntranceTypes { get; private init; } = [];
 
@@ -111,6 +117,8 @@ public sealed class DragonAreaData
         {
             EntranceBlockerDebuff = g is not null && S(g, "entranceblockerdebuff") is { Length: > 0 } debuff ? debuff : "DRAGON_AREA_JOINED_FROM_ENTRANCE_DEBUFF",
             ShutdownAlertSeconds = g is null ? 60 : D(g, "clustershutdownalerttimer", 60),
+            TeleporterUsageSeconds = g is null ? 1.5 : Math.Max(0.1, D(g, "teleporterusagedurationsec", 1.5)),
+            TeleporterUsageBuff = g is null ? "" : S(g, "teleporterusagebuff"),
             EntranceTypes = types, Modes = modes, MapSets = sets, Pools = pools, Masters = masters, Templates = templates,
             Factions = [.. root.Element("factionweightingtable")?.Elements("faction").Select(f => (S(f, "id"), D(f, "weight", 1))).Where(f => f.Item2 > 0) ?? []],
         };

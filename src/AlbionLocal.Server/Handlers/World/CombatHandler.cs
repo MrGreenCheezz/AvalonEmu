@@ -136,6 +136,14 @@ public sealed partial class WorldSession
     {
         if (Player is not { Map: not null } player) return null;
         Emotes.Stop(player, "casts"); // stageN qol
+        if (world.Carriables.Of(player) is not null
+            && world.Spells?.Template(req.d0) is { Name: "DROP_POWER_CRYSTAL" } drop)
+        {
+            var dropStart = SpellCasts.StartOf(world, req.wf);
+            SpellCasts.Execute(new SpellCasts.SpellContext(player, player.Map, drop, req.d4, 100, null, req.d2, dropStart), drop);
+            Log.Info(Name, $"'{player.Character.Name}' drops its carried object (slot {req.dx})");
+            return null;
+        }
         if (req.dx == Flagging.Slot)
         {
             // The flag spell's cast is op 354's (Flagging.Prepare, which also ends the client's own cast on a refusal): a 960 here

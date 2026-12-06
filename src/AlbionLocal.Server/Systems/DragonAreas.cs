@@ -126,9 +126,12 @@ public sealed class DragonAreas(World world)
     private readonly Dictionary<Player, (TimeSpan Due, int Attempt)> _teleporterSync = [];
     private readonly Dictionary<Player, TeleporterKeyDelivery> _teleporterKeyDeliveries = [];
     private readonly Dictionary<Player, TeleporterKeyRetrieval> _teleporterKeyRetrievals = [];
+    private readonly Dictionary<Player, TeleporterUse> _teleporterUses = [];
 
     private sealed record TeleporterKeyDelivery(Map Map, DragonAreaTeleporterNode Node, TimeSpan Due);
     private sealed record TeleporterKeyRetrieval(Map Map, DragonAreaTeleporterNode Node, TimeSpan Due, int TypeId, byte Rarity);
+    private sealed record TeleporterUse(Map Map, DragonAreaTeleporterNode Node, DragonAreaTeleporterNode Destination,
+        byte Counter, byte Action, bool Flag, Vector2 From, TimeSpan Due);
 
     /// <summary>A player using an entrance: its state and stamps, and the clock time its channel ends.</summary>
     public sealed class Using(DragonAreaEntrance entrance)
@@ -672,6 +675,7 @@ public sealed class DragonAreas(World world)
                 _teleporterSync.Remove(p);
                 _teleporterKeyDeliveries.Remove(p);
                 _teleporterKeyRetrievals.Remove(p);
+                _teleporterUses.Remove(p);
                 if (p.Session.Status != Network.SessionStatus.InWorld || p.Session.Player != p)
                 {
                     world.Maps.Remove(p, world.Clock.Now);
@@ -700,6 +704,22 @@ public sealed class DragonAreas(World world)
     public void Update()
     {
         var now = world.Clock.Now;
+        foreach (var (p, use) in _teleporterUses.ToList())
+        {
+            if (p.Session.Player != p || p.Map != use.Map || Find(use.Map.Cluster) is not { } instance
+                || !instance.TeleporterConnections.GetValueOrDefault(use.Node.ConnectionId))
+            {
+                _teleporterUses.Remove(p);
+                RemoveTeleporterUsageBuff(p);
+                continue;
+            }
+            if (p.Combat.Down is not null || Vector2.Distance(p.PositionAt(DateTime.UtcNow), use.From) > 2)
+            {
+                CancelTeleporterUse(p, use.Counter);
+                continue;
+            }
+            if (now >= use.Due) FinishTeleporterUse(p, use);
+        }
         foreach (var (p, delivery) in _teleporterKeyDeliveries.ToList())
         {
             if (p.Session.Player != p || p.Map != delivery.Map || p.Combat.Down is not null)
@@ -1077,6 +1097,12 @@ public sealed class DragonAreas(World world)
         var seconds = Math.Max(0.1, key.DeliverSeconds);
         var now = world.GameNow;
         _teleporterKeyRetrievals[p] = new TeleporterKeyRetrieval(map, node, world.Now + TimeSpan.FromSeconds(seconds), node.KeyTypeId, node.KeyRarity);
+        map.SendToObservers(node, new LosingCarriableObjectStartEvent
+        {
+            ddn = node.Id,
+            cod = node.KeyRarity,
+            coe = node.KeyTypeId,
+        });
         map.SendToObservers(node, new RetrieveCarriableObjectStartEvent
         {
             ddn = p.Id, dwj = now, dwk = now + SpellCasts.Seconds(seconds), dwl = node.Id,
@@ -1089,6 +1115,14 @@ public sealed class DragonAreas(World world)
     public bool CancelKeyRetrieval(Player p, string why)
     {
         if (!_teleporterKeyRetrievals.Remove(p, out var retrieval)) return false;
+        retrieval.Map.SendToObservers(retrieval.Node, new LosingCarriableObjectFinishedEvent
+        {
+            ddn = retrieval.Node.Id,
+            cn9 = false,
+            coa = retrieval.Rarity,
+            cob = retrieval.TypeId,
+            coc = false,
+        });
         retrieval.Map.SendToObservers(retrieval.Node,
             new RetrieveCarriableObjectCancelEvent { ddn = p.Id, dwe = retrieval.TypeId });
         Log.Info("world", $"'{p.Character.Name}' dragon key retrieval cancelled: {why}");
@@ -1118,6 +1152,14 @@ public sealed class DragonAreas(World world)
             return;
         }
         SetTeleporterConnection(p, instance, retrieval.Node.ConnectionId, false);
+        retrieval.Map.SendToObservers(retrieval.Node, new LosingCarriableObjectFinishedEvent
+        {
+            ddn = retrieval.Node.Id,
+            cn9 = true,
+            coa = retrieval.Rarity,
+            cob = retrieval.TypeId,
+            coc = false,
+        });
         retrieval.Map.SendToObservers(retrieval.Node,
             new RetrieveCarriableObjectFinishedEvent { ddn = p.Id, dwf = key.Index, dwg = retrieval.Rarity });
         Expeditions.Tell(p, "Dragon teleporter deactivated; the island key is back in your hands.");
@@ -1155,29 +1197,39 @@ public sealed class DragonAreas(World world)
         Log.Info("world", $"'{p.Character.Name}' places {IslandKey} on dragon teleporter {delivery.Node.GroupId} ({delivery.Node.ConnectionId})");
     }
 
-    /// <summary>
-    /// DoSimpleActionStart action 12 (UseTeleporterNode). The client sends the clicked node in key 3, then expects the
-    /// generic simple-action response and start/finished events; the MoveResponse follows on the next tick so it cannot
-    /// overtake the operation response that clears the client's pending interaction.
-    /// </summary>
+    /// <summary>DoSimpleActionStart action 12 (UseTeleporterNode): starts the teleporter's interaction channel and moves on its tick.</summary>
     public DoSimpleActionStartResponse SimpleActionStart(Player p, DoSimpleActionStartRequest req)
     {
         var answer = new DoSimpleActionStartResponse
         {
             aq0 = req.jt,
             aq1 = req.ju,
-            aq2 = world.GameNow,
             Extra = { [0] = req.jt },
         };
         if (p.Map is not { } map || Find(map.Cluster) is not { } instance
             || instance.Teleporters.FirstOrDefault(n => n.Id == req.jv) is not { } node)
         {
+            answer.ReturnCode = 1;
             Expeditions.Tell(p, "This dragon teleporter no longer exists.");
             return answer;
         }
         if (!instance.TeleporterConnections.GetValueOrDefault(node.ConnectionId))
         {
+            answer.ReturnCode = 1;
             Expeditions.Tell(p, "This dragon teleporter is inactive.");
+            return answer;
+        }
+        if (_teleporterUses.ContainsKey(p) || p.Combat.Down is not null)
+        {
+            answer.ReturnCode = 1;
+            Expeditions.Tell(p, "Another action is under way.");
+            return answer;
+        }
+        var from = p.PositionAt(DateTime.UtcNow);
+        if (Vector2.Distance(from, node.KeyInteractionPosition) > 12)
+        {
+            answer.ReturnCode = 1;
+            Expeditions.Tell(p, "Move closer to the dragon teleporter.");
             return answer;
         }
         var destination = instance.Teleporters
@@ -1185,36 +1237,76 @@ public sealed class DragonAreas(World world)
             .MinBy(n => Vector2.Distance(n.SpawnPosition, node.SpawnPosition));
         if (destination is null)
         {
+            answer.ReturnCode = 1;
             Expeditions.Tell(p, "This dragon teleporter has no paired destination.");
             return answer;
         }
 
+        var now = world.GameNow;
+        var span = TimeSpan.FromSeconds(world.Clusters?.DragonAreasIfLoaded?.TeleporterUsageSeconds ?? 1.25);
+        var end = now + SpellCasts.Seconds(span.TotalSeconds);
+        _teleporterUses[p] = new TeleporterUse(map, node, destination, req.jt, req.ju, req.jw, from, world.Now + span);
+        ApplyTeleporterUsageBuff(p, now);
+        answer.aq2 = end;
         p.SendAround(new DoSimpleActionStartEvent
         {
             ddn = p.Id,
-            b3o = world.GameNow,
-            b3p = world.GameNow,
+            b3o = now,
+            b3p = end,
             b3q = req.ju,
             b3r = req.jt,
             b3s = node.Id,
             Extra = new() { [4] = req.jt },
         });
-        world.Post(() =>
-        {
-            if (p.Session.Player != p || p.Map != map || p.Session.Status != Network.SessionStatus.InWorld) return;
-            p.Session.Relocate(destination.SpawnPosition, destination.Direction);
-            p.SendAround(new DoSimpleActionFinishedEvent
-            {
-                ddn = p.Id,
-                b3k = req.jt,
-                b3l = req.ju,
-                b3m = node.Id,
-                b3n = req.jw,
-            });
-            Expeditions.Tell(p, $"Dragon teleporter: {node.GroupId} -> {destination.GroupId}.");
-            Log.Info("world", $"'{p.Character.Name}' uses dragon teleporter {node.ConnectionId}: {node.GroupId} -> {destination.GroupId}");
-        });
+        Log.Info("world", $"'{p.Character.Name}' channels dragon teleporter {node.ConnectionId}: {node.GroupId} -> {destination.GroupId} "
+            + $"({span.TotalSeconds:0.##} s)");
         return answer;
+    }
+
+    /// <summary>DoSimpleActionCancel for the teleporter channel, else false.</summary>
+    public bool CancelTeleporterUse(Player p, byte counter)
+    {
+        if (!_teleporterUses.Remove(p, out var use) || use.Counter != counter) return false;
+        RemoveTeleporterUsageBuff(p);
+        p.SendAround(new DoSimpleActionCancelEvent { ddn = p.Id, b3j = counter, Extra = new() { [1] = counter } });
+        Log.Info("world", $"'{p.Character.Name}' dragon teleporter channel cancelled");
+        return true;
+    }
+
+    private void FinishTeleporterUse(Player p, TeleporterUse use)
+    {
+        _teleporterUses.Remove(p);
+        RemoveTeleporterUsageBuff(p);
+        p.Session.Relocate(use.Destination.SpawnPosition, use.Destination.Direction);
+        p.SendAround(new DoSimpleActionFinishedEvent
+        {
+            ddn = p.Id,
+            b3k = use.Counter,
+            b3l = use.Action,
+            b3m = use.Node.Id,
+            b3n = use.Flag,
+        });
+        Expeditions.Tell(p, $"Dragon teleporter: {use.Node.GroupId} -> {use.Destination.GroupId}.");
+        Log.Info("world", $"'{p.Character.Name}' uses dragon teleporter {use.Node.ConnectionId}: "
+            + $"{use.Node.GroupId} -> {use.Destination.GroupId}");
+    }
+
+    private void ApplyTeleporterUsageBuff(Player p, long now)
+    {
+        if (world.Clusters?.DragonAreasIfLoaded?.TeleporterUsageBuff is not { Length: > 0 } name
+            || world.Spells?.Template(name) is not { } spell) return;
+        var planned = spell.Effects.Select((node, i) => (SubEffect?)new SubEffect(node, i) { Active = true }).ToArray();
+        SpellEffects.Apply(world, p, spell, p.Id, 100, 100, now, planned);
+        SpellEffects.Send(world, p);
+        SpellEffects.Refresh(world, p);
+    }
+
+    private void RemoveTeleporterUsageBuff(Player p)
+    {
+        if (world.Clusters?.DragonAreasIfLoaded?.TeleporterUsageBuff is not { Length: > 0 } name
+            || !SpellEffects.Remove(world, p, s => s.Spell.Name == name) || p.Map is null) return;
+        SpellEffects.Send(world, p);
+        SpellEffects.Refresh(world, p);
     }
 
     private void SetTeleporterConnection(Player p, DragonAreaInstance instance, string connection, bool active,
