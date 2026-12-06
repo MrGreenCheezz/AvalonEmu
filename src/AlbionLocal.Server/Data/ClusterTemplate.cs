@@ -121,6 +121,12 @@ public sealed class ClusterTemplate
     /// </summary>
     public IReadOnlyList<LootChestSpawn> LootChests { get; init; } = [];
 
+    /// <summary>
+    /// StageR dragon areas: the key pedestal markers of the active layout (<c>DRAGON_KPR_FANATICS_KEY_MARKER_B</c>). A
+    /// key-bearing Keeper's island key appears at the pedestal paired with its chest when the Keeper dies.
+    /// </summary>
+    public IReadOnlyList<DragonKeyPedestalSpawn> DragonKeyPedestals { get; init; } = [];
+
     /// <summary>StageH bosses (SPEC §4.4): the localquestarea tiles of the active layers (the rolled camps), each bound to its localquests.xml quest.</summary>
     public IReadOnlyList<LocalQuestAreaSpawn> LocalQuestAreas { get; init; } = [];
 
@@ -524,6 +530,7 @@ public sealed class ClusterTemplate
         public readonly List<RespawnPoint> Respawns = [];
         public readonly List<DungeonExitMarker> DungeonMarkers = [];
         public List<LootChestSpawn> ChestPoints = [];
+        public readonly List<DragonKeyPedestalSpawn> KeyPedestals = [];
         public List<LocalQuestAreaSpawn> QuestAreas = [];
         public readonly List<ExpeditionObjectSpawn> ExpeditionObjects = [];
         public readonly List<PlacedCollider> Colliders = [];
@@ -728,6 +735,13 @@ public sealed class ClusterTemplate
             {
                 if (r.Layer is not null && !active.Contains(r.Layer)) continue;
                 Roads.Add(new RoadLine([.. r.Nodes.Select(n => place.Apply(n.X, 0, n.Z)).Select(w => new Vector2((float)w.X, (float)w.Z))], r.Links));
+            }
+            foreach (var marker in layout.KeyMarkers)
+            {
+                if (marker.Layer is not null && !active.Contains(marker.Layer)) continue;
+                var (mx, my, mz) = place.Apply(marker.X, marker.Y, marker.Z);
+                KeyPedestals.Add(new DragonKeyPedestalSpawn(new Vector2((float)mx, (float)mz), (float)my,
+                    (float)TileMath.Mod360(place.Yaw + marker.Yaw)));
             }
 
             foreach (var t in layout.Tiles)
@@ -1033,6 +1047,7 @@ public sealed class ClusterTemplate
                 PortalEntrances = PortalEntrances, PortalExits = PortalExits,
                 ExpeditionAgents = Agents, LocationMarkers = Markers, TutorialBlockers = TutorialBlockers, Harvestables = Harvestables, MobSpawnPoints = Mobs, ResourceNodes = Nodes,
                 RealEstates = Estates, FishingZones = Fishing, RespawnPoints = Respawns, Resources = resources, DungeonMarkers = DungeonMarkers, LootChests = ChestPoints,
+                DragonKeyPedestals = KeyPedestals,
                 LocalQuestAreas = QuestAreas, PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
                 InvaderSpawns = InvaderSpawns, HellgateShrines = HellgateShrines, BuffShrines = BuffShrines, HellgateMarkers = HellgateMarkers,
                 HellgateAreas = HellgateAreas, Warcamps = Warcamps, Orbs = Orbs, SpawnBuffs = spawnBuffs, MistsSpots = MistsSpots,
@@ -1675,6 +1690,9 @@ public sealed record LootChestSpawn : ClusterObject
     public required string SpawnBehaviour { get; init; }
     public ChestSpawnBehaviour? Behaviour { get; init; }
 }
+
+/// <summary>A resolved dragon-area key pedestal marker in world coordinates.</summary>
+public sealed record DragonKeyPedestalSpawn(Vector2 Position, float Height, float Direction);
 
 /// <summary>
 /// A tile with a localquestarea component (stageH bosses SPEC §4.4): the circle of radius <see cref="Radius"/> around its position in

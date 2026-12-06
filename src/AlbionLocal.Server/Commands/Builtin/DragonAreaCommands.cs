@@ -34,4 +34,16 @@ public static class DragonAreaCommands
         ctx.World.DragonAreas.Close(instance, "closed by a GM");
         ctx.Reply($"{instance} closed");
     }
+
+    /// <summary>.dragon key: a carried island key next to the GM, for checking the pedestal interaction without the NPC.</summary>
+    [Command("dragon key", Level = AccountLevel.GameMaster, Help = "puts a Dragon Area Island Key next to you in an Ancient Lands instance")]
+    public static void Key(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        if (player.Map is not { } map || ctx.World.DragonAreas.Find(map.Cluster) is null)
+            throw new CommandError("you are in no Ancient Lands instance");
+        var drop = ctx.World.DragonAreas.SpawnIslandKey(map, player.PositionAt(DateTime.UtcNow) + new System.Numerics.Vector2(2, 0))
+            ?? throw new CommandError("DRAGON_AREA_ISLAND_KEY data is unavailable");
+        ctx.Reply($"{drop} spawned");
+    }
 }

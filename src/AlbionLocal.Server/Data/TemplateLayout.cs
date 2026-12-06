@@ -56,6 +56,12 @@ internal sealed class TemplateLayout
 
     public required IReadOnlyList<LocalTile> Tiles { get; init; }
 
+    /// <summary>
+    /// Dragon-area key pedestal markers (<c>DRAGON_KPR_FANATICS_KEY_MARKER_B</c>). They are bare visual tiles, so they
+    /// need their own list instead of a component in <see cref="Tiles"/>.
+    /// </summary>
+    public IReadOnlyList<LocalKeyMarker> KeyMarkers { get; init; } = [];
+
     /// <summary>Stage I bots: the tiles with walk-blocking cells, in the template frame (<see cref="TileIndex.Collision"/>).</summary>
     public IReadOnlyList<LocalCollider> Colliders { get; init; } = [];
 
@@ -101,6 +107,7 @@ internal sealed class TemplateLayout
         var colliders = new List<LocalCollider>();
         var roads = new List<LocalRoad>();
         var cells = new List<LocalCell>();
+        var keyMarkers = new List<LocalKeyMarker>();
         var layerNames = new Dictionary<string, string>(StringComparer.Ordinal);
         void Tile(XElement e, string? layer)
         {
@@ -109,6 +116,7 @@ internal sealed class TemplateLayout
             var yaw = TileMath.YawOf(e);
             if (index.Collision(name) is { } grid) colliders.Add(new LocalCollider(layer, grid, x, z, yaw));
             if (IsBuildGround(name)) cells.Add(new LocalCell(layer, x, z));
+            if (name.Contains("FANATICS_KEY_MARKER", StringComparison.Ordinal)) keyMarkers.Add(new LocalKeyMarker(layer, x, y, z, yaw));
             var (kept, count) = Merge(index.Components(name), [.. e.Elements()], TileKinds.Contains);
             foreach (var (k, c) in kept)
                 tiles.Add(new LocalTile(n + k, layer, name, x, y, z, yaw, c));
@@ -170,7 +178,8 @@ internal sealed class TemplateLayout
         }
         return new TemplateLayout
         {
-            Reference = reference, Folder = folder, Members = members, Tiles = tiles, LayerNames = layerNames, Colliders = colliders, Roads = roads, BuildCells = cells,
+            Reference = reference, Folder = folder, Members = members, Tiles = tiles, KeyMarkers = keyMarkers, LayerNames = layerNames,
+            Colliders = colliders, Roads = roads, BuildCells = cells,
             ColBoundsMin = TileMath.V2((string?)root.Attribute("colBoundsMin")), ColBoundsMax = TileMath.V2((string?)root.Attribute("colBoundsMax")),
         };
     }
@@ -220,6 +229,9 @@ internal sealed record LocalMember(int Index, string Id, string Type, string Lay
 /// placed), <see cref="Index"/> = its <see cref="SpawnKey.Index"/> (the tile's first number + the component's place).
 /// </summary>
 internal readonly record struct LocalTile(int Index, string? Layer, string Tile, double X, double Y, double Z, double Yaw, XElement Component);
+
+/// <summary>A bare dragon key pedestal marker in the template frame; its height is the marker tile's y.</summary>
+internal readonly record struct LocalKeyMarker(string? Layer, double X, double Y, double Z, double Yaw);
 
 /// <summary>
 /// Stage I bots: a tile with walk-blocking cells in the template frame (x, z, yaw); <see cref="Layer"/> = the layergroup layer it is in

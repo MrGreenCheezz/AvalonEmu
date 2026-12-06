@@ -95,9 +95,11 @@ public static class DragonAreaTest
         var teleporters = template.Critical.Where(m => m.Type == "teleporternode")
             .GroupBy(m => m.Attr("teleporterconnectionid") ?? "", StringComparer.Ordinal).ToList();
         Check(template.Problems.Count == 0 && exits.Count == 9 && template.MobSpawnPoints.Count > 30
-              && teleporters.Count == 60 && teleporters.All(g => g.Key.Length > 0 && g.Count() == 2),
+              && teleporters.Count == 60 && teleporters.All(g => g.Key.Length > 0 && g.Count() == 2)
+              && template.DragonKeyPedestals.Count == 40,
               $"its cluster: {exits.Count} dragonareareexit members, {teleporters.Sum(g => g.Count())} teleporter nodes on {teleporters.Count} two-ended connections, "
-              + $"{template.MobSpawnPoints.Count} mob spawn points, problems: {string.Join("; ", template.Problems.Take(2))}");
+              + $"{template.MobSpawnPoints.Count} mob spawn points, {template.DragonKeyPedestals.Count} key pedestal markers, "
+              + $"problems: {string.Join("; ", template.Problems.Take(2))}");
     }
 
     private static void Enter()
@@ -144,31 +146,47 @@ public static class DragonAreaTest
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
         var chests = inside.Objects.Values.OfType<LootChest>().ToList();
         var teleporters = inside.Objects.Values.OfType<DragonAreaTeleporterNode>().ToList();
+        var teleporterEvents = Of(peer2, EventCodes.NewTeleporterNode);
         var boss = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.BossId);
         var sameBoss = inside.Objects.Values.OfType<Mob>().Count(m => m.Template.Name == instance!.Mode.BossMob);
         var keyBearer = inside.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance!.KeyBearerId);
         var youngDrakes = inside.Objects.Values.OfType<Mob>().Where(m => instance!.YoungDrakes.Contains(m.Id)).ToList();
         var reward = chests.FirstOrDefault(c => instance!.RewardChests.Contains(c.Id));
+        var nearestKeyChest = instance!.KeyPedestal is { } pedestal
+            ? chests.Where(c => !instance.RewardChests.Contains(c.Id)).MinBy(c => Vector2.Distance(c.Position, pedestal))
+            : null;
+        var nearestMarker = instance!.KeyPedestal is { } keyAt
+            ? instance.Template.DragonKeyPedestals.MinBy(p => Vector2.Distance(p.Position, keyAt))
+            : null;
+        var pedestalChestDistance = nearestKeyChest is not null && instance.KeyPedestal is { } p ? Vector2.Distance(nearestKeyChest.Position, p) : float.MaxValue;
         var teleporterState = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).LastOrDefault();
         Check(join.a8i == instance!.Id && exits.Count >= 1 && exits.All(e => e.Parameters[2] is Cluster) && mobs > 10
               && chests.Count >= 40 && boss is null && sameBoss == 0 && youngDrakes.Count == 4
               && youngDrakes.All(m => m.Template.Name.Contains("NEUTRAL_DRAKE", StringComparison.OrdinalIgnoreCase))
-              && keyBearer?.Template.Name.Contains("KEY") == true
-              && Vector2.Distance(keyBearer.Position, instance.BossSpawn) > 100
+              && keyBearer is { } kb && kb.Template.Name.Contains("KEY", StringComparison.Ordinal)
+              && Vector2.Distance(kb.Position, instance.BossSpawn) > 100
+              && instance.KeyPedestal is not null && nearestKeyChest is not null && nearestMarker is not null
+              && Vector2.Distance(instance.KeyPedestal.Value, nearestMarker.Position) < 0.01 && pedestalChestDistance < 8
               && reward?.LockState == RandomDungeons.BossLocked && teleporters.Count == 120
+              && teleporters.All(n => n.Range == AnnounceRange.Cluster) && teleporterEvents.Count == 120
               && teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
               && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1)
+              && peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.NewTeleporterNode)
+                 < peer2.Events.FindIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionsFullStateUpdate)
               && instance.QuestExits.Count > 0 && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
               $"the Join in the instance: {exits.Count} exit(s), {teleporters.Count} teleporter node(s), {mobs} mobs, {chests.Count} chest(s), "
-              + $"{youngDrakes.Count} young drake(s), no fire drake yet, key {keyBearer?.Template.Name} on an outer island, locked reward {reward?.Id}");
+              + $"{youngDrakes.Count} young drake(s), no fire drake yet, key {keyBearer?.Template.Name} on an outer island, "
+              + $"key pedestal marker {pedestalChestDistance:0.#} m from its chest, locked reward {reward?.Id}");
 
         lock (world.Sync) world.DragonAreas.Killed(inside, keyBearer!, s2.Player!, [s2.Player!]);
         var keyDrop = inside.Objects.Values.OfType<CarriableDrop>().Single(d => d.Type.Name == DragonAreas.IslandKey);
+        Check(Vector2.Distance(keyDrop.Position, instance.KeyPedestal!.Value) < 0.01 && Vector2.Distance(keyDrop.Position, keyBearer!.Position) > 1,
+              $"the island key appears on the reward pedestal at {keyDrop.Position}, not on the Spirit Weaver's corpse at {keyBearer!.Position}");
         MistsTest.Move(world, s2, keyDrop.Position);
         lock (world.Sync) Check(world.Carriables.StartPickup(s2.Player!, keyDrop.Id) is null, "the island key drop is in pickup range");
         MistsTest.Tick(world, clock, Math.Max(0.2, keyDrop.Type.PickupSeconds) + 0.1);
         Check(world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey && !inside.Objects.ContainsKey(keyDrop.Id),
-              "the Spirit Weaver drops DRAGON_AREA_ISLAND_KEY and the player picks it up");
+              "the key-bearing Spirit Weaver releases DRAGON_AREA_ISLAND_KEY onto its pedestal and the player picks it up");
 
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);

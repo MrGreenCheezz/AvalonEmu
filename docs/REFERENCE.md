@@ -156,8 +156,12 @@ entrance, a relog keeps the layout, an instance that is gone sends the character
 loop: the mode's boss stands at the fire-drake island, all active loot-chest points are populated, and killing that boss unlocks the
 fire-drake reward chest and the eight `MainQuestLocked` exits. Kills tracked by the instance add dragon energy and key-mob kills add
 teleporter keys per character; `.dragon list` shows both totals. The AlwaysActive way out remains available. Keys:
-`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). GM: `.dragon entrance [type]`,
-`.dragon list`, `.dragon close`.
+`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). All 120 teleporter nodes are
+sent cluster-wide before the 60-connection state table, so every connection is known to the client. The key-bearing Keeper
+Spirit Weaver activates the `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest when it dies;
+the island key appears there, not on the corpse. The common fanatics, druids and giants do not carry it. If a layout omits
+the authored key camp, the fallback Keeper is placed beside an outer-island chest. GM: `.dragon entrance [type]`,
+`.dragon key` (a test island key next to the GM), `.dragon list`, `.dragon close`.
 Still not modelled: the official quest packets (687-691), Dragon Energy and runestone messages (697/698), interactive
 `teleporternode` routing, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item-power requirement and the exact error
 codes. The first loop uses server-side energy/key progress and the existing loot and exit events. Not checked in the client yet:

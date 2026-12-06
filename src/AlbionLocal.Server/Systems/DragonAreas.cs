@@ -48,6 +48,9 @@ public sealed class DragonAreaInstance(DragonAreaBuild build)
     public Dictionary<string, bool> TeleporterConnections { get; } = new(StringComparer.Ordinal);
     public long BossId { get; set; }
     public long KeyBearerId { get; set; }
+
+    /// <summary>The chest-side key pedestal marker nearest the key bearer: the generated key's fixed spawn point.</summary>
+    public Vector2? KeyPedestal { get; set; }
     public Vector2 BossSpawn { get; set; }
     public bool BossSpawned { get; set; }
     public bool BossDefeated { get; set; }
@@ -121,6 +124,14 @@ public sealed class DragonAreas(World world)
     public DragonAreaInstance? Find(string? cluster) => cluster is not null && _instances.TryGetValue(cluster, out var i) && !i.Closed ? i : null;
 
     public bool IsLive(string cluster) => _instances.ContainsKey(cluster);
+
+    /// <summary>A carried test key for the island teleporters (the GM command and the self-test).</summary>
+    public CarriableDrop? SpawnIslandKey(Map map, Vector2 at)
+    {
+        if (world.Smugglers.Data?.Carriable(IslandKey) is not { Rarities.Count: > 0 } keyType) return null;
+        var rarity = keyType.Rarities.Keys.Order().First();
+        return world.Carriables.Drop(map, keyType, rarity, at);
+    }
 
     /// <summary>The use state of <paramref name="p"/>, or null.</summary>
     public Using? UsingOf(Player p) => _using.GetValueOrDefault(p);
@@ -283,9 +294,25 @@ public sealed class DragonAreas(World world)
         if (instance.YoungDrakes.Count == 0)
             Log.Warn("world", $"{instance}: no young drake template/island found; the fire drake would otherwise be unreachable");
 
-        // The key-bearing Spirit Weaver belongs on an outer island, never beside the central fire drake.
+        // The key-bearing Spirit Weaver, its chest and the bare DRAGON_KPR_FANATICS_KEY_MARKER_B belong together. Some generated
+        // layouts omit the camp, so a fallback keeper and pedestal are paired with an outer-island chest.
+        var keyChests = objects.OfType<LootChest>().Where(c => !instance.RewardChests.Contains(c.Id)).ToList();
+        var pedestals = template.DragonKeyPedestals.Where(p => Vector2.Distance(p.Position, instance.BossSpawn) > 100).ToList();
+        if (pedestals.Count == 0) pedestals = [.. template.DragonKeyPedestals];
         var keyBearers = objects.OfType<Mob>().Where(m => m.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase)).ToList();
-        var keyBearer = keyBearers.FirstOrDefault(m => Vector2.Distance(m.Position, instance.BossSpawn) > 100);
+        var markerChestPairs = pedestals
+            .Select(p => (Pedestal: p, Chest: keyChests.MinBy(c => Vector2.Distance(c.Position, p.Position))))
+            .Where(x => x.Chest is not null && Vector2.Distance(x.Pedestal.Position, x.Chest.Position) <= 12)
+            .ToList();
+        var paired = keyBearers
+            .Where(m => Vector2.Distance(m.Position, instance.BossSpawn) > 100)
+            .SelectMany(m => markerChestPairs.Select(x => (Mob: m, x.Pedestal, x.Chest,
+                Score: Vector2.Distance(m.Position, x.Pedestal.Position) + Vector2.Distance(x.Pedestal.Position, x.Chest!.Position) * 0.01f)))
+            .OrderBy(x => x.Score)
+            .FirstOrDefault();
+        var keyBearer = paired.Mob;
+        var keyPedestal = paired.Pedestal;
+        var keyChest = paired.Chest;
         foreach (var extra in keyBearers.Where(m => m != keyBearer))
         {
             objects.Remove(extra);
@@ -293,14 +320,31 @@ public sealed class DragonAreas(World world)
         }
         if (keyBearer is null && world.Clusters?.Mobs.Find($"T{instance.Tier}_MOB_RD_KEEPER_FANATIC_DRAGON_SHAMAN_KEY_VETERAN_CHAMPION") is { } keyTemplate)
         {
-            var island = islands.LastOrDefault();
-            var keyAt = (island?.Position ?? Transfers.DefaultSpawn(template)) + new Vector2(12, 0);
+            var fallbackAt = islands.LastOrDefault()?.Position ?? Transfers.DefaultSpawn(template);
+            var fallback = markerChestPairs
+                .OrderBy(x => Vector2.Distance(x.Pedestal.Position, fallbackAt))
+                .FirstOrDefault();
+            keyPedestal = fallback.Pedestal;
+            keyChest = fallback.Chest ?? keyChests.FirstOrDefault();
+            var frameAt = keyPedestal?.Position ?? keyChest?.Position ?? islands.LastOrDefault()?.Position ?? Transfers.DefaultSpawn(template);
+            var away = keyChest is null ? new Vector2(10, 0) : Vector2.Normalize(frameAt - keyChest.Position) * 10;
+            var keyAt = frameAt + away;
             keyBearer = MobAt(map, template, keyTemplate, keyAt, "dragon-key");
             SpawnManager.LevelBuff(map, keyBearer, world);
             objects.Add(keyBearer);
             Log.Info("world", $"{instance}: key bearer {keyTemplate.Name} at ({keyAt.X:0.##}, {keyAt.Y:0.##})");
         }
-        if (keyBearer is not null) instance.KeyBearerId = keyBearer.Id;
+        if (keyBearer is not null)
+        {
+            instance.KeyBearerId = keyBearer.Id;
+            if (keyPedestal is not null)
+                instance.KeyPedestal = keyPedestal.Position;
+            else if (keyChest is not null)
+            {
+                var (px, pz) = TileMath.Rotate(2, 0, keyChest.Direction);
+                instance.KeyPedestal = keyChest.Position + new Vector2((float)px, (float)pz);
+            }
+        }
     }
 
     private Mob? SpawnBoss(Map map, DragonAreaInstance instance)
@@ -694,7 +738,12 @@ public sealed class DragonAreas(World world)
             : instance.YoungDrakes.Count > 0
                 ? $"Defeat the island's {instance.YoungDrakes.Count} young drakes to summon the fire drake."
                 : $"The fire drake {instance.Mode.BossMob} guards the central reward.";
-        var key = world.Carriables.Of(p)?.Type.Name == IslandKey ? "island key carried" : "no island key";
+        var carrier = map.Objects.Values.OfType<Mob>().FirstOrDefault(m => m.Id == instance.KeyBearerId);
+        var key = world.Carriables.Of(p)?.Type.Name == IslandKey
+            ? "island key carried"
+            : carrier is { Dead: false, Removed: false }
+                ? "the key-bearing Spirit Weaver is alive on an outer island"
+                : "no island key carried";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
             $"Ancient Lands ({instance.Mode.Name}, T{instance.Tier}): closes in {Math.Max(0d, (instance.ShutdownAt - world.Clock.Now).TotalMinutes):0} minutes. Dragon energy {instance.Energy.GetValueOrDefault(p.Character.Id)}, {key}. {objective}"));
         TellTeleporterConnections(p, instance);
@@ -876,12 +925,12 @@ public sealed class DragonAreas(World world)
 
         if (mob.Id == instance.KeyBearerId || mob.Template.Name.Contains("KEY", StringComparison.OrdinalIgnoreCase))
         {
-            if (world.Smugglers.Data?.Carriable(IslandKey) is { } keyType && keyType.Rarities.Count > 0)
+            var keyAt = instance.KeyPedestal ?? mob.Position;
+            if (SpawnIslandKey(map, keyAt) is not null)
             {
-                var rarity = keyType.Rarities.Keys.Order().First();
-                world.Carriables.Drop(map, keyType, rarity, mob.Position);
                 foreach (var p in map.Players.Values)
-                    Expeditions.Tell(p, "The Spirit Weaver dropped a Dragon Area Island Key.");
+                    Expeditions.Tell(p, "The Spirit Weaver left a Dragon Area Island Key on the pedestal beside the chest.");
+                Log.Info("world", $"{instance}: the island key appeared on the chest pedestal at ({keyAt.X:0.##}, {keyAt.Y:0.##})");
             }
             else Log.Warn("world", $"{instance}: carriable {IslandKey} is missing; the teleporters cannot be activated");
         }

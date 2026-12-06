@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-06 — Dragon teleporter connection sync
+
+- All 120 `NewTeleporterNode` objects of an Ancient Lands instance are now cluster-wide. The client therefore knows every
+  island connection before `TeleporterConnectionsFullStateUpdate` (679), removing the repeated
+  `could not find connection for id ISLAND_xx_ISLAND_yy` client errors that prevented remote connections from being usable.
+- The instance hint now states whether the key-bearing Spirit Weaver is still alive on an outer island. Its key is generated
+  on the client layout's `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest, not on the
+  corpse; ordinary Keeper fanatics, druids and giants are not the key bearer. The Keeper, pedestal and chest are selected as
+  one outer-island group. If a generated layout omitted the authored key camp, the fallback Keeper is placed beside that chest.
+- Added `.dragon key` for GM/client validation: it puts a `DRAGON_AREA_ISLAND_KEY` next to the GM inside an Ancient Lands
+  instance, without having to find the key-bearing Spirit Weaver first.
+
 ## 2026-12-06 — Day 7 Abyssal Depths closed loop
 
 - **Souls**: `helldungeons.xml`'s `helldungeonsouldropsetup` is applied to mobs by `mobtypecategory`. Orange Depths use
