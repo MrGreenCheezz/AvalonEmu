@@ -22,10 +22,14 @@
 - **Dragon matchmaking binding**: after the entrance channel reaches `WaitingToEnter`, the server now sends
   `DragonAreaEntranceBindingStateUpdate` (700) with the bound character list. This fixes the client showing the party-size
   requirement cross and a disabled Enter button even in a valid one-player mode.
-- **Mists caged wisps**: `WISPS` treasure rolls now place faction caged wisps through `NewCagedObject` (532), using the exact
+- **Mists caged wisps**: the independent `CagedWispChance` roll places faction caged wisps through `NewCagedObject` (532), using the exact
   zero-based `cagedobjects.bin` ids and the client's `SimpleAction=3` channel. Living guards keep the cage protected; clearing
   them, the 3 s open, `CagedObjectStateUpdated` (533), duplicate protection, cancellation and instance-close cleanup are covered.
   The reward comes from `PVPCHALLENGE_MISTS_CAGED_WISP`: 780 combat fame and 160 Brecilien standing.
+- **Mists hurt-wisp escort**: `WISPS` now uses the client's actual `POWER_CRYSTAL_MOB_WISP_R0-R3` treasure mobs and linked
+  carriables. The loop covers pickup, no-mount while carrying, forced PvP outside the party, private `CRYSTAL_DESTINATION` creation,
+  the 3 s delivery channel, lethal drop/hand-off and the yellow/black objective rewards. Caged wisps remain available through
+  the independent `CagedWispChance` roll.
 - The regression covers the boss/reward/exit sequence in the real `DRAGON_001` instance, all effect rows, marker targeting,
   hideout guards, standing and premium awards, forced movement, dragon turn and teleport-home.
 - Still not modelled: the official DragonArea quest packets (687-691), the client's Dragon Energy/runestone protocol

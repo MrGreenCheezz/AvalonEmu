@@ -24,13 +24,136 @@ public static class MistsBTest
 {
     public static IEnumerable<(string, Action)> All =>
     [
-        ("mists B: caged wisp (data, guards, channel, reward, cancellation, natural WISPS roll)", CagedWisp),
+        ("mists B: hurt wisp (data, linked prop, pickup, PvP, mount lock, destination, reward, drop/hand-off)", HurtWisp),
+        ("mists B: caged wisp (data, guards, channel, reward, cancellation, natural CAGED_WISPS roll)", CagedWisp),
         ("mists B: Knightfall Abbey's layout (124 room flags, 3 boss rooms 90 m apart, layers), the static entrance's mode ids, the presets", Data),
         ("mists B: a Knightfall Abbey wave, its entry, a boss chest unlocked by its boss, the standing and the trader's gate, the exit 538, a wisp's portal, a Drifter", Abbey),
         ("mists B: Brecilien's static entrance (op 477: 8 m, the push after 3 s, the 300 s block) and the official camp free-for-all (544, Hostile)", Brecilien),
     ];
 
     private static ClusterStore Store => Client.Clusters!;
+
+    private static void HurtWisp()
+    {
+        static Vector2 PositionOf(EventData e) => e.Parameters[2] switch
+        {
+            Vector2 v => v,
+            float[] { Length: >= 2 } a => new Vector2(a[0], a[1]),
+            _ => Vector2.Zero,
+        };
+
+        var options = Store.HurtWisps.All.ToList();
+        var yellow0 = options.FirstOrDefault(o => !o.Black && o.Tier == 5 && o.Rarity == 0);
+        var black3 = options.FirstOrDefault(o => o.Black && o.Tier == 5 && o.Rarity == 3);
+        var yellowObjective = Store.CagedObjects.Objective("PVPCHALLENGE_POWER_CRYSTAL_WISPS_YELLOW_0");
+        var blackObjective = Store.CagedObjects.Objective("PVPCHALLENGE_POWER_CRYSTAL_WISPS_BLACK_3");
+        Check(options.Count >= 32 && yellow0 is { Mob: "MOB_UNIQUE_POWERCRYSTAL_WISP_YELLOW_R0", Carriable: "TREASURE_WISP_YELLOW", CarriableRarity: 0 }
+              && black3 is { Carriable: "TREASURE_WISP_BLACK", CarriableRarity: 3 }
+              && yellowObjective is { PveKillFame: 4936.28, MinDivisor: 2, Favor: 0 } && Math.Abs(yellowObjective.StandingReward("mistcity") - 506.86) < 0.001
+              && blackObjective is { PveKillFame: 23136.596 } && Math.Abs(blackObjective.Might - 1410.5395) < 0.001
+              && Math.Abs(blackObjective.Favor - 743.3542) < 0.001 && Math.Abs(blackObjective.StandingReward("mistcity") - 2375.688) < 0.001
+              && Store.Treasures.ClientIndex("TreasureDestination", "CRYSTAL_DESTINATION") > 1,
+              $"hurt-wisp data: {options.Count} options; yellow R0 and black R3 rewards; CRYSTAL_DESTINATION index {Store.Treasures.ClientIndex("TreasureDestination", "CRYSTAL_DESTINATION")}");
+
+        var (world, clock, dir, characters) = World(ServerConfig.PveDefaults.Mists, PvpMode.Consensual, 43);
+        var t5 = RoyalT5();
+        var spot = t5.DungeonMarkers.First(m => m.Type == "SOLO").Position + new Vector2(3, 0);
+        var hero = Hero(characters, t5.Id, spot);
+        var (s, _, _) = Join(world, hero.Id);
+        Enter(world, clock, s, Portal(world, t5.Id, spot, "MISTS_SOLO_YELLOW", 0), 1);
+        var (s2, peer, _) = Join(world, hero.Id);
+        var me = s2.Player!;
+        var map = me.Map!;
+        var zone = world.Mists.Find(map.Cluster)!;
+        var natural = zone.Treasures.FirstOrDefault(t => t.Subtype == "WISPS" && t.Name == "HURT_WISP");
+        Check(natural is not null, $"{zone.Mode.Name}: a hurt WISPS roll is planned for {(natural?.Due - zone.Created)?.TotalSeconds:0} s");
+
+        var spawn = world.Mists.SpawnHurtWisp(zone, map, me.PositionAt(DateTime.UtcNow) + new Vector2(4, 0), yellow0)!;
+        var shown = spawn.Drop.BuildCreate(me).OfType<NewCarriableObjectEvent>().Single();
+        Check(spawn.Parent.Template.Name == yellow0!.Mob && spawn.Drop.Parent == spawn.Parent
+              && shown is { cum: var typeIndex, cun: 0, cuq: true, cup: var parentId }
+              && typeIndex == spawn.Drop.Type.Index && parentId == spawn.Parent.Id,
+              $"the static {spawn.Parent.Template.Name} has a linked {spawn.Drop.Type.Name} carriable (486 keys 3/4/6/7)");
+
+        lock (world.Sync) s2.OnRequest(Request(new PickupCarriableObjectStartRequest { wf = world.GameNow, x3 = spawn.Drop.Id }, 30), encrypted: false);
+        var pickup = peer.Responses[^1];
+        Tick(world, clock, 0.6);
+        var destinationEvent = peer.Events.LastOrDefault(e => Code(e) == (int)EventCodes.NewTreasureDestinationObject);
+        var destination = destinationEvent is null ? Vector2.Zero : PositionOf(destinationEvent);
+        Check(pickup.ReturnCode == 0 && world.Carriables.Of(me) is { Type.Name: "TREASURE_WISP_YELLOW", Rarity: 0 }
+              && !map.Objects.ContainsKey(spawn.Drop.Id) && !map.Objects.ContainsKey(spawn.Parent.Id)
+              && destinationEvent is not null,
+              "0.5 s pickup: the prop and ground carriable go, the wisp buff stays, and 41 adds the private destination");
+
+        var otherChar = Hero(characters, map.Cluster, destination + new Vector2(2, 0));
+        var other = Join(world, otherChar.Id).Session.Player!;
+        Relation forced, beforePickup;
+        lock (world.Sync)
+        {
+            forced = Pvp.Of(me, other);
+            world.Carriables.Release(me);
+            beforePickup = Pvp.Of(me, other);
+            Check(world.Carriables.Take(me, spawn.Drop.Type, 0), "carry restored for the delivery test");
+        }
+        Check(forced == Relation.Hostile && beforePickup == Relation.Friendly && Mounts.Check(me, 0)?.Contains("carrying", StringComparison.Ordinal) == true,
+              $"carrying the wisp: Hostile outside the party ({forced}) and no mount; dropping it returns Friendly ({beforePickup})");
+        Tick(world, clock, 0.1);
+        destinationEvent = peer.Events.Last(e => Code(e) == (int)EventCodes.NewTreasureDestinationObject);
+        var destinationId = Convert.ToInt64(destinationEvent.Parameters[0]);
+        destination = PositionOf(destinationEvent);
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = destinationId }, 34), encrypted: false);
+        var farDelivery = peer.Responses[^1];
+        Move(world, s2, destination + new Vector2(1, 0));
+        var mark = peer.Events.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = destinationId }, 35), encrypted: false);
+        var startedDelivery = peer.Responses[^1];
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectCancelRequest(), 36), encrypted: false);
+        Tick(world, clock, 0.1);
+        Check(farDelivery.ReturnCode != 0 && startedDelivery.ReturnCode == 0 && world.Carriables.Of(me) is not null
+              && peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DeliverCarriableObjectCancel),
+              "delivery is refused from outside reach; an accepted channel can be cancelled without losing the wisp");
+
+        var fameBefore = me.Character.Fame;
+        var standingBefore = me.Character.MistStanding;
+        mark = peer.Events.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = destinationId }, 31), encrypted: false);
+        var delivery = peer.Responses[^1];
+        Tick(world, clock, 3.1);
+        var expectedFame = Combat.Fame(yellowObjective!.PveKillFame, 1, yellowObjective.MinDivisor).Gain;
+        var expectedStanding = (long)Math.Round(yellowObjective.StandingReward("mistcity") * 10000);
+        Check(delivery.ReturnCode == 0 && world.Carriables.Of(me) is null && me.Character.Fame == fameBefore + expectedFame
+              && me.Character.MistStanding == standingBefore + expectedStanding
+              && peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DeliverCarriableObjectFinished)
+              && peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.CloseTreasureDestinationObject)
+              && Pvp.Of(me, other) == Relation.Friendly,
+              $"delivery 304/305: 3 s, {expectedFame / 10000.0:0.##} fame, {expectedStanding / 10000.0:0.##} Brecilien standing, destination closed, PvP ended");
+
+        var second = world.Mists.SpawnHurtWisp(zone, map, me.PositionAt(DateTime.UtcNow) + new Vector2(4, 0), yellow0)!;
+        lock (world.Sync) s2.OnRequest(Request(new PickupCarriableObjectStartRequest { wf = world.GameNow, x3 = second.Drop.Id }, 33), encrypted: false);
+        Tick(world, clock, 0.6);
+        CarriableDrop? dropped;
+        lock (world.Sync) dropped = world.Carriables.Lose(me, "test knockdown/death");
+        Tick(world, clock, 0.1);
+        Check(dropped is { Parent: null, Type.Name: "TREASURE_WISP_YELLOW" } && world.Carriables.Of(me) is null
+              && Pvp.Of(me, other) == Relation.Friendly,
+              "a lost wisp becomes an unparented ground carriable and PvP ends");
+        if (dropped is not null)
+        {
+            Move(world, s2, dropped.Position + new Vector2(1, 0));
+            lock (world.Sync) s2.OnRequest(Request(new PickupCarriableObjectStartRequest { wf = world.GameNow, x3 = dropped.Id }, 32), encrypted: false);
+            Tick(world, clock, 0.6);
+            Check(world.Carriables.Of(me)?.Type.Name == "TREASURE_WISP_YELLOW" && peer.Events.Count(e => Code(e) == (int)EventCodes.NewTreasureDestinationObject) >= 3,
+                  "the lost wisp can be picked up again and gets a fresh destination");
+        }
+        if (natural is not null)
+        {
+            var remaining = (natural.Due - world.Now).TotalSeconds;
+            if (remaining > 0) Tick(world, clock, remaining + 1);
+            Check(map.Objects.Values.OfType<CarriableDrop>().Any(d => d.Type.Name.StartsWith(Mists.HurtWispPrefix, StringComparison.Ordinal)),
+                  "the natural WISPS treasure roll spawned a hurt wisp carriable");
+        }
+        Done(world, characters, dir);
+    }
 
     private static void CagedWisp()
     {
@@ -44,7 +167,8 @@ public static class MistsBTest
               && Math.Abs(reward.StandingReward("mistcity") - 160) < 0.001,
               "cagedobjects ids 0/1/2, 3 s open; PVPCHALLENGE_MISTS_CAGED_WISP fame 1560/2 and Brecilien standing 160");
 
-        var (world, clock, dir, characters) = World(ServerConfig.PveDefaults.Mists, PvpMode.Consensual, 41);
+        var (world, clock, dir, characters) = World(ServerConfig.PveDefaults.Mists, PvpMode.Consensual, 42);
+        world.MistsSettings = world.MistsSettings with { CagedWispChance = 1 };
         var t5 = RoyalT5();
         var spot = t5.DungeonMarkers.First(m => m.Type == "SOLO").Position + new Vector2(3, 0);
         var hero = Hero(characters, t5.Id, spot);
@@ -54,8 +178,8 @@ public static class MistsBTest
         var me = s2.Player!;
         var map = me.Map!;
         var zone = world.Mists.Find(map.Cluster)!;
-        var wild = zone.Treasures.FirstOrDefault(t => t.Subtype == "WISPS");
-        Check(wild is not null, $"{zone.Mode.Name}: a WISPS roll is planned for {(wild?.Due - zone.Created)?.TotalSeconds:0} s");
+        var wild = zone.Treasures.FirstOrDefault(t => t.Subtype == "CAGED_WISPS");
+        Check(wild is not null, $"{zone.Mode.Name}: an independent caged-wisp roll is planned for {(wild?.Due - zone.Created)?.TotalSeconds:0} s");
 
         var mobs = map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && !m.Removed).Select(m => m.Position).ToList();
         var min = map.Template!.Origin + new Vector2(30);
@@ -128,15 +252,6 @@ public static class MistsBTest
               && peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DoSimpleActionCancel)
               && !peer.Events.Skip(mark).Any(e => Code(e) == (int)EventCodes.DoSimpleActionFinished),
               "cancelling action 3 sends 493 and leaves the cage Closed without a reward");
-
-        if (wild is not null)
-        {
-            var remaining = (wild.Due - world.Now).TotalSeconds;
-            if (remaining > 0) Tick(world, clock, remaining + 1);
-            var natural = map.Objects.Values.OfType<MistsCagedWispObject>().FirstOrDefault(c => c != cage && c != second);
-            Check(natural is not null && natural.Definition.Name.StartsWith("CAGED_WISP_", StringComparison.Ordinal),
-                  $"the natural WISPS treasure spawned {natural?.Definition.Name} at ({natural?.Position.X:0.#}, {natural?.Position.Y:0.#})");
-        }
 
         MistsCagedWispObject closing;
         lock (world.Sync) closing = world.Mists.SpawnCagedWisp(zone, map, me.PositionAt(DateTime.UtcNow) + new Vector2(4, 0))!;

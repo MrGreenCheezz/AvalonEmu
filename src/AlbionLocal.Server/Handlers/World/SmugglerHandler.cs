@@ -35,6 +35,12 @@ public sealed partial class WorldSession
     private AlbionResponse? DeliverCarriableObjectStart(DeliverCarriableObjectStartRequest req)
     {
         if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
+        if (world.Mists.IsHurtWispDestination(player, req.jn))
+        {
+            if (world.Mists.StartHurtWispDelivery(player, req.jn) is not { } hurtWhy) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' hurt-wisp delivery #{req.jn} refused: {hurtWhy}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
         if (world.Smugglers.StartDeliver(player, req.jn) is not { } why) return new GenericResponse();
         Log.Info(Name, $"'{player.Character.Name}' DeliverCarriableObjectStart #{req.jn} refused: {why}");
         return new GenericResponse { ReturnCode = Smugglers.Refused };
@@ -44,7 +50,8 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.DeliverCarriableObjectCancel, Status = SessionStatus.InWorld)]
     private AlbionResponse? DeliverCarriableObjectCancel(DeliverCarriableObjectCancelRequest req)
     {
-        if (Player is { } player) world.Smugglers.Cancel(player, "cancelled by the client");
+        if (Player is { } player && !world.Mists.CancelHurtWispDelivery(player, "cancelled by the client"))
+            world.Smugglers.Cancel(player, "cancelled by the client");
         return new GenericResponse();
     }
 

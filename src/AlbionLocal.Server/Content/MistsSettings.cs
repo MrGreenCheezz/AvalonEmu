@@ -17,14 +17,14 @@ public sealed record MistsSettings
     /// <summary>
     /// The built-in treasure map (SPEC §6.4 [inference by name], Q7): a subtype → the names one of its rolls draws from, "{tier}" the zone's tier
     /// (4-8). A LootChestSpawnpoint of lootchests.xml becomes a chest, a mobs.xml mob a mob (MYTHICALMOBS: the mist boss),
-    /// and WISPS places a faction caged wisp. Subtypes left out (SPECIALMOBS, RESOURCE_*: no client object) spawn nothing.
+    /// and WISPS places the data's hurt wisp. Subtypes left out (SPECIALMOBS, RESOURCE_*: no client object) spawn nothing.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultTreasures = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
         ["CHEST"] = ["MISTS_TREASURE_SOLO"],
         ["COFFER"] = ["MISTS_TREASURE_COFFER_SOLO"],
         ["MYTHICALMOBS"] = ["T{tier}_MOB_MISTS_GRIFFIN", "T{tier}_MOB_MISTS_SPIDER", "T{tier}_MOB_MISTS_FAIRYDRAGON"],
-        ["WISPS"] = ["CAGED_WISP_{faction}"],
+        ["WISPS"] = ["HURT_WISP"],
     };
 
     /// <summary>Phase B: Knightfall Abbey's treasures (its treasurespawnpoint tiles of the subtype): the lootchests.xml MISTS_DUNGEON_* spawnpoints.</summary>
@@ -76,6 +76,9 @@ public sealed record MistsSettings
 
     /// <summary>Phase B: ResourceWispChance (0.5): the chance of a MISTS_SOLO_BLACK zone to hold a resource wisp (a portal into a resource zone) [design].</summary>
     public double ResourceWispChance { get; init; } = 0.5;
+
+    /// <summary>Independent chance that a WISPS-eligible open-mists zone also places a guarded caged wisp.</summary>
+    public double CagedWispChance { get; init; } = 0.5;
 
     /// <summary>The chat lines by key: the built-in ones with the file's over them.</summary>
     public IReadOnlyDictionary<string, string> Texts { get; init; } = DefaultTexts;
@@ -142,6 +145,7 @@ public sealed record MistsSettings
                 case "StandingPerFame": s = s with { StandingPerFame = Number(p) }; break;
                 case "FavorPerStanding": s = s with { FavorPerStanding = Number(p) }; break;
                 case "ResourceWispChance": s = s with { ResourceWispChance = Math.Min(1, Number(p)) }; break;
+                case "CagedWispChance": s = s with { CagedWispChance = Math.Min(1, Number(p)) }; break;
                 case "MinTreasureSpacing": s = s with { MinTreasureSpacing = Number(p) }; break;
 
                 case "ArrivalMinDistance": s = s with { ArrivalMinDistance = Number(p) }; break;

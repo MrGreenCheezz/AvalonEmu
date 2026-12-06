@@ -75,6 +75,7 @@ public static class Pvp
         if (a.IsBot || b.IsBot) return Bots.BotPvp.Of(a, b); // stage I: a bot is never in a duel or a party
         if (a.World.Arenas.RelationOf(a, b) is { } arena) return arena; // stage N arena: the teams, Hostile only during a fight
         if (a.World.Duels.OpponentOf(a) == b) return Relation.Hostile;
+        if (a.World.Mists.HurtWispUnrestricted(a, b)) return Relation.Hostile; // carrying a hurt wisp opens both sides to PvP
         var guild = a.World.Guilds.Same(a.Character.Id, b.Character.Id);
         // StageP: G is one guild or one alliance (the client's a5g.d_1), so the server and the client agree on allies.
         var ally = !guild && a.World.Alliances.Allied(a.Character.Id, b.Character.Id);

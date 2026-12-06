@@ -96,11 +96,13 @@ public sealed class SmugglerDeliveryStation(long id, SmugglerSpawn spawn) : Worl
 /// rarity's tile, a9f.u GetTile). Keys 5-12 are not sent: their meaning is not traced (the dropper, the pickup delay, the claim state) [infer:
 /// the client reads them null-safe]. Taken by PickupCarriableObjectStart (op 439).
 /// </summary>
-public sealed class CarriableDrop(long id, SmugglerSpawn spawn, CarriableType type, byte rarity, long droppedTicks) : WorldObject(id, spawn)
+public sealed class CarriableDrop(long id, SmugglerSpawn spawn, CarriableType type, byte rarity, long droppedTicks, Mob? parent = null) : WorldObject(id, spawn)
 {
     public CarriableType Type { get; } = type;
     public byte Rarity { get; } = rarity;
     public long DroppedTicks { get; } = droppedTicks;
+    /// <summary>The non-selectable treasure mob this carriable hangs on; null for an ordinary ground drop.</summary>
+    public Mob? Parent { get; } = parent;
 
     /// <summary>Who is picking it up now; null = nobody.</summary>
     public Player? TakenBy { get; set; }
@@ -111,6 +113,10 @@ public sealed class CarriableDrop(long id, SmugglerSpawn spawn, CarriableType ty
 
     public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
     {
-        yield return new NewCarriableObjectEvent { cuj = Id, cuk = Position, cul = Direction, cum = Type.Index, cun = Rarity, Extra = new() { [3] = Type.Index } };
+        yield return new NewCarriableObjectEvent
+        {
+            cuj = Id, cuk = Position, cul = Direction, cum = Type.Index, cun = Rarity, cuq = Parent is not null,
+            cup = Parent?.Id ?? 0, Extra = new() { [3] = Type.Index },
+        };
     }
 }

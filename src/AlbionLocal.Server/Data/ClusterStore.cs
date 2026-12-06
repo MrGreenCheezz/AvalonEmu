@@ -44,6 +44,7 @@ public sealed class ClusterStore
         public required Retrying<LootChestData> LootChests;
         public required Retrying<TreasureDistributionData> Treasures;
         public required Retrying<CagedObjectData> CagedObjects;
+        public required Retrying<HurtWispData> HurtWisps;
         public required Retrying<LocalQuestData> LocalQuests;
         public required Retrying<FactionWarfareData> Warfare;
         public required Retrying<JournalCatalog> Journal;
@@ -100,6 +101,7 @@ public sealed class ClusterStore
             LootChests = new(() => LootChestData.Load(GameDataFile.Open(Folder, "lootchests.bin").Root())),
             Treasures = new(() => TreasureDistributionData.Load(GameDataFile.Open(Folder, "treasuredistribution.bin").Root())),
             CagedObjects = new(() => CagedObjectData.Load(Folder)),
+            HurtWisps = new(() => HurtWispData.Load(Folder)),
             LocalQuests = new(() => LocalQuestData.Load(GameDataFile.Open(Folder, "localquests.bin").Root())),
             Warfare = new(() => FactionWarfareData.Load(GameDataFile.Open(Folder, "factionwarfare.bin").Root(), GameDataFile.Open(Folder, "currencies.bin").Root())),
             Journal = new(() => JournalCatalog.Load(GameDataFile.Open(Folder, "albionjournal.bin").Root())),
@@ -211,6 +213,9 @@ public sealed class ClusterStore
 
     /// <summary>cagedobjects.bin when it has been read already, else null.</summary>
     public CagedObjectData? CagedObjectsIfLoaded => _shared.CagedObjects.IsValueCreated ? _shared.CagedObjects.Value : null;
+
+    /// <summary>Mists WISPS treasure-mob options and their carriable definitions.</summary>
+    public HurtWispData HurtWisps => _shared.HurtWisps.Value;
 
     /// <summary>localquests.xml (stageH bosses SPEC §4.4, the camp quests): read with the first cluster that has a localquestarea tile.</summary>
     public LocalQuestData LocalQuests => _shared.LocalQuests.Value;

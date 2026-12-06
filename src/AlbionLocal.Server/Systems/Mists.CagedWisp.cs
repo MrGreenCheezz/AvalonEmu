@@ -181,15 +181,28 @@ public sealed partial class Mists
             Combat.LogOnce("mists-caged-wisp:reward", $"{definition.Name} names no PvP challenge objective");
             return;
         }
+        AwardObjective(p, map, objective, definition.Name);
+    }
 
+    private void AwardObjective(Player p, Map map, CagedObjectData.ChallengeObjective objective, string source)
+    {
         var fame = Rates.ScaleFame(Combat.Fame(objective.PveKillFame, 1, objective.MinDivisor).Gain, world.Rates.Fame * world.Rates.CombatFame);
         if (fame > 0)
             Destiny.Award(p, fame, Destiny.Kill(p, objective.PveKillFameTier));
         var standing = (long)Math.Round(objective.StandingReward("mistcity") * 10000);
         GainStanding(p, standing);
-        world.GuildGoals.OnObjective(p, objective.Name);
+        var favor = (long)Math.Round(objective.Favor * 10000);
+        if (favor > 0)
+        {
+            p.Character.MistFavor += favor;
+            world.Saves.MarkChanged(p.Character);
+            if (world.Factions.Data is { } factions && factions.CurrencyIndex.TryGetValue("FAVOR", out var index))
+                p.Session.Send(new UpdateCurrencyEvent { d2x = index, d2y = favor, d24 = p.Character.MistFavor });
+        }
+        if (objective.Might > 0)
+            Conqueror.Add(p, objective.PersonalType, objective.PersonalType, objective.Might * 10000);
         Log.Info("world", string.Create(CultureInfo.InvariantCulture,
-            $"'{p.Character.Name}': caged wisp reward {objective.Name}, fame {fame / 10000.0:0.####}, Brecilien standing {standing / 10000.0:0.#}"));
+            $"'{p.Character.Name}': {source} reward {objective.Name}, fame {fame / 10000.0:0.####}, Brecilien standing {standing / 10000.0:0.#}, favor {favor / 10000.0:0.###}"));
     }
 
     private void DropCage(Player p, PendingCage pending, string why)

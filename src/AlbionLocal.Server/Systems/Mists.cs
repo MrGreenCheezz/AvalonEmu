@@ -126,8 +126,9 @@ public sealed record MistsWisp(MistsMode Target, byte Level, string? Visualizati
 /// the open-world exit 523, each arrival's return portal 520) and MistsPlayerJoinedInfo (521) after each Join, the camps (the open world's camp
 /// code), the treasures and the mist bosses, the ways out (Handlers/World/MistsHandler: borders, Brecilien, the open world, op 476), the
 /// shutdown warnings and push out, the empty zones' close, the relog and the respawn. The mists world clusters around Brecilien (5100-5103) get
-/// their city entrances. Phase B (SPEC §8) is in the partial files Mists.Abbey.cs (Knightfall Abbey, the wisps, the resource zones, the camps'
-/// free-for-all circles) and Mists.Brecilien.cs (the static entrance, the standing and the City Trader, the free-for-all rule).
+/// their city entrances. Phase B (SPEC §8) is in the partial files Mists.Abbey.cs (Knightfall Abbey, portal wisps, resource zones and camps),
+/// Mists.CagedWisp.cs / Mists.HurtWisp.cs (the two wisp rescue mechanics) and Mists.Brecilien.cs (the static entrance, standing, City Trader
+/// and the free-for-all rule).
 /// <see cref="World.Update"/> runs <see cref="Update"/>. Under <see cref="World.Sync"/>, except the builds.
 /// </summary>
 public sealed partial class Mists(World world)
@@ -693,6 +694,9 @@ public sealed partial class Mists(World world)
                     t.InitialBlockSeconds, t.FinalBlockSeconds);
             }
         }
+        if (!dungeon && zone.Mode.Treasures.FirstOrDefault(t => t.Subtype == "WISPS") is { } wispTreasure
+            && rng.NextDouble() < Settings.CagedWispChance)
+            Plan("CAGED_WISPS", "CAGED_WISP_{faction}", wispTreasure.InitialBlockSeconds, wispTreasure.FinalBlockSeconds);
         // Phase B (SPEC §8 item 3): a zone the resource modes lead back to (MISTS_SOLO_BLACK) holds, by ResourceWispChance, a resource wisp of one of them [design].
         if (Data?.Modes.Values.Where(m => m.IsResource && m.ExitsLeadTo == zone.Mode.Name).ToList() is { Count: > 0 } resources && rng.NextDouble() < Settings.ResourceWispChance)
         {
@@ -714,7 +718,12 @@ public sealed partial class Mists(World world)
             if (Data?.Modes.GetValueOrDefault(t.Name) is { } resource) SpawnWisp(zone, map, resource, RollRarity(zone.Reroll, map.Random), t.At, null);
             return;
         }
-        if (t.Name.StartsWith("CAGED_WISP_", StringComparison.Ordinal))
+        if (t.Name == "HURT_WISP")
+        {
+            SpawnHurtWisp(zone, map, t.At);
+            return;
+        }
+        if (t.Subtype == "CAGED_WISPS")
         {
             SpawnCagedWisp(zone, map, t.At, t.Name);
             return;
@@ -848,6 +857,7 @@ public sealed partial class Mists(World world)
                 p.Session.Teleport(to, p.Combat.Down is { Kind: KnockdownKind.Dead } ? Death.RespawnVia : $"mists:{zone.Id}:closed");
             }
             CagedWispsClosed(map);
+            HurtWispsClosed(map);
             world.Maps.Unload(map, force: true);
         }
         _zones.Remove(zone.Id);
@@ -866,6 +876,7 @@ public sealed partial class Mists(World world)
     {
         var now = world.Now;
         UpdateStatic(now); // phase B: Brecilien's static entrance
+        UpdateHurtWisps(now); // a carried hurt wisp's private destination
         _builds.RemoveAll(t => t.IsCompleted);
         foreach (var (key, pending) in _pending.Where(e => e.Value.Build.IsCompleted && now - e.Value.Since >= TimeSpan.FromSeconds(60)).ToList()) _pending.Remove(key);
         var ticks = world.GameNow;

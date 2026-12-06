@@ -4,13 +4,13 @@
 {
   // What each mists.xml <treasures> subtype of a zone spawns when its roll succeeds: one name of the list at random, "{tier}" the zone's
   // tier. A LootChestSpawnpoint of lootchests.xml is a treasure chest (it needs its channel), a mobs.xml mob a mob; MYTHICALMOBS are the
-  // mist bosses (from rarity 1), and WISPS places the zone faction's caged wisp. "{faction}" is MORGANA, HERETIC or UNDEAD.
+  // mist bosses (from rarity 1), and WISPS places the data's hurt wisp. CagedWispChance adds a guarded caged wisp independently.
   // Subtypes left out spawn nothing (SPECIALMOBS and RESOURCE_* have no client object to map to); [] switches one off.
   "Treasures": {
     "CHEST": ["MISTS_TREASURE_SOLO"],
     "COFFER": ["MISTS_TREASURE_COFFER_SOLO"],
     "MYTHICALMOBS": ["T{tier}_MOB_MISTS_GRIFFIN", "T{tier}_MOB_MISTS_SPIDER", "T{tier}_MOB_MISTS_FAIRYDRAGON"],
-    "WISPS": ["CAGED_WISP_{faction}"]
+    "WISPS": ["HURT_WISP"]
   },
   // Phase B: Knightfall Abbey's treasures (chest 1 x 100 %, coffers 3 x 100 %) on the dungeon's own treasure spots.
   "DungeonTreasures": {
@@ -22,6 +22,8 @@
   "StandingPerFame": 1,
   "FavorPerStanding": 0.01,
   "ResourceWispChance": 0.5,
+  // An independent guarded caged wisp in a WISPS-eligible open mists zone.
+  "CagedWispChance": 0.5,
   // No two treasures of a zone closer than this (metres), and none this close to a zone's arrival points.
   "MinTreasureSpacing": 30,
   "ArrivalMinDistance": 40,

@@ -15,8 +15,8 @@ public sealed class CagedObjectData
     public sealed record Definition(int Index, string Kind, string Name, string TileRefName, double OpenDurationSeconds,
         IReadOnlyList<Reward> Rewards);
 
-    public sealed record ChallengeObjective(string Name, string PersonalType, double PveKillFame, int PveKillFameTier,
-        double MinDivisor, bool UseQuestScalingFactor, IReadOnlyDictionary<string, double> StandingRewards)
+    public sealed record ChallengeObjective(string Name, string PersonalType, double Might, double Favor, double PveKillFame,
+        int PveKillFameTier, double MinDivisor, bool UseQuestScalingFactor, IReadOnlyDictionary<string, double> StandingRewards)
     {
         public double StandingReward(string type) => StandingRewards.GetValueOrDefault(type);
     }
@@ -41,6 +41,8 @@ public sealed class CagedObjectData
         _objectives.GetValueOrDefault(
             (definition.Rewards.FirstOrDefault(r => string.Equals(r.DangerBonusType, dangerBonusType, StringComparison.OrdinalIgnoreCase))
              ?? definition.Rewards.FirstOrDefault())?.ObjectiveName ?? "");
+
+    public ChallengeObjective? Objective(string? name) => name is not null ? _objectives.GetValueOrDefault(name) : null;
 
     public static CagedObjectData Load(string folder)
     {
@@ -71,7 +73,7 @@ public sealed class CagedObjectData
                 .Where(s => !string.IsNullOrWhiteSpace((string?)s.Attribute("type")))
                 .ToDictionary(s => ((string?)s.Attribute("type") ?? "").Trim(), s => Number(s, "value"), StringComparer.OrdinalIgnoreCase);
             objectives[name] = new ChallengeObjective(name, (string?)e.Attribute("personaltype") ?? "",
-                Number(e, "pvekillfame"), (int)Number(e, "pvekillfametier"), Number(e, "mindivisor"),
+                Number(e, "might"), Number(e, "favor"), Number(e, "pvekillfame"), (int)Number(e, "pvekillfametier"), Number(e, "mindivisor"),
                 string.Equals((string?)e.Attribute("usequestscalingfactor"), "true", StringComparison.OrdinalIgnoreCase), standings);
         }
 

@@ -137,10 +137,10 @@ public sealed class Carriables(World world)
     }
 
     /// <summary>A <paramref name="type"/> of <paramref name="rarity"/> on the ground of <paramref name="map"/> at <paramref name="at"/>, gone after the type's decay time.</summary>
-    public CarriableDrop Drop(Map map, CarriableType type, byte rarity, Vector2 at)
+    public CarriableDrop Drop(Map map, CarriableType type, byte rarity, Vector2 at, Mob? parent = null)
     {
         var drop = new CarriableDrop(world.ObjectIds.Next(), SmugglerSpawn.At(map.Cluster, map.CustomSpawns++, type.Rarities.GetValueOrDefault(rarity)?.Tile ?? "", at, 0, "carriable"),
-            type, rarity, world.GameNow);
+            type, rarity, world.GameNow, parent);
         map.AddObject(drop);
         var seconds = type.DroppedDecaySeconds > 0 ? type.DroppedDecaySeconds : world.Smugglers.Data?.DroppedDecaySeconds ?? 1800;
         map.Timers.At(world.Now + TimeSpan.FromSeconds(seconds), () =>
@@ -148,6 +148,7 @@ public sealed class Carriables(World world)
             if (drop.Map != map || !map.Objects.ContainsKey(drop.Id)) return;
             if (drop.TakenBy is { } taker) CancelPickup(taker, "the object decayed");
             map.RemoveObject(drop);
+            if (drop.Parent is { } owner && owner.Map == map && !owner.Removed) SpawnManager.Despawn(owner, world, respawn: false);
             Log.Info("world", $"{drop} decayed");
         });
         Log.Info("world", $"{drop} dropped on {map.Cluster}");
@@ -198,6 +199,8 @@ public sealed class Carriables(World world)
             return;
         }
         p.SendAround(new PickupCarriableObjectFinishedEvent { ddn = p.Id, dl0 = world.GameNow, dl1 = drop.Id });
+        if (drop.Parent is { } parent && parent.Map == pick.Map && !parent.Removed)
+            SpawnManager.Despawn(parent, world, respawn: false);
         pick.Map.RemoveObject(drop);
     }
 
