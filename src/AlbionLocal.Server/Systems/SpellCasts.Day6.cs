@@ -26,13 +26,31 @@ public static partial class SpellCasts
         var seconds = (string?)node.Attribute("ruleset") == "constanttime"
             ? Math.Max(0.05, SpellTemplate.Float(node, "mindistance", distance) / Math.Max(0.01f, speed))
             : Vector2.Distance(here, to) / Math.Max(0.01f, speed);
-        foreach (var target in Targets(c, node))
-            if (target is Player q && q != p && !BlockedForDay6(c, spell, q))
+        var victims = Targets(c, node).OfType<Player>()
+            .Where(q => q != p && !BlockedForDay6(c, spell, q))
+            .Distinct()
+            .ToList();
+        // A spell with damage pulses drags on its last pulse, so the victim remains in the impact area for every hit.
+        var delay = spell.Effects
+            .Where(e => e.Name.LocalName == "pulsingspell" && (string?)e.Attribute("target") == "self")
+            .Select(e => SpellTemplate.Float(e, "initialinterval")
+                + (Math.Max(1, (int)SpellTemplate.Float(e, "count", 1)) - 1) * SpellTemplate.Float(e, "interval"))
+            .DefaultIfEmpty(0)
+            .Max();
+        var start = c.Ticks + SpellCasts.Seconds(delay);
+        SpellMovement.DragCaster(c.Caster.World, p, to, speed, spell.Id, index, c.Ticks, seconds);
+        void Apply()
+        {
+            if (p.Map != map) return;
+            foreach (var victim in victims.Where(q => q.Map == map))
             {
-                if (Pvp.Refusal(p, q, c.Ticks) is not null) continue;
-                Pvp.Engage(p, q, c.Ticks);
-                SpellMovement.DragVictim(c.Caster.World, q, to, speed, spell.Id, index, c.Ticks, seconds);
+                if (Pvp.Refusal(p, victim, start) is not null) continue;
+                Pvp.Engage(p, victim, start);
+                SpellMovement.DragVictim(c.Caster.World, victim, to, speed, spell.Id, index, start, seconds);
             }
+        }
+        if (delay <= 0) Apply();
+        else At(c.Caster.World, map, start, Apply);
     }
 
     /// <summary>MOB_DRAGON_GENERAL_TURN90L/R and their attack variants.</summary>

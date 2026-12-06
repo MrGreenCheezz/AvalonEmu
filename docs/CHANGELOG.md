@@ -48,6 +48,18 @@
   path and staying in place.
 - Self knockbacks with `fromwhere="FromCollisionPoint"` now use the cast/collision point rather than the caster's own position.
   `JUMPSHOT2` and `BACK_SLASH` therefore launch the caster opposite the aim instead of along the shooting direction.
+- `TRIPLE_KICK` now applies its hostile-player drag at the final damage pulse (0.5 s), after all three
+  `TRIPLE_KICK_EFFECT_IMPACT` hits. Previously the immediate drag moved the player out of the 4 m pulse area and only the first
+  hit landed. Mobs still take the three hits without dragging, as the spell's `dragtarget="enemyplayers"` requires.
+- `TRIPLE_KICK` also sends the caster's Drag ForcedMovement (kind 5), so the character advances through the kicks instead of
+  only damaging from the original position.
+- A successful `KNUCKLE_COUNTER` trigger ends its defensive channel before swapping W2, moving the client out of the channel
+  state so the stored-target follow-up can be cast.
+- `storetargets` and `removestoredtargets` now send `StoredTargetsUpdate` (23) with the object ids, expiry, target class,
+  storage kind, tag and removed ids. The client can therefore resolve stored-target follow-ups such as Knuckle Counter's dash.
+- Knockback and pull paths stopped by terrain now run their data-defined collision effect on the moving target.
+  `BACKHAND_KNOCKBACK` therefore applies `BACKHAND_KNOCKBACK_COLLISION`'s extra damage and 5 s resistance debuff on impact,
+  instead of only ending the forced path at the wall.
 - Teleporter activation and retrieval send only the changed `TeleporterConnectionStateChanged` (680) entry after the initial
   join snapshot. They no longer repeat the full 679 table, which made the client re-register all teleporter map labels while
   a retrieved key was carried.

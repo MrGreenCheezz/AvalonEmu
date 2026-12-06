@@ -19,6 +19,8 @@ public static class Day6EffectsTest
         ("day 6 effects: marker targeting, cannot-enter-hideout and instantaneous hideout entry", Guards),
         ("day 6 effects: standing, Conqueror objective and premium item spells", Progress),
         ("day 6 effects: drag, dragon turn, mob cleanup and teleport-home", CombatKinds),
+        ("day 6 effects: glove ground pulses and Knuckle Counter follow-up", Gloves),
+        ("day 6 effects: Backhand knockback collision damage", BackhandCollision),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -98,11 +100,42 @@ public static class Day6EffectsTest
         }, pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false));
         arena.Setup = c => c.Flag = Pvp.Red;
         var world = arena.World;
-        var (_, _, me) = arena.Join("Kicker", new InventoryItem("T4_MAIN_SWORD"));
-        var (_, _, victim) = arena.Join("Dragged", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, mePeer, me) = arena.Join("Kicker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, victimPeer, victim) = arena.Join("Dragged", new InventoryItem("T4_MAIN_SWORD"));
         lock (world.Sync) victim.Teleport(arena.Stand + new Vector2(3, 0), 0, DateTime.UtcNow);
+        var tripleMark = victimPeer.Events.Count;
         Run(me, T("TRIPLE_KICK"), point: victim.PositionAt(DateTime.UtcNow));
-        Check(victim.Effects.Forced is { Kind: 6 }, $"TRIPLE_KICK drags the hostile player with ForcedMovement kind 6 (got {victim.Effects.Forced?.Kind})");
+        arena.Run(0.6);
+        var tripleHits = Since(victimPeer, tripleMark).Count(e =>
+            e.Code == EventCodes.HealthUpdate && e.P.TryGetValue(0, out var id) && Convert.ToInt64(id) == victim.Id);
+        Check(victim.Effects.Forced is { Kind: 6 } && tripleHits == 3,
+              $"TRIPLE_KICK drags the hostile player with ForcedMovement kind 6 and lands 3 pulses "
+              + $"(kind {victim.Effects.Forced?.Kind}, hits {tripleHits})");
+
+        var mob = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(0, 3));
+        double mobHealth;
+        lock (world.Sync) mobHealth = mob.Health.At(world.GameNow);
+        Run(me, T("TRIPLE_KICK"), point: mob.Position);
+        arena.Run(0.6);
+        lock (world.Sync) mobHealth -= mob.Health.At(world.GameNow);
+        Check(mobHealth > 0 && mob.Effects.Forced is null,
+              $"TRIPLE_KICK damages a mob but leaves it in place (dragtarget enemyplayers): damage {mobHealth:0.#}, "
+              + $"forced kind {mob.Effects.Forced?.Kind}");
+
+        var counterMark = mePeer.Events.Count;
+        Run(me, T("KNUCKLE_COUNTER"));
+        double defendedAtStart, defendedAfter;
+        lock (world.Sync)
+            defendedAtStart = me.Effects.Sum("bonusdefensevsmobs", world.GameNow)
+                + me.Effects.Sum("bonusdefensevsplayers", world.GameNow);
+        arena.Run(2.1);
+        lock (world.Sync)
+            defendedAfter = me.Effects.Sum("bonusdefensevsmobs", world.GameNow)
+                + me.Effects.Sum("bonusdefensevsplayers", world.GameNow);
+        Check(defendedAtStart > 0 && defendedAfter == 0
+              && Since(mePeer, counterMark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate),
+              $"KNUCKLE_COUNTER lists 2 s of defence against mobs and players and expires "
+              + $"(start {defendedAtStart:0.###}, after {defendedAfter:0.###})");
 
         Mob? pet;
         lock (world.Sync)
@@ -137,5 +170,115 @@ public static class Day6EffectsTest
             MobCasts.Execute(new MobCasts.MobHit(boss, boss.Map!, T("MOB_DRAGON_RESET"), 1, 100, boss, boss.Position, world.GameNow),
                 T("MOB_DRAGON_RESET"));
         Check(Vector2.Distance(boss.Position, boss.Home) < 0.1f, $"MOB_DRAGON_RESET teleports the boss home ({boss.Position} -> {boss.Home})");
+    }
+
+    /// <summary>
+    /// The gloves through their real CastStart path: TRIPLE_KICK keeps its aimed ground point across all three self pulses,
+    /// and KNUCKLE_COUNTER's direct-damage trigger stores the attacker and swaps W2 for the stored-target dash.
+    /// </summary>
+    private static void Gloves()
+    {
+        using (var arena = new Arena(config: new ServerConfig { JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None }))
+        {
+            var world = arena.World;
+            var weapon = new InventoryItem("T8_2H_KNUCKLES_SET1")
+            {
+                Active = ["CREATE_OPENING", "TRIPLE_KICK", "BLAZING_GEYSER"],
+            };
+            var (session, peer, me) = arena.Join("TripleKick", weapon);
+            var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(8, 0));
+            arena.Run(0.1);
+            var start = me.PositionAt(DateTime.UtcNow);
+            double before;
+            lock (world.Sync) before = target.Health.At(world.GameNow);
+            var mark = peer.Events.Count;
+            Send(session, new CastStartRequest
+            {
+                wf = world.GameNow, dx = 1, d0 = T("TRIPLE_KICK").Id, d2 = target.Position, d4 = 1,
+            });
+            arena.Run(0.6);
+            var hits = Since(peer, mark).Count(e =>
+                e.Code == EventCodes.HealthUpdate && e.P.TryGetValue(0, out var id) && Convert.ToInt64(id) == target.Id);
+            double after;
+            lock (world.Sync) after = target.Health.At(world.GameNow);
+            var moved = Vector2.Distance(start, me.PositionAt(DateTime.UtcNow));
+            Check(hits == 3 && after < before && moved > 5 && me.Effects.Forced is { Kind: 5 },
+                $"TRIPLE_KICK keeps its ground aim and moves the caster with Drag kind 5 "
+                + $"({hits} hits, {before:0.#} -> {after:0.#}, moved {moved:0.#} m)");
+        }
+
+        using (var arena = new Arena(config: new ServerConfig { JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None }))
+        {
+            var world = arena.World;
+            var weapon = new InventoryItem("T8_2H_KNUCKLES_SET1")
+            {
+                Active = ["CREATE_OPENING", "KNUCKLE_COUNTER", "BLAZING_GEYSER"],
+            };
+            var (session, peer, me) = arena.Join("Counter", weapon);
+            var attacker = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(8, 0));
+            var mark = peer.Events.Count;
+            Send(session, new CastStartRequest { wf = world.GameNow, dx = 1, d0 = T("KNUCKLE_COUNTER").Id, d4 = 1 });
+            lock (world.Sync)
+                Combat.DamagePlayer(attacker, me, 20, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+            var replace = Since(peer, mark).FirstOrDefault(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell).P;
+            var storedUpdate = Since(peer, mark).FirstOrDefault(e => e.Code == EventCodes.StoredTargetsUpdate).P;
+            StoredTarget? stored;
+            MultiSlot? multi;
+            bool channelEnded;
+            lock (world.Sync)
+            {
+                stored = me.Combat.Stored.LastOrDefault(s => s.Tag == "CNTR");
+                multi = me.Combat.Multi.GetValueOrDefault((byte)1);
+                channelEnded = me.Combat.Channel is null;
+            }
+            Check(replace is not null && Convert.ToInt16(replace[0]) == T("KNUCKLE_COUNTER_MULTI").Id
+                  && storedUpdate is not null && Convert.ToInt64(storedUpdate[0]) == me.Id
+                  && storedUpdate[1] is long[] ids && ids.Contains(attacker.Id)
+                  && storedUpdate[3] is byte[] classes && classes.Contains((byte)SpellTargets.Cls.Enemy)
+                  && storedUpdate[4] is byte[] kinds && kinds.Contains((byte)0)
+                  && storedUpdate[5] is string[] tags && tags.Contains("CNTR")
+                  && stored?.Unit == attacker && multi?.Spell == T("KNUCKLE_COUNTER_DASH") && channelEnded,
+                $"KNUCKLE_COUNTER's hit stores the attacker, ends the channel and swaps W2 for the dash "
+                + $"(stored {stored?.Unit}, multi {multi?.Spell}, channel ended {channelEnded}, "
+                + $"events {Show(Since(peer, mark).Where(e => e.Code is EventCodes.ReplaceSpellSlotWithMultiSpell or EventCodes.ChannelingEnded))})");
+
+            var dash = T("KNUCKLE_COUNTER_DASH");
+            var from = me.PositionAt(DateTime.UtcNow);
+            double health;
+            lock (world.Sync) health = attacker.Health.At(world.GameNow);
+            Send(session, new CastStartRequest { wf = world.GameNow, dx = 1, d0 = dash.Id, d4 = 2 });
+            arena.Run(0.5);
+            lock (world.Sync) health -= attacker.Health.At(world.GameNow);
+            Check(Vector2.Distance(from, me.PositionAt(DateTime.UtcNow)) > 5 && health > 0 && !me.Combat.Multi.ContainsKey(1),
+                $"the stored-target dash reaches the marked attacker and lands KNUCKLE_COUNTER_HIT "
+                + $"(moved {Vector2.Distance(from, me.PositionAt(DateTime.UtcNow)):0.#} m, damage {health:0.#}, multi {me.Combat.Multi.ContainsKey(1)})");
+        }
+    }
+
+    private static void BackhandCollision()
+    {
+        using var arena = new Arena(config: new ServerConfig { JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None });
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Backhand", new InventoryItem("T8_2H_KNUCKLES_SET1"));
+        var map = me.Map!;
+        var p = me.PositionAt(DateTime.UtcNow);
+        var (sx, sz) = ((int)Math.Floor(p.X), (int)Math.Floor(p.Y));
+        var wall = Enumerable.Range(sz - 10, 21).Select(z => (sx + 3, z));
+        var grid = WalkGrid.FromCells(sx - 10, sz - 10, sx + 10, sz + 10, wall, [p]);
+        AlbionLocal.Server.AI.MobNav.Use(map, grid);
+
+        var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(1, 0));
+        var collision = T("BACKHAND_KNOCKBACK_COLLISION");
+        double before;
+        lock (world.Sync) before = target.Health.At(world.GameNow);
+        Run(me, T("BACKHAND_KNOCKBACK"), target, target.Position);
+        arena.Run(0.4);
+        double after;
+        lock (world.Sync) after = target.Health.At(world.GameNow);
+        Check(after < before && target.Position.X < sx + 3 - WalkGrid.UnitRadius + 0.01f
+              && target.Effects.Find(collision.Id, me.Id) is { } hit
+              && hit.Subs.Any(s => s is { Tag: "buffovertime", Active: true }),
+            $"BACKHAND_KNOCKBACK stops at the wall and runs its collision spell "
+            + $"({before:0.#} -> {after:0.#}, x {target.Position.X:0.##}, collision active {target.Effects.Find(collision.Id, me.Id) is not null})");
     }
 }

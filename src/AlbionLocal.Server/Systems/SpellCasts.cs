@@ -794,7 +794,7 @@ public static partial class SpellCasts
             foreach (var sub in a.Subs)
                 if (sub is { Tag: "knockback" or "pull" or "forcedmovement" })
                     SpellMovement.Push(world, a.Context.Caster, a.Spell, sub, a.Unit, a.Context.Source ?? SpellMovement.PositionOf(a.Context.Caster, a.Context.Ticks),
-                        a.Context.Ticks, a.Context.FromArea, a.Context.Target, a.Context.Point);
+                        a.Context.Ticks, a.Context.FromArea, a.Context.Target, a.Context.Point, a.Context);
         // The caster's own dash or blink goes out before its list (stageM movement NOTES §1 E: the official own dashes, 8 of 8, send
         // CastSpell, ForcedMovement and the ActiveSpellEffectsUpdate after them): its list waits for Run.
         var ownMove = !c.FromArea && c.Depth == 0 && spell.Effects.Any(n => n.Name.LocalName is "dash" or "teleport" && Holds(plan, c, n)) && changed.Contains(c.Caster);
@@ -1433,6 +1433,11 @@ public static partial class SpellCasts
         var first = SpellTemplate.Float(node, "initialinterval");
         var interval = SpellTemplate.Float(node, "interval", 1);
         var self = (string?)node.Attribute("target") == "self";
+        // TRIPLE_KICK's self pulses carry the aimed impact; its root drag is what makes the pulse an aimed ground hit.
+        // Other ground roots with self pulses (SWORD_SPIN, SPINNING_SMASH) are centred on or follow the caster.
+        var selfAtAim = self && SpellTargets.Parse(c.Root.Target) == SpellTargets.Cls.Ground
+            && (c.Root.Name is "TRIPLE_KICK" or "MOB_ANNIVERSARY_TRIPLE_KICK"
+                || c.Root.Effects.Any(e => e.Name.LocalName == "drag" && (string?)e.Attribute("target") == "enemyplayers"));
         for (var k = 0; k < count; k++)
         {
             var ticks = c.Ticks + Seconds(first + k * interval);
@@ -1440,7 +1445,7 @@ public static partial class SpellCasts
             {
                 if (c.Caster.Map != c.Map || c.ToggledOff) return;
                 if (!self && !Pulsed(c, node, pulsed, ticks)) return;
-                var point = self ? c.Caster.PositionAt(DateTime.UtcNow) : c.Center;
+                var point = selfAtAim ? c.Point : self ? c.Caster.PositionAt(DateTime.UtcNow) : c.Center;
                 Execute(c with { Target = self ? null : c.Target, Point = point, Ticks = ticks, Depth = c.Depth + 1 }, pulsed);
             });
         }

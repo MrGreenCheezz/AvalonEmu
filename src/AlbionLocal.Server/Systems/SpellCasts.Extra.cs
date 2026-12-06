@@ -14,8 +14,12 @@ namespace AlbionLocal.Server.Systems;
 /// </summary>
 public sealed record MultiSlot(SpellTemplate Spell, SpellTemplate Holder, long End, bool Once, byte Index = 0);
 
-/// <summary>A stored target of storetargets (stageN spells2): its tag (null: none), the unit (null: a point) and where, until a GameTimeStamp.</summary>
-public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long Until);
+/// <summary>
+/// A stored target of storetargets (stageN spells2): its tag (null: none), the unit (null: a point), where and until a
+/// GameTimeStamp, plus the client id/class and storage kind carried by StoredTargetsUpdate.
+/// </summary>
+public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long Until,
+    long TargetId = 0, byte TargetClass = 0, byte StoredType = 0);
 
 /// <summary>
 /// The instant effects of stageD effects batch 2 and 3 (SPEC §7) that the effect tree runs (<see cref="Run"/>): multispell and
@@ -47,16 +51,22 @@ public static partial class SpellCasts
         var until = c.Ticks + Seconds(SpellTemplate.Float(node, "time", 1));
         var most = Math.Max(1, (int)SpellTemplate.Float(node, "maxtargets", 1));
         p.Combat.Stored.RemoveAll(s => s.Until <= c.Ticks);
+        var cls = (byte)SpellTargets.Parse((string?)node.Attribute("target"));
         if ((string?)node.Attribute("target") == "ground")
         {
             var area = c.Map.Objects.Values.OfType<SpellArea>().Where(a => a.Owner == p && a.Holder == spell && !a.Gone).MaxBy(a => a.Start);
-            p.Combat.Stored.Add(new StoredTarget(tag, null, area?.Origin ?? c.Point, until));
+            p.Combat.Stored.Add(new StoredTarget(tag, null, area?.Origin ?? c.Point, until, area?.Id ?? 0, cls, 1));
         }
         else
             foreach (var target in Targets(c, node))
-                p.Combat.Stored.Add(new StoredTarget(tag, target ?? p, SpellMovement.PositionOf(target ?? p, c.Ticks), until));
+            {
+                var unit = target ?? p;
+                p.Combat.Stored.Add(new StoredTarget(tag, unit, SpellMovement.PositionOf(unit, c.Ticks), until, unit.Id, cls, 0));
+            }
         var mine = p.Combat.Stored.Where(s => s.Tag == tag).ToList();
-        foreach (var old in mine.Take(Math.Max(0, mine.Count - most))) p.Combat.Stored.Remove(old);
+        var old = mine.Take(Math.Max(0, mine.Count - most)).ToList();
+        foreach (var removed in old) p.Combat.Stored.Remove(removed);
+        SendStored(p, mine.Except(old), old.Select(s => s.TargetId));
     }
 
     /// <summary>removestoredtargets numberoftargets tag: the oldest stored targets of the tag (none: of any tag) go.</summary>
@@ -64,7 +74,27 @@ public static partial class SpellCasts
     {
         var tag = (string?)node.Attribute("tag") is { Length: > 0 } t ? t : null;
         var count = Math.Max(1, (int)SpellTemplate.Float(node, "numberoftargets", 1));
-        foreach (var s in c.Caster.Combat.Stored.Where(s => tag is null || s.Tag == tag).Take(count).ToList()) c.Caster.Combat.Stored.Remove(s);
+        var removed = c.Caster.Combat.Stored.Where(s => tag is null || s.Tag == tag).Take(count).ToList();
+        foreach (var s in removed) c.Caster.Combat.Stored.Remove(s);
+        SendStored(c.Caster, [], removed.Select(s => s.TargetId));
+    }
+
+    /// <summary>Sends the added stored targets and the ids this update removed to the caster's client (event 23).</summary>
+    private static void SendStored(Player p, IEnumerable<StoredTarget> added, IEnumerable<long> removed)
+    {
+        var targets = added.ToList();
+        var gone = removed.Where(id => id != 0).Distinct().ToArray();
+        if (targets.Count == 0 && gone.Length == 0) return;
+        p.Session.Send(new StoredTargetsUpdateEvent
+        {
+            ddn = p.Id,
+            d0j = [.. targets.Select(s => s.TargetId)],
+            d0k = [.. targets.Select(s => s.Until)],
+            d0l = [.. targets.Select(s => s.TargetClass)],
+            d0m = [.. targets.Select(s => s.StoredType)],
+            d0n = [.. targets.Select(s => s.Tag ?? "")],
+            d0o = gone,
+        });
     }
 
     /// <summary>
@@ -95,9 +125,15 @@ public static partial class SpellCasts
             Combat.LogOnce("multi:" + spell.Name, $"multispell of {spell.Name} on slot {(string?)node.Attribute("slot")} is not supported (a transformation slot or unknown spell)");
             return;
         }
+        // A successful Knuckle Counter ends its defensive channel so the client leaves the channel state and accepts W2.
+        if (spell.Name == "KNUCKLE_COUNTER_MULTI" && p.Combat.Channel is { Template.Name: "KNUCKLE_COUNTER_CHANNELING" })
+            EndChannel(p, ChannelEnd.Completed);
         var end = c.Ticks + Seconds(SpellTemplate.Float(node, "timewindow"));
         p.Combat.Multi[slot] = new MultiSlot(next, spell, end, SpellTemplate.Bool(node, "castableonlyonce", true), (byte)index);
         p.Session.Send(new ReplaceSpellSlotWithMultiSpellEvent { dva = spell.Id, dvb = (byte)index, dvc = end, Extra = new() { [1] = (byte)index } }); // key 1 sent at 0 too, as captured
+        if (spell.Name == "KNUCKLE_COUNTER_MULTI")
+            Log.Info("combat", $"'{p.Character.Name}' Knuckle Counter ready: stored target "
+                + $"{Stored(p, next, c.Ticks)?.Unit?.Id ?? 0}, W2 -> {next} for {(end - c.Ticks) / (double)TimeSpan.TicksPerSecond:0.#} s");
         Log.Debug("combat", $"'{p.Character.Name}' slot {slot}: {next} until its window ends");
     }
 

@@ -104,9 +104,11 @@ public static class SpellMovement
     /// area centre or the caster; FromCollisionPoint is read as that too) for a knockback (distance at movespeed), toward the caster to
     /// enddistance for a pull, away from the source for a fear (initialdirection awayfromsource; random: any way) at movespeed, else
     /// the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the listed time. <paramref name="fromArea"/>: no key 9.
+    /// A path stopped by terrain runs its node's collisioneffect on collisioneffecttarget (BACKHAND_KNOCKBACK_KNOCKBACK's
+    /// BACKHAND_KNOCKBACK_COLLISION on the moving target).
     /// </summary>
     public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start,
-        bool fromArea, IUnit? movementTarget = null, Vector2? point = null)
+        bool fromArea, IUnit? movementTarget = null, Vector2? point = null, SpellCasts.SpellContext? sourceContext = null)
     {
         if (unit.Map is not { } map || sub.DurationMs <= 0) return;
         var node = sub.Node;
@@ -154,9 +156,39 @@ public static class SpellMovement
                 to = here + dir * (float)(speed * seconds);
                 break;
         }
+        var intended = to;
         to = Stopped(world, map, here, to); // stageN spells-bosses: a wall ends the push (a mob's knockback no longer throws a player into rock)
-        Start(world, unit, new ForcedMove(KindOf(tag), start, start + sub.DurationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index),
-            fromArea ? 0 : caster.Id, null);
+        var collided = Vector2.DistanceSquared(to, intended) > 0.0001f;
+        var durationMs = collided && speed > 0
+            ? Math.Max(1, (long)Math.Round(Vector2.Distance(here, to) / speed * 1000))
+            : sub.DurationMs;
+        var move = new ForcedMove(KindOf(tag), start, start + durationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index);
+        Action? onCollision = null;
+        if (collided
+            && (string?)node.Attribute("collisioneffect") is { Length: > 0 } collisionName
+            && world.Spells?.Template(collisionName) is { } collisionSpell
+            && sourceContext is { } context)
+        {
+            var target = (string?)node.Attribute("collisioneffecttarget") switch
+            {
+                "moving" => unit,
+                "caster" => caster,
+                _ => unit,
+            };
+            onCollision = () =>
+            {
+                if (unit.Map != map) return;
+                SpellCasts.Execute(context with
+                {
+                    Map = map,
+                    Target = target,
+                    Point = to,
+                    Ticks = move.End,
+                    Depth = context.Depth + 1,
+                }, collisionSpell);
+            };
+        }
+        Start(world, unit, move, fromArea ? 0 : caster.Id, onCollision);
     }
 
     /// <summary>
@@ -323,6 +355,20 @@ public static class SpellMovement
         if (Vector2.DistanceSquared(from, to) < 0.0001f) return;
         var end = start + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
         Start(world, unit, new ForcedMove(6, start, end, from, to, speed, spell, (byte)index), unit.Id, null);
+    }
+
+    /// <summary>
+    /// The dragger half of a DRAG spell (kind 5): the caster travels along the same line and duration as the victims.
+    /// TRIPLE_KICK has no separate dash node, so this is the ForcedMovement that moves the player through its three kicks.
+    /// </summary>
+    public static void DragCaster(World world, Player p, Vector2 to, float speed, short spell, int index, long start, double seconds)
+    {
+        if (p.Map is not { } map || speed <= 0 || seconds <= 0) return;
+        var from = PositionOf(p, start);
+        to = Stopped(world, map, from, to);
+        if (Vector2.DistanceSquared(from, to) < 0.0001f) return;
+        var end = start + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
+        Start(world, p, new ForcedMove(5, start, end, from, to, speed, spell, (byte)index), p.Id, null);
     }
 
     /// <summary>A boss turn: ForcedMovement kind 7 and the mob's new standing/during-move facing.</summary>
