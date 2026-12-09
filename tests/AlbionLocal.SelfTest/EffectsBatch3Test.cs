@@ -25,6 +25,8 @@ public static class EffectsBatch3Test
         ("equipment damage policies: PUNCHCOMBO_EFFECT bypasses armor, SACRIFICE_HEAL pays true self damage despite damage bonuses and heals its ally first", DamagePolicies),
         ("equipment carrier auras: ARCANE_METEOR_EFFECT and DYNAMIC_CURSE_PLATE follow an enemy carrier while preserving the original caster", CarrierAuras),
         ("equipment lifesteal cap: DUALAXE_CRAWLER_LIFESTEAL is limited to 25% maximum health per one-second update interval", LifestealCap),
+        ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
+        ("equipment fixes: BLOODTHIRSTYBLADE and DYNAMIC_CURSE_LEATHER heal by actual player/mob health loss, victim update first", AttributeSteal),
         ("effects batch 3: PANTHER and BEAR send 547/548, a late observer gets the active form, explicit end and timeout; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: bear W blocks its holder during the multispell window, times out to a 7 s cooldown, and carries W2's recast back to W", BearMultiCooldown),
         ("effects batch 3: shapeshifter Q/W on-hit events add SHAPE_FEROCITY_STACK; the E-slot passive carries the stacks into the transformation health bonus", ShapeshifterFerocity),
@@ -531,6 +533,131 @@ public static class EffectsBatch3Test
         lock (world.Sync) Passives.OnHit(me, me.Health.Max * 10, HitOrigin.MeleeAutoAttack, world.GameNow);
         var next = me.Health.At(world.GameNow) - before;
         Check(next > 0 && Math.Abs(next - cap) <= 1, $"the next interval starts a fresh window and heals {next:0.#}");
+    }
+
+    private static void EnigmaBlinkUnlock()
+    {
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, peer, me) = arena.Join("Enigma", new InventoryItem("T4_MAIN_SWORD"));
+            var map = world.Maps.Find("0204")!;
+            var blade = T("ENIGMA_BLADE");
+            var blink = T("ENIGMA_BLADE_BLINK");
+            var unlock = T("ENIGMA_BLADE_BLINK_UNLOCK");
+            var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+            var aim = arena.Stand + new Vector2(8, 0);
+            var health = ghoul.Health.At(world.GameNow);
+            var mark = peer.Events.Count;
+            lock (world.Sync)
+                SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blade, 1, 100, null, aim, world.GameNow), blade);
+            var events = Since(peer, mark);
+            var multi = me.Combat.Multi.Values.SingleOrDefault(m => m.Spell == blink && m.Holder == unlock);
+            Check(multi is not null && ghoul.Health.At(world.GameNow) < health
+                  && events.Any(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell && L(e.P, 0) == unlock.Id),
+                $"ENIGMA_BLADE_EFFECT's direct hit runs its onSuccessfullHit event and replaces mainhand2 with ENIGMA_BLADE_BLINK "
+                + $"(multi {multi?.Spell.Name ?? "none"}, hp {health:0.#} -> {ghoul.Health.At(world.GameNow):0.#}, "
+                + $"{Show(events.Where(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell))})");
+
+            PendingCast? second;
+            CastRefusal why;
+            lock (world.Sync)
+                (second, why) = SpellCasts.Check(me, new int[14], 1, blink.Id, 0, me.PositionAt(DateTime.UtcNow) + new Vector2(5, 0),
+                    2, world.GameNow);
+            if (second is null) throw new Exception($"the unlocked ENIGMA_BLADE_BLINK was refused: {why}");
+            var start = me.PositionAt(DateTime.UtcNow);
+            lock (world.Sync) SpellCasts.Start(me, second);
+            arena.Run(0.1);
+            Check(Vector2.Distance(me.PositionAt(DateTime.UtcNow), start) > 4 && !me.Combat.Multi.ContainsKey(1),
+                "casting ENIGMA_BLADE_BLINK teleports the caster and closes its one-cast multispell window");
+        }
+
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, peer, me) = arena.Join("EnigmaMiss", new InventoryItem("T4_MAIN_SWORD"));
+            var map = world.Maps.Find("0204")!;
+            var blade = T("ENIGMA_BLADE");
+            var mark = peer.Events.Count;
+            lock (world.Sync)
+                SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blade, 1, 100, null, arena.Stand + new Vector2(8, 0), world.GameNow), blade);
+            Check(me.Combat.Multi.Count == 0
+                  && !Since(peer, mark).Any(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell),
+                "an ENIGMA_BLADE area that hits no unit does not unlock the second segment");
+        }
+    }
+
+    private static void AttributeSteal()
+    {
+        var config = new ServerConfig { JoinByCharacterId = true, PvpMode = PvpMode.Official };
+        using var arena = new Arena(config: config, pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false));
+        var world = arena.World;
+        arena.Setup = c => c.Flag = Pvp.Red;
+        var (_, _, me) = arena.Join("Stealer", new InventoryItem("T4_MAIN_SWORD"));
+        arena.Setup = c =>
+        {
+            c.Flag = Pvp.Red;
+            c.Equipment[3] = new InventoryItem("T4_ARMOR_LEATHER_SET1");
+        };
+        var (_, victimPeer, victim) = arena.Join("LeatherTarget", new InventoryItem("T4_MAIN_SWORD"));
+        arena.Setup = null;
+        var map = world.Maps.Find("0204")!;
+        var blood = T("BLOODTHIRSTYBLADE_EFFECT");
+
+        lock (world.Sync)
+        {
+            me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+            victim.Health.Set(victim.Health.Max * 0.8f, world.GameNow);
+        }
+        var casterBefore = me.Health.At(world.GameNow);
+        var victimBefore = victim.Health.At(world.GameNow);
+        var mark = victimPeer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blood, 1, 100, victim, victim.PositionAt(DateTime.UtcNow), world.GameNow), blood);
+        var events = Since(victimPeer, mark);
+        var victimHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == victim.Id && F(e.P, 2) < 0);
+        var casterHeal = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == me.Id && F(e.P, 2) > 0);
+        var victimLost = victimBefore - victim.Health.At(world.GameNow);
+        var casterGained = me.Health.At(world.GameNow) - casterBefore;
+        Check(victimLost > 0 && Math.Abs(casterGained - victimLost) <= 1 && victimHit >= 0 && casterHeal > victimHit,
+              $"BLOODTHIRSTYBLADE on a player steals the actual PvP loss ({victimLost:0.#} -> {casterGained:0.#}), victim HealthUpdate first");
+
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+        lock (world.Sync) me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+        casterBefore = me.Health.At(world.GameNow);
+        var mobBefore = ghoul.Health.At(world.GameNow);
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blood, 2, 100, ghoul, ghoul.Position, world.GameNow), blood);
+        var mobLost = mobBefore - ghoul.Health.At(world.GameNow);
+        casterGained = me.Health.At(world.GameNow) - casterBefore;
+        Check(mobLost > 0 && Math.Abs(casterGained - mobLost) <= 1,
+              $"BLOODTHIRSTYBLADE on a mob steals its resisted health loss ({mobLost:0.#} -> {casterGained:0.#})");
+
+        var curse = T("DYNAMIC_CURSE");
+        var leather = T("DYNAMIC_CURSE_LEATHER_EFFECT");
+        lock (world.Sync)
+        {
+            me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+            victim.Health.Set(victim.Health.Max * 0.8f, world.GameNow);
+        }
+        mark = victimPeer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, curse, 3, 100, victim, victim.PositionAt(DateTime.UtcNow), world.GameNow), curse);
+        arena.Run(0.25);
+        var leatherActive = victim.Effects.Find(leather.Id, me.Id) is not null;
+        arena.Run(1.9);
+        events = Since(victimPeer, mark);
+        var dotLoss = -events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == victim.Id
+            && L(e.P, 6) == me.Id && L(e.P, 7) == leather.Id && F(e.P, 2) < 0).Sum(e => (double)F(e.P, 2));
+        var updates = events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 6) == me.Id && L(e.P, 7) == leather.Id).ToList();
+        var pairs = new List<(double Loss, double Heal)>();
+        for (var i = 0; i + 1 < updates.Count; i++)
+            if (F(updates[i].P, 2) < 0 && L(updates[i + 1].P, 0) == me.Id && F(updates[i + 1].P, 2) > 0)
+                pairs.Add((-(double)F(updates[i].P, 2), (double)F(updates[i + 1].P, 2)));
+        Check(leatherActive && dotLoss > 0 && dotLoss / 4 < 40 && pairs.Count >= 4
+              && pairs.All(p => Math.Abs(p.Loss - p.Heal) <= 0.01),
+              $"DYNAMIC_CURSE_LEATHER selects the leather DoT and steals each tick's mitigated loss ({dotLoss:0.#} total, raw 40/tick; "
+              + $"{Show(events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 7) == leather.Id))})");
     }
 
     private static void FormsSlotsCleanse()
