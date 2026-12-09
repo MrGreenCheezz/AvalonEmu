@@ -46,6 +46,7 @@ internal sealed class TemplateLayout
         "orb", // stageP league-pvp: an arena's orb ("runestone") tile with its orbtypes.xml type (SPEC §3.2)
         "spellzone", // a ground emblem's zone spell (the Roads' and the cities' speed buffs, Systems/SpellZones)
         "helldungeonupwardexit", "helldungeondownwardexit", "helldungeosoulexit", "resurrectionshrine", "helldungeonsoulshrine", // stageR abyss: an Abyssal Depths floor's exits and shrines
+        "dragonarearunestone", // Dragon Area: the Spirit Essence statue's caged-object component
     };
 
     public required string Reference { get; init; }

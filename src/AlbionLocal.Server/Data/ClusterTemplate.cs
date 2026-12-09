@@ -127,6 +127,9 @@ public sealed class ClusterTemplate
     /// </summary>
     public IReadOnlyList<DragonKeyPedestalSpawn> DragonKeyPedestals { get; init; } = [];
 
+    /// <summary>Dragon Area Spirit Essence statues placed by template components or resource prefabs.</summary>
+    public IReadOnlyList<DragonRunestoneSpawn> DragonRunestones { get; init; } = [];
+
     /// <summary>StageH bosses (SPEC §4.4): the localquestarea tiles of the active layers (the rolled camps), each bound to its localquests.xml quest.</summary>
     public IReadOnlyList<LocalQuestAreaSpawn> LocalQuestAreas { get; init; } = [];
 
@@ -537,6 +540,7 @@ public sealed class ClusterTemplate
         public readonly List<DungeonExitMarker> DungeonMarkers = [];
         public List<LootChestSpawn> ChestPoints = [];
         public readonly List<DragonKeyPedestalSpawn> KeyPedestals = [];
+        public readonly List<DragonRunestoneSpawn> Runestones = [];
         public List<LocalQuestAreaSpawn> QuestAreas = [];
         public List<LocalQuestMissionSpawn> QuestMissions = [];
         public readonly List<LocalQuestRewardSpawn> QuestRewards = [];
@@ -861,6 +865,13 @@ public sealed class ClusterTemplate
                     case "orb":
                         Orbs.Add(new OrbSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, OrbType = A("type") ?? "" });
                         break;
+                    case "dragonarearunestone":
+                        Runestones.Add(new DragonRunestoneSpawn
+                        {
+                            Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c,
+                            InfoName = A("infouniqueid") ?? CagedObjectData.RunestoneName,
+                        });
+                        break;
                     case "arearestrictionsettings":
                         var (acx, acz) = TileMath.V2((string?)c.Attribute("center")) is { } ac ? (ac.X, ac.Y) : ((float)t.X, (float)t.Z);
                         var (ax, _, az) = place.Apply(acx, t.Y, acz);
@@ -1066,7 +1077,7 @@ public sealed class ClusterTemplate
                 PortalEntrances = PortalEntrances, PortalExits = PortalExits,
                 ExpeditionAgents = Agents, LocationMarkers = Markers, TutorialBlockers = TutorialBlockers, Harvestables = Harvestables, MobSpawnPoints = Mobs, ResourceNodes = Nodes,
                 RealEstates = Estates, FishingZones = Fishing, RespawnPoints = Respawns, Resources = resources, DungeonMarkers = DungeonMarkers, LootChests = ChestPoints,
-                DragonKeyPedestals = KeyPedestals,
+                DragonKeyPedestals = KeyPedestals, DragonRunestones = [.. Runestones, .. resources?.DragonRunestones ?? []],
                 LocalQuestAreas = QuestAreas, LocalQuestMissions = QuestMissions, LocalQuestRewardSpawns = QuestRewards,
                 PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
                 InvaderSpawns = InvaderSpawns, HellgateShrines = HellgateShrines, BuffShrines = BuffShrines, HellgateMarkers = HellgateMarkers,
@@ -1158,7 +1169,18 @@ public sealed class ClusterTemplate
         var tiles = store.Tiles;
         var placements = new List<PlacedPrefab>();
         var harvestables = new List<HarvestableSpawn>();
+        var runestones = new List<DragonRunestoneSpawn>();
         XElement? HarvestableOf(string tile) => tiles.Components(tile).FirstOrDefault(c => c.Name.LocalName == "harvestable");
+        XElement? RunestoneOf(string tile) => tiles.Components(tile).FirstOrDefault(c => c.Name.LocalName == "dragonarearunestone");
+        void Runestone(XElement c, string tile, float x, float z, float height, double direction, PlacedPrefab prefab)
+        {
+            runestones.Add(new DragonRunestoneSpawn
+            {
+                Key = new SpawnKey(info.Id, "resourcerunestones", runestones.Count), Tile = tile,
+                Position = new Vector2(x, z), Height = height, Direction = (float)direction, Component = c, Prefab = prefab,
+                InfoName = (string?)c.Attribute("infouniqueid") ?? CagedObjectData.RunestoneName,
+            });
+        }
         void Candidate(XElement c, string tile, float x, float z, float height, double direction, PlacedPrefab prefab)
         {
             var type = store.Harvestables.Find((string?)c.Attribute("type") ?? "");
@@ -1207,6 +1229,7 @@ public sealed class ClusterTemplate
                     var placed = new PlacedPrefab(prefab, entry.Resource, entry.Tier, entry.NodeType, false, new Vector2(node.X, node.Z), (float)node.Direction, pos, node.Y);
                     placements.Add(placed);
                     if (HarvestableOf(prefab) is { } c) Candidate(c, prefab, pos.X, pos.Y, node.Y, node.Direction, placed);
+                    if (RunestoneOf(prefab) is { } runestone) Runestone(runestone, prefab, pos.X, pos.Y, node.Y, node.Direction, placed);
                     MobPoints(prefab, pos.X, pos.Y, node.Y, node.Direction, pos.X, pos.Y, node.Direction, placed);
                 }
                 else
@@ -1221,12 +1244,18 @@ public sealed class ClusterTemplate
                         var (dx, dz) = TileMath.Rotate(child.X, child.Z, node.Direction);
                         var (cx, cz) = ((float)Math.Round(px + dx, 4), (float)Math.Round(pz + dz, 4));
                         if (HarvestableOf(child.Name) is { } c) Candidate(c, child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), placed);
+                        if (RunestoneOf(child.Name) is { } runestone)
+                            Runestone(runestone, child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), placed);
                         MobPoints(child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), px, pz, node.Direction, placed);
                     }
                 }
             }
         }
-        return layoutOf with { Counts = counts, Placements = placements, Harvestables = harvestables, MobSpawnPoints = mobPoints, DungeonMarkers = markers };
+        return layoutOf with
+        {
+            Counts = counts, Placements = placements, Harvestables = harvestables, DragonRunestones = runestones,
+            MobSpawnPoints = mobPoints, DungeonMarkers = markers,
+        };
     }
 }
 
@@ -1713,6 +1742,13 @@ public sealed record LootChestSpawn : ClusterObject
 
 /// <summary>A resolved dragon-area key pedestal marker in world coordinates.</summary>
 public sealed record DragonKeyPedestalSpawn(Vector2 Position, float Height, float Direction);
+
+/// <summary>A Spirit Essence statue placed by a template or resource prefab.</summary>
+public sealed record DragonRunestoneSpawn : ClusterObject
+{
+    public string InfoName { get; init; } = CagedObjectData.RunestoneName;
+    public PlacedPrefab? Prefab { get; init; }
+}
 
 /// <summary>
 /// A tile with a localquestarea component (stageH bosses SPEC §4.4): the circle of radius <see cref="Radius"/> around its position in

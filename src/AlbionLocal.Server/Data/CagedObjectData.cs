@@ -10,10 +10,12 @@ namespace AlbionLocal.Server.Data;
 /// </summary>
 public sealed class CagedObjectData
 {
+    public const string RunestoneName = "DRAGON_AREA_RUNESTONE";
+
     public sealed record Reward(string DangerBonusType, string ObjectiveName);
 
     public sealed record Definition(int Index, string Kind, string Name, string TileRefName, double OpenDurationSeconds,
-        IReadOnlyList<Reward> Rewards);
+        double RewardDragonEnergy, IReadOnlyList<Reward> Rewards);
 
     public sealed record ChallengeObjective(string Name, string PersonalType, double Might, double Favor, double PveKillFame,
         int PveKillFameTier, double MinDivisor, bool UseQuestScalingFactor, IReadOnlyDictionary<string, double> StandingRewards)
@@ -36,6 +38,8 @@ public sealed class CagedObjectData
 
     public Definition? FindCagedWisp(string? faction) =>
         Find("CAGED_WISP_" + (string.IsNullOrWhiteSpace(faction) ? "UNDEAD" : faction.ToUpperInvariant()));
+
+    public Definition? FindDragonRunestone() => Find(RunestoneName);
 
     public ChallengeObjective? ObjectiveFor(Definition definition, string? dangerBonusType) =>
         _objectives.GetValueOrDefault(
@@ -60,7 +64,7 @@ public sealed class CagedObjectData
                 .Where(r => r.ObjectiveName.Length > 0)
                 .ToList();
             definitions[name] = new Definition(current, e.Name.LocalName.ToLowerInvariant(), name,
-                (string?)e.Attribute("tilerefname") ?? "", Number(e, "cageopendurationsec"), rewards);
+                (string?)e.Attribute("tilerefname") ?? "", Number(e, "cageopendurationsec"), Number(e, "rewarddragonenergy"), rewards);
         }
 
         var objectives = new Dictionary<string, ChallengeObjective>(StringComparer.Ordinal);

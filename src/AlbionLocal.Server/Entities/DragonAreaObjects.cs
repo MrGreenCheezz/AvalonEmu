@@ -104,6 +104,40 @@ public sealed class DragonAreaExit(long id, CriticalMember spawn, string target)
     }
 }
 
+/// <summary>
+/// A Dragon Area Spirit Essence statue (NewCagedObject 532, client class cor): the
+/// <c>DRAGON_KPR_FANATICS_RUNESTONE</c> object. Interaction is SimpleAction 13 for the
+/// definition's <c>cageopendurationsec</c>; success changes its state to Open and awards
+/// the definition's Dragon energy.
+/// </summary>
+public sealed class DragonAreaRunestone(long id, DragonRunestoneSpawn spawn, CagedObjectData.Definition definition, byte state)
+    : WorldObject(id, spawn)
+{
+    public CagedObjectData.Definition Definition { get; } = definition;
+
+    /// <summary>CagedObjectState: Protected 0, Closed 1, Open 2.</summary>
+    public byte State { get; set; } = state;
+
+    public override string Kind => "dragon runestone";
+    public override string TypeName => Definition.Name;
+    public override bool LeaveOnRange => false;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return new NewCagedObjectEvent
+        {
+            eep = Id,                  // [0]
+            eeq = Definition.Index,    // [1]
+            eer = Position,            // [2]
+            ees = Direction,           // [3]
+            eet = Definition.Name,     // [4]
+            eeu = State,               // [5]
+        };
+    }
+
+    public CagedObjectStateUpdatedEvent BuildState() => new() { ddn = Id, eeo = State };
+}
+
 /// <summary>TeleporterState: Active, Inactive, Broken.</summary>
 public enum DragonAreaTeleporterState : byte
 {

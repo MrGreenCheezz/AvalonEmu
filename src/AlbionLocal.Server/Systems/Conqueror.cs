@@ -57,8 +57,11 @@ public static class Conqueror
     /// <summary>A might objective of the client data done by <paramref name="p"/> (a corrupted dungeon's mightreward): its might.</summary>
     public static void OnObjective(Player p, string? objective)
     {
-        if (objective is null || !Rules(p.World).Objectives.TryGetValue(objective, out var o) || o.Might <= 0) return;
-        Add(p, o.Type, Rules(p.World).Personal.GetValueOrDefault(objective), o.Might * 10000);
+        if (objective is null || !Rules(p.World).Objectives.TryGetValue(objective, out var o)) return;
+        if (Rules(p.World).Standing.GetValueOrDefault(objective) is { } standings)
+            foreach (var (type, points) in standings)
+                if (points > 0) StandingAwards.Award(p, type, (long)Math.Round(points, MidpointRounding.AwayFromZero));
+        if (o.Might > 0) Add(p, o.Type, Rules(p.World).Personal.GetValueOrDefault(objective), o.Might * 10000);
     }
 
     /// <summary>

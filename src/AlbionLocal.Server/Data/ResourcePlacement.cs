@@ -252,6 +252,9 @@ public sealed record ResourceLayout
     /// <summary>The live resource nodes: each placed tile or compound child with a harvestable component, in placement order.</summary>
     public IReadOnlyList<HarvestableSpawn> Harvestables { get; init; } = [];
 
+    /// <summary>The Dragon Area Spirit Essence statues among the placed resource prefabs.</summary>
+    public IReadOnlyList<DragonRunestoneSpawn> DragonRunestones { get; init; } = [];
+
     /// <summary>The placements of the MOBCAMP and ROAMINGMOB entries: the mob camps and roaming mobs of the layout.</summary>
     public IEnumerable<PlacedPrefab> SpawnPoints => Placements.Where(p => p.Resource is "MOBCAMP" or "ROAMINGMOB");
 
