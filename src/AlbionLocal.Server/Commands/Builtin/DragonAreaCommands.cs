@@ -46,4 +46,20 @@ public static class DragonAreaCommands
             ?? throw new CommandError("DRAGON_AREA_ISLAND_KEY data is unavailable");
         ctx.Reply($"{drop} spawned");
     }
+
+    /// <summary>.dragon runestone: moves the GM to the nearest Spirit Essence statue in the current Ancient Lands instance.</summary>
+    [Command("dragon runestone", Level = AccountLevel.GameMaster, Help = "moves you to the nearest Spirit Essence statue")]
+    public static void Runestone(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        if (player.Map is not { } map || ctx.World.DragonAreas.Find(map.Cluster) is null)
+            throw new CommandError("you are in no Ancient Lands instance");
+        var statues = map.Objects.Values.OfType<AlbionLocal.Server.Entities.DragonAreaRunestone>().ToList();
+        var statue = statues
+            .MinBy(r => System.Numerics.Vector2.Distance(r.Position, player.PositionAt(DateTime.UtcNow)))
+            ?? throw new CommandError("no Spirit Essence statue is placed");
+        player.Teleport(statue.Position, statue.Direction, DateTime.UtcNow);
+        ctx.Reply($"moved to Spirit Essence #{statue.Id} at ({statue.Position.X:0.##}, {statue.Position.Y:0.##}), "
+                  + $"state {statue.State}; {statues.Count} statue(s) in this instance");
+    }
 }

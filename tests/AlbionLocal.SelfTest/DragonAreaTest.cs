@@ -100,6 +100,14 @@ public static class DragonAreaTest
               $"its cluster: {exits.Count} dragonareareexit members, {teleporters.Sum(g => g.Count())} teleporter nodes on {teleporters.Count} two-ended connections, "
               + $"{template.MobSpawnPoints.Count} mob spawn points, {template.DragonKeyPedestals.Count} key pedestal markers, "
               + $"problems: {string.Join("; ", template.Problems.Take(2))}");
+        var runestoneGuards = template.Resources?.MobSpawnPoints
+            .Count(p => p.Prefab?.Name.StartsWith("_DRAGON_RUNESTONE", StringComparison.Ordinal) == true);
+        Check(template.Resources is { Invalid: null } && template.DragonRunestones.Count == 69
+              && template.DragonRunestones.All(r => r.InfoName == CagedObjectData.RunestoneName
+                  && r.Prefab?.Name.StartsWith("_DRAGON_RUNESTONE", StringComparison.Ordinal) == true)
+              && runestoneGuards == 138,
+              $"the layout's ROAMINGMOB placement puts {template.DragonRunestones.Count} Spirit Essence statues on the " +
+              $"_DRAGON_RUNESTONE_01..03 prefabs, with {runestoneGuards} authored Keeper guard spawn points");
         var altars = template.Buildings.Where(b => b.Template.Name == "DRAGON_REWARD_SHRINE").ToList();
         Check(altars.Count == 12 && altars.All(b => b.Template.IsShop
                   && b.Template.CraftItems.Contains("QUESTITEM_STANDING_DRAGONS", StringComparer.OrdinalIgnoreCase)
@@ -154,6 +162,7 @@ public static class DragonAreaTest
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
         var chests = inside.Objects.Values.OfType<LootChest>().ToList();
         var teleporters = inside.Objects.Values.OfType<DragonAreaTeleporterNode>().ToList();
+        var runestones = inside.Objects.Values.OfType<DragonAreaRunestone>().ToList();
         var teleporterEvents = Of(peer2, EventCodes.NewTeleporterNode);
         var joinedInfo = Of(peer2, EventCodes.DragonAreaPlayerJoinedInfo).LastOrDefault();
         var localQuestInfos = Of(peer2, EventCodes.LocalQuestInfos).LastOrDefault();
@@ -198,9 +207,21 @@ public static class DragonAreaTest
         Check(reward?.LockState == RandomDungeons.BossLocked && instance.QuestExits.Count > 0
               && instance.QuestExits.All(e => e.State == DragonAreaExitState.Inactive),
               "the reward stays boss-locked and every main-quest exit starts inactive");
-        Check(teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] { Length: 60 }
-              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] { Length: 60 } states && states.All(s => s == 1),
-              "the initial 679 table contains all 60 inactive connections");
+        var initialPlayerAt = s2.Player.PositionAt(DateTime.UtcNow);
+        var initialGroup = teleporters.MinBy(n => Vector2.Distance(n.KeyInteractionPosition, initialPlayerAt))!.GroupId;
+        var initialConnectionIds = teleporters.Where(n => n.GroupId == initialGroup)
+            .Select(n => n.ConnectionId).Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        Check(teleporterState?.Parameters.GetValueOrDefault((byte)0) is string[] initialIds
+              && initialIds.SequenceEqual(initialConnectionIds)
+              && teleporterState.Parameters.GetValueOrDefault((byte)1) is byte[] initialStates
+              && initialStates.Length == initialIds.Length && initialStates.All(s => s == 1),
+              $"the initial 679 table contains only {initialGroup}'s {initialConnectionIds.Length} inactive connections");
+        Check(runestones.Count == 69 && runestones.All(r => r.State is 0 or 1),
+              $"the instance contains {runestones.Count} Spirit Essence statues, Closed or Protected before use");
+        var runestoneCreate = runestones[0].BuildCreate(s2.Player).OfType<NewCagedObjectEvent>().Single();
+        Check(runestoneCreate.eet == runestones[0].Definition.Name
+              && runestoneCreate.eet == "DRAGON_AREA_RUNESTONE",
+              $"532 carries the caged-object unique name {runestoneCreate.eet}");
         Check(joinedInfo is { } ji && Convert.ToByte(ji.Parameters.GetValueOrDefault((byte)0)) == (byte)DragonAreaMainQuestState.Started
               && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)2)) == 4
               && Convert.ToInt32(ji.Parameters.GetValueOrDefault((byte)3)) == 0,
@@ -280,6 +301,53 @@ public static class DragonAreaTest
               && Convert.ToBoolean(carrying.Parameters.GetValueOrDefault((byte)3)),
               "the picked-up island key sends CarriedObjectUpdate (488 active), so the client can place it on a pedestal");
 
+        var runestone = runestones[0];
+        var runestoneGuards = inside.Objects.Values.OfType<Mob>()
+            .Where(m => !m.Dead && !m.Removed && Vector2.Distance(m.Position, runestone.Position) <= DragonAreas.RunestoneGuardRadius)
+            .ToList();
+        MistsTest.Move(world, s2, runestone.Position);
+        MistsTest.Tick(world, clock, 0.1);
+        Check(Of(peer2, EventCodes.NewCagedObject).Any(e =>
+                  Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == runestone.Id
+                  && Convert.ToString(e.Parameters.GetValueOrDefault((byte)4)) == "DRAGON_AREA_RUNESTONE"),
+              "walking to a generated Spirit Essence statue sends its 532 NewCagedObject to the client");
+        var runestoneStartResponse = peer2.Responses.Count;
+        var runestoneEvents = Of(peer2, EventCodes.DoSimpleActionStart).Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
+        {
+            wf = world.GameNow, jt = 21, ju = DragonAreas.RunestoneAction, jv = runestone.Id, jw = false,
+            jx = runestone.Position,
+        }, 21), encrypted: false);
+        Check(runestoneGuards.Count > 0 && runestone.State == 0
+              && peer2.Responses.ElementAtOrDefault(runestoneStartResponse) is { ReturnCode: not 0 }
+              && Of(peer2, EventCodes.DoSimpleActionStart).Count == runestoneEvents,
+              $"guarded Spirit Essence stays Protected and cannot start its action ({runestoneGuards.Count} guard(s))");
+        lock (world.Sync)
+            foreach (var guard in runestoneGuards) SpawnManager.Despawn(guard, world, respawn: false);
+        MistsTest.Tick(world, clock, 0.1);
+        Check(runestone.State == 1, "clearing the authored Keeper camp changes Spirit Essence from Protected to Closed");
+        var runestoneEnergy = instance.Energy.GetValueOrDefault(hero.Id);
+        var runestoneFinishMark = Of(peer2, EventCodes.DoSimpleActionFinished).Count;
+        runestoneStartResponse = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DoSimpleActionStartRequest
+        {
+            wf = world.GameNow, jt = 22, ju = DragonAreas.RunestoneAction, jv = runestone.Id, jw = false,
+            jx = runestone.Position,
+        }, 22), encrypted: false);
+        var runestoneStart = Of(peer2, EventCodes.DoSimpleActionStart).LastOrDefault();
+        MistsTest.Tick(world, clock, runestone.Definition.OpenDurationSeconds + 0.1);
+        var runestoneFinished = Of(peer2, EventCodes.DoSimpleActionFinished).Skip(runestoneFinishMark).FirstOrDefault();
+        Check(peer2.Responses.ElementAtOrDefault(runestoneStartResponse) is { ReturnCode: 0 }
+              && runestoneStart is not null
+              && Convert.ToInt32(runestoneStart.Parameters.GetValueOrDefault((byte)3)) == DragonAreas.RunestoneAction
+              && Convert.ToInt64(runestoneStart.Parameters.GetValueOrDefault((byte)5)) == runestone.Id
+              && runestoneFinished is not null
+              && Convert.ToInt32(runestoneFinished.Parameters.GetValueOrDefault((byte)1)) == 22
+              && Convert.ToInt64(runestoneFinished.Parameters.GetValueOrDefault((byte)3)) == runestone.Id
+              && runestone.State == 2
+              && instance.Energy.GetValueOrDefault(hero.Id) > runestoneEnergy,
+              "an unguarded Spirit Essence channels action 13, finishes after cageopendurationsec, opens, and grants Dragon energy");
+
         var source = teleporters[0];
         var destination = teleporters.Single(n => n != source && n.ConnectionId == source.ConnectionId);
         var witness = StarterKit.Default.NewCharacter("W" + Guid.NewGuid().ToString("N")[..10]);
@@ -297,7 +365,7 @@ public static class DragonAreaTest
                   Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == id))
               && otherIslandIds.SetEquals(Of(witnessPeer, EventCodes.NewTeleporterNode)
                   .Select(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0))).Where(otherIslandIds.Contains)),
-              $"crossing from {source.GroupId} to {otherIsland.GroupId} leaves the old island's pedestals and registers the new ones");
+              $"crossing from {source.GroupId} to {otherIsland.GroupId} replaces only the island's pedestal labels");
         MistsTest.Move(world, witnessSession, source.KeyInteractionPosition);
         MistsTest.Tick(world, clock, 0.11);
         MistsTest.Move(world, s2, source.KeyInteractionPosition);
@@ -319,22 +387,19 @@ public static class DragonAreaTest
         var sourceCreationsBeforePlacement = Of(peer2, EventCodes.NewTeleporterNode)
             .Count(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
         lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = source.Id }, 5), encrypted: false);
-        MistsTest.Tick(world, clock, 0.11);
         var deliveryStart = peer2.Responses.ElementAtOrDefault(deliveryResponse);
-        Check(deliveryStart is { ReturnCode: 0 }
-              && Of(peer2, EventCodes.DeliverCarriableObjectStart).Count == placeStartsBefore
-              && Of(peer2, EventCodes.ReceiveCarriableObjectStart).Count == receiveStartsBefore,
-              "the placement response settles without painting and then cancelling a one-frame action bar");
-        var duplicateDeliveryResponse = peer2.Responses.Count;
-        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = source.Id }, 5), encrypted: false);
-        Check(peer2.Responses.ElementAtOrDefault(duplicateDeliveryResponse) is { ReturnCode: 0 },
-              "the duplicate native placement request is accepted idempotently");
-        MistsTest.Tick(world, clock, 0.11);
-        MistsTest.Tick(world, clock, 0.11);
         var placeStarts = Of(peer2, EventCodes.DeliverCarriableObjectStart).Skip(placeStartsBefore).ToList();
         var placeStart = placeStarts.SingleOrDefault();
         var receiveStart = Of(peer2, EventCodes.ReceiveCarriableObjectStart).LastOrDefault(e =>
             Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
+        Check(deliveryStart is { ReturnCode: 0 } && placeStart is not null
+              && Of(peer2, EventCodes.ReceiveCarriableObjectStart).Count == receiveStartsBefore + 1,
+              "the native placement state is established before its success response");
+        var duplicateDeliveryResponse = peer2.Responses.Count;
+        lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { jn = source.Id }, 5), encrypted: false);
+        Check(peer2.Responses.ElementAtOrDefault(duplicateDeliveryResponse) is { ReturnCode: 0 },
+              "the duplicate native placement request is accepted idempotently");
+        MistsTest.Tick(world, clock, DragonAreas.KeySimpleStartDelay.TotalSeconds + 0.01);
         Check(deliveryStart is { ReturnCode: 0 } && placeStarts.Count == 1 && placeStart is not null
               && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)3)) == source.Id
               && Convert.ToInt64(placeStart.Parameters.GetValueOrDefault((byte)2))
@@ -346,15 +411,22 @@ public static class DragonAreaTest
               + $"expected {SpellCasts.Seconds(keyDrop.Type.DeliverSeconds)})");
         Check(deliveryStart is not null && placeStart is not null
               && peer2.Sequence.FindIndex(item => ReferenceEquals(item, deliveryStart))
-                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, placeStart)),
-              "the placement response reaches the client before the start events that establish the action bar");
+                 > peer2.Sequence.FindIndex(item => ReferenceEquals(item, placeStart)),
+              "the placement start event reaches the client before its success response");
         Check(Of(peer2, EventCodes.DeliverCarriableObjectReset).Count == placeResetsBefore
               && receiveStart is not null
               && peer2.Sequence.FindIndex(item => ReferenceEquals(item, placeStart))
                  < peer2.Sequence.FindIndex(item => ReferenceEquals(item, receiveStart)),
               "placement starts the authoritative player channel without a Reset that would clear its predicted state");
-        Check(Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBeforePlacement,
-              "placement uses the native ActionState 39 carriable bar without an additional SimpleAction 12");
+        var placementSimple = Of(peer2, EventCodes.DoSimpleActionStart)
+            .Skip(simpleStartsBeforePlacement).LastOrDefault();
+        Check(Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBeforePlacement + 1
+              && placementSimple is not null
+              && Convert.ToInt32(placementSimple.Parameters.GetValueOrDefault((byte)3)) == 12
+              && Convert.ToInt64(placementSimple.Parameters.GetValueOrDefault((byte)5)) == source.Id
+              && peer2.Sequence.FindIndex(item => ReferenceEquals(item, deliveryStart))
+                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, placementSimple)),
+              "placement adds its SimpleAction 12 bar after the native response and ActionState 39");
         var placementFrom = s2.Player.PositionAt(DateTime.UtcNow);
         var movementCancelBefore = Of(peer2, EventCodes.DeliverCarriableObjectCancel).Count;
         MistsTest.Move(world, s2, placementFrom + new Vector2(2, 0));
@@ -386,7 +458,7 @@ public static class DragonAreaTest
         var destinationNodeChanged = Of(peer2, EventCodes.TeleporterNodeStateChanged)
             .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == destination.Id);
         Check(destinationNodeChanged is null && !s2.Player.Visibility.Knows(destination),
-              "the paired endpoint on another island is not updated until that island's nodes are registered");
+              "the paired endpoint on another island is not registered as a map label");
         var witnessNode = Of(witnessPeer, EventCodes.TeleporterNodeStateChanged)
             .LastOrDefault(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id);
         var witnessConnection = Of(witnessPeer, EventCodes.TeleporterConnectionStateChanged)
@@ -395,8 +467,8 @@ public static class DragonAreaTest
               && witnessConnection is { } shared && Convert.ToInt32(shared.Parameters.GetValueOrDefault((byte)1)) == 0
               && Convert.ToInt64(shared.Parameters.GetValueOrDefault((byte)2)) == instance.TeleporterStateChangedAt[source.ConnectionId],
               "activation and its transition timestamp are shared with every player on the map");
-        Check(Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count == fullUpdatesBeforePlacement,
-              "activation updates the existing route with 680 and does not replay the full 679 discovery table");
+        Check(Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count == fullUpdatesBeforePlacement + 1,
+              "activation reasserts 679 before 680 so a late-loaded scene can create and highlight the route");
         var activationStateAt = peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionStateChanged
             && Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId);
         var deliveryFinishedAt = peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.DeliverCarriableObjectFinished);
@@ -443,20 +515,16 @@ public static class DragonAreaTest
         var fullUpdatesBeforeRetrieval = Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count;
         var simpleStartsBeforeRetrieval = Of(peer2, EventCodes.DoSimpleActionStart).Count;
         lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 9), encrypted: false);
-        MistsTest.Tick(world, clock, 0.11);
         var retrievalStart = peer2.Responses.ElementAtOrDefault(retrievalResponse);
-        Check(retrievalStart is { ReturnCode: 0 }
-              && Of(peer2, EventCodes.RetrieveCarriableObjectStart).Count == retrieveStartsBefore
-              && Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBeforeRetrieval,
-              "the retrieval response settles without painting and then cancelling a one-frame action bar");
+        var retrieveStarts = Of(peer2, EventCodes.RetrieveCarriableObjectStart).Skip(retrieveStartsBefore).ToList();
+        var retrieving = retrieveStarts.SingleOrDefault();
+        Check(retrievalStart is { ReturnCode: 0 } && retrieving is not null,
+              "the native retrieval state is established before its success response");
         var duplicateRetrievalResponse = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 9), encrypted: false);
         Check(peer2.Responses.ElementAtOrDefault(duplicateRetrievalResponse) is { ReturnCode: 0 },
               "the duplicate native retrieval request is accepted idempotently");
-        MistsTest.Tick(world, clock, 0.11);
-        MistsTest.Tick(world, clock, 0.11);
-        var retrieveStarts = Of(peer2, EventCodes.RetrieveCarriableObjectStart).Skip(retrieveStartsBefore).ToList();
-        var retrieving = retrieveStarts.SingleOrDefault();
+        MistsTest.Tick(world, clock, DragonAreas.KeySimpleStartDelay.TotalSeconds + 0.01);
         Check(retrievalStart is { ReturnCode: 0 } && retrieveStarts.Count == 1 && retrieving is not null
               && Convert.ToInt64(retrieving.Parameters.GetValueOrDefault((byte)3)) == source.Id
               && Convert.ToInt32(retrieving.Parameters.GetValueOrDefault((byte)4)) == keyDrop.Type.Index
@@ -466,12 +534,19 @@ public static class DragonAreaTest
               "retrieving from the source pedestal starts exactly one timed RetrieveCarriableObjectStart action bar");
         Check(retrievalStart is not null && retrieving is not null
               && peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrievalStart))
-                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrieving)),
-              "the retrieval response reaches the client before the start events that establish the action bar");
+                 > peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrieving)),
+              "the retrieval start event reaches the client before its success response");
         Check(Of(peer2, EventCodes.RetrieveCarriableObjectReset).Count == retrieveResetBefore,
               "retrieval starts without a Reset that would clear its predicted action state");
-        Check(Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBeforeRetrieval,
-              "retrieval uses the native ActionState 44 carriable bar without an additional SimpleAction 12");
+        var retrievalSimple = Of(peer2, EventCodes.DoSimpleActionStart)
+            .Skip(simpleStartsBeforeRetrieval).LastOrDefault();
+        Check(Of(peer2, EventCodes.DoSimpleActionStart).Count == simpleStartsBeforeRetrieval + 1
+              && retrievalSimple is not null
+              && Convert.ToInt32(retrievalSimple.Parameters.GetValueOrDefault((byte)3)) == 12
+              && Convert.ToInt64(retrievalSimple.Parameters.GetValueOrDefault((byte)5)) == source.Id
+              && peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrievalStart))
+                 < peer2.Sequence.FindIndex(item => ReferenceEquals(item, retrievalSimple)),
+              "retrieval adds its SimpleAction 12 bar after the native response and ActionState 44");
         Check(Of(peer2, EventCodes.LosingCarriableObjectStart).LastOrDefault(e =>
                   Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == source.Id) is { } losing
               && Convert.ToInt32(losing.Parameters.GetValueOrDefault((byte)2)) == keyDrop.Type.Index
@@ -492,12 +567,10 @@ public static class DragonAreaTest
               && world.Carriables.Of(s2.Player!) is null
               && Of(peer2, EventCodes.RetrieveCarriableObjectCancel).Any(e =>
                   Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) == s2.Player.Id)
-              && Of(peer2, EventCodes.DoSimpleActionCancel).Count == cancelsBefore,
-              "cancelling retrieval leaves the key inserted and the teleporter active");
+              && Of(peer2, EventCodes.DoSimpleActionCancel).Count == cancelsBefore + 1,
+              "cancelling retrieval closes its progress bar and leaves the key inserted");
         var simpleFinishesBeforeRetrieval = Of(peer2, EventCodes.DoSimpleActionFinished).Count;
         lock (world.Sync) s2.OnRequest(Request(new RetrieveCarriableObjectStartRequest { aa8 = source.Id }, 12), encrypted: false);
-        MistsTest.Tick(world, clock, 0.22);
-        MistsTest.Tick(world, clock, 0.11);
         MistsTest.Tick(world, clock, Math.Max(0.1, keyDrop.Type.DeliverSeconds) + 0.1);
         Check(!instance.TeleporterConnections[source.ConnectionId]
               && source.State == DragonAreaTeleporterState.Inactive && source.KeyTypeId == 0
@@ -506,7 +579,7 @@ public static class DragonAreaTest
               && world.Carriables.Of(s2.Player!)?.Type.Name == DragonAreas.IslandKey
               && Of(peer2, EventCodes.RetrieveCarriableObjectFinished).LastOrDefault() is { } retrieved
               && Convert.ToInt32(retrieved.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
-              && Of(peer2, EventCodes.DoSimpleActionFinished).Count == simpleFinishesBeforeRetrieval,
+              && Of(peer2, EventCodes.DoSimpleActionFinished).Count == simpleFinishesBeforeRetrieval + 1,
               "retrieving the key puts it back into the player's hands and closes both endpoints of the connection");
         Check(Of(peer2, EventCodes.CarriedObjectUpdate).LastOrDefault() is { } carriedAgain
               && Convert.ToInt32(carriedAgain.Parameters.GetValueOrDefault((byte)1)) == keyDrop.Type.Index
@@ -530,7 +603,7 @@ public static class DragonAreaTest
                   && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)4)) == 0
                   && Convert.ToByte(e.Parameters.GetValueOrDefault((byte)5)) == 0)
               && !s2.Player.Visibility.Knows(destination),
-              "retrieving the key clears the current pedestal and leaves the other island's hidden node for its own registration ("
+              "retrieving the key clears the visible pedestal while the route table carries both endpoints ("
               + string.Join(", ", Of(peer2, EventCodes.TeleporterNodeStateChanged)
                   .Where(e => Convert.ToInt64(e.Parameters.GetValueOrDefault((byte)0)) is var id && (id == source.Id || id == destination.Id))
                   .TakeLast(6)
@@ -552,8 +625,15 @@ public static class DragonAreaTest
                   Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId) is { } witnessClosed
               && Convert.ToInt32(witnessClosed.Parameters.GetValueOrDefault((byte)1)) == 1,
               "the closed connection is broadcast to every player with its inactive state and transition timestamp");
-        Check(Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count == fullUpdatesBeforeRetrieval,
-              "retrieval closes the existing route with 680 and does not replay the full 679 discovery table");
+        var retrievalRouteTableAt = peer2.Events.FindLastIndex(e =>
+            MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionsFullStateUpdate);
+        Check(Of(peer2, EventCodes.TeleporterConnectionsFullStateUpdate).Count > fullUpdatesBeforeRetrieval
+              && retrievalRouteTableAt >= 0
+              && retrievalRouteTableAt < peer2.Events.FindLastIndex(e =>
+                  MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionStateChanged
+                  && Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId
+                  && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)1)) == 1),
+              "retrieval reasserts the scene-local 679 table before closing the route with 680");
         var retrieveStateAt = peer2.Events.FindLastIndex(e => MistsTest.Code(e) == (int)EventCodes.TeleporterConnectionStateChanged
             && Convert.ToString(e.Parameters.GetValueOrDefault((byte)0)) == source.ConnectionId
             && Convert.ToInt32(e.Parameters.GetValueOrDefault((byte)1)) == 1);

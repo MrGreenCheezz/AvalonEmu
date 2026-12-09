@@ -188,6 +188,7 @@ public static class SpawnManager
         if (map is not null && !mob.Dead) Systems.Combat.EnemyGone(map, mob); // a fighting mob despawned (.mob kill): its players' combat may end
         if (map is not null && !mob.Dead) Systems.Summons.SummonerGone(world, map, mob); // its adds go too (a summoned portal's own adds); a dead one's went at its death
         map?.RemoveObject(mob);
+        if (map is not null) world.DragonAreas.MobRemoved(map, mob);
         if (map is not null && mob.Template.Category is "boss" or "miniboss") world.Dungeons.BossChecks(map); // stageH: a boss chest it guarded unlocks
         if (mob.Slot is not { } slot || slot.Mob != mob) return;
         slot.Mob = null;

@@ -130,7 +130,7 @@ public sealed class DragonAreaRunestone(long id, DragonRunestoneSpawn spawn, Cag
             eeq = Definition.Index,    // [1]
             eer = Position,            // [2]
             ees = Direction,           // [3]
-            eet = Definition.Name,     // [4]
+            eet = Definition.Name,     // [4] the caged-object uniquename
             eeu = State,               // [5]
         };
     }

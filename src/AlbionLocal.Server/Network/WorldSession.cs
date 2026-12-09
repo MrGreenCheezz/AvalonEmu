@@ -36,10 +36,6 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
     /// <summary>An event to this connection's client (the world objects of <see cref="VisibilityTracker"/>).</summary>
     public void Send(AlbionEvent ev) => SendEvent(ev);
 
-    /// <summary>A response whose handler returned null and deliberately kept the request id.</summary>
-    internal void SendDeferred(OperationCodes code, AlbionResponse response, int? requestId, bool encrypted) =>
-        SendResponse(code, response, requestId, encrypted);
-
     /// <summary>
     /// Stage I bots (analysis/work/stageI/bots/SPEC.md §1.2): the session of a bot, on <see cref="BotPeer"/>: no client, no account, no
     /// keepalive, nothing sent. <see cref="AttachBot"/> gives it its player.

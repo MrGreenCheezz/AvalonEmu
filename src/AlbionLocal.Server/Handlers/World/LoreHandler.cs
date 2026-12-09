@@ -40,6 +40,8 @@ public sealed partial class WorldSession
     private AlbionResponse? DoSimpleActionCancel(DoSimpleActionCancelRequest req)
     {
         if (Player is { } player && world.Lore.Cancel(player, req.js)) return new DoSimpleActionCancelResponse { aqz = req.js, Extra = { [0] = req.js } };
+        if (Player is { } key && world.DragonAreas.CancelKeySimpleAction(key, req.js))
+            return new DoSimpleActionCancelResponse { aqz = req.js, Extra = { [0] = req.js } };
         if (Player is { } teleporter && world.DragonAreas.CancelTeleporterUse(teleporter, req.js))
             return new DoSimpleActionCancelResponse { aqz = req.js, Extra = { [0] = req.js } };
         if (Player is { } runestone && world.DragonAreas.CancelRunestone(runestone, req.js))

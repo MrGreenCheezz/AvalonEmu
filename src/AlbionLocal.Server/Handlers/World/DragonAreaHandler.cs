@@ -75,9 +75,9 @@ public sealed partial class WorldSession
     private AlbionResponse? RetrieveCarriableObjectStart(RetrieveCarriableObjectStartRequest req)
     {
         if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
-        if (world.DragonAreas.TryStartKeyRetrieval(player, req.aa8, RequestId, RequestEncrypted, out var why))
+        if (world.DragonAreas.TryStartKeyRetrieval(player, req.aa8, out var why))
         {
-            if (why is null) return null;
+            if (why is null) return new GenericResponse();
             world.DragonAreas.RefuseKeyRetrieval(player);
             Log.Info(Name, $"'{player.Character.Name}' dragon key retrieval #{req.aa8} refused: {why}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };

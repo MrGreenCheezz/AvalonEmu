@@ -487,20 +487,24 @@ public sealed class ClusterTemplate
     /// So a mists zone (type 21 Mists, 23 ResourceMists) gets the resourcedistpresets.xml MISTS / RESOURCE MISTS presets (T5_MI_MIS_WLD_PA, …).
     /// The node order: the client walks the layout's a9r dictionary, the server sorts by slot as for a .cluster file; the slot keys are
     /// instanceslot_00, _01, … in insertion order, so both orders agree [infer: the walk order of the layout path is not decompiled].
-    /// A random dungeon floor (a9p) is left without: resourcedistpresets.xml has no RandomDungeon preset, so the client places
-    /// nothing there either [data]; the same holds for Knightfall Abbey (MistsDungeon), whose placement comes out invalid ("no preset").
-    /// Null without a session (--check-content), as <see cref="Resolve"/>.
+    /// Dragon Area layouts use the same layout-path placement: their medium roaming-mob nodes receive the
+    /// <c>_DRAGON_RUNESTONE_01..03</c> prefabs (the Spirit Essence statue and its camp). A random dungeon floor (a9p) is left
+    /// without: resourcedistpresets.xml has no RandomDungeon preset, so the client places nothing there either [data]; the same
+    /// holds for Knightfall Abbey (MistsDungeon), whose placement comes out invalid ("no preset"). Null without a session
+    /// (--check-content), as <see cref="Resolve"/>.
     /// </summary>
     private static ResourceLayout? LayoutResources(ClusterStore store, A80Layout layout, ClusterInfo info,
         List<(string Slot, TemplateLayout Layout, Placement Place, HashSet<string> Layers)> sources, Action<string> problem)
     {
-        if (layout is not MistsLayout mists || store.Options.Session is not { } session) return null;
+        if (layout is not MistsLayout && layout is not DragonAreaLayout) return null;
+        if (store.Options.Session is not { } session) return null;
         var cni = ClusterNameInfo.Parse(info.File);
         if (cni is null) return new ResourceLayout { Session = session, Invalid = $"the cluster name {info.File} does not parse" }; // a81.p 0x180517EF0: no placement
         try
         {
             var (_, _, pvpRules) = store.Archetypes.Of(info.Type);
-            return Place(store, info, cni, pvpRules, session, sources, problem, mists.Level);
+            var difficulty = layout is MistsLayout mists ? mists.Level : 0;
+            return Place(store, info, cni, pvpRules, session, sources, problem, difficulty);
         }
         catch (Exception e) when (e is InvalidDataException or IOException)
         {
