@@ -35,6 +35,7 @@ public static class MountsTest
         ("mounts: the speed emblems' zone spells: on Caerleon's SPELLZONE_CITY_SPEEDBUFF emblem a player gets its effect each second, 10 m away not", SpeedEmblems),
         ("mounts: a selected skin is sent as ChangeMountSkin after the first Mounted, on a mounted rejoin, and to a new observer", MountSkinRestored),
         ("mounts: a dismounted mount object sends the mount and mount-skin item indices in NewMountObject", MountSkinAfterDismount),
+        ("mounts: moving continuously grants the gallop buff after its move time and standing removes it; mounted Journey Back accepts fixed slot 23 without dismounting", SpeedAndJourneyBack),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -203,8 +204,9 @@ public static class MountsTest
         var objectId = L(o, 0);
 
         // 3. The remount at 1.5 m: Mounted {7, 8} at R + 0.5 s, only 1252, then the Leave of the mount object.
+        // The distance decides: a client that omits the remount hint still gets the quick action.
         mark = peer.Events.Count;
-        Ride(session, me, remount: true);
+        Ride(session, me);
         arena.Run(0.45);
         Check(!Of(peer, mark).Any(e => e.Code == EventCodes.Mounted), "remount: no Mounted before 0.5 s");
         arena.Run(0.1);
@@ -277,6 +279,54 @@ public static class MountsTest
         Check(me.IsMounted && mounted >= 0 && changed > mounted && cooldown > changed
             && newCharacter >= 0 && newMounted > newCharacter && newChanged > newMounted,
             $"mounted rejoin: Mounted, ChangeMountSkin, MountCooldownUpdate; the observer's NewCharacter, Mounted, ChangeMountSkin (got {Show(rejoin)} / {Show(spawn)})");
+    }
+
+    private static void SpeedAndJourneyBack()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = Join(arena, "Gallop");
+        Ride(session, me);
+        arena.Run(3.1);
+        var speed = me.Mount.Speed?.Spell ?? throw new InvalidOperationException("the mounted buff has no speed spell");
+        var mark = peer.Events.Count;
+
+        // Real clients send many short Move samples. Wait past each sample's arrival before ticking so a
+        // target-reached sample cannot be mistaken for stopping.
+        var from = arena.Stand;
+        for (var i = 0; i < 20; i++)
+        {
+            var to = from + new Vector2(1, 0);
+            Send(session, new MoveRequest
+            {
+                wf = GameTime.Now,
+                v6 = [from.X, from.Y],
+                v8 = [to.X, to.Y],
+                v7 = 0,
+                v9 = 6,
+            });
+            Thread.Sleep(TimeSpan.FromMilliseconds(220));
+            arena.Run(0.25);
+            from = to;
+        }
+        Check(me.IsMounted && me.Effects.Find(speed.Id, me.Id) is not null
+              && Of(peer, mark).Any(e => e.Code == EventCodes.CastHit && L(e.P, 0) == me.Id && L(e.P, 1) == me.Id && L(e.P, 2) == speed.Id),
+              $"continuous short Move samples for the move time grant {speed.Name}: CastHit and the speed buff");
+
+        mark = peer.Events.Count;
+        Stop(session, from);
+        arena.Run(2.2);
+        Check(me.IsMounted && me.Effects.Find(speed.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate
+                  && e.P.GetValueOrDefault((byte)1) is short[] ids && !ids.Contains(speed.Id)),
+              "standing for its stand time removes the gallop buff");
+
+        lock (world.Sync) me.Character.LastCity = "0204";
+        var townPortal = Id("TOWN_PORTAL_SHORT");
+        mark = peer.Responses.Count;
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 23, d0 = townPortal, d1 = me.Id, d4 = 1 });
+        Check(peer.Responses.Count == mark && me.IsMounted && me.Combat.Channel is { Parent.Name: "TOWN_PORTAL_SHORT" },
+              "mounted Journey Back slot 23 starts its channel and keeps the rider mounted");
     }
 
     private static void MountSkinAfterDismount()

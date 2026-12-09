@@ -340,6 +340,11 @@ public sealed class VisibilityTracker(Player player)
     public void Show(WorldObject o)
     {
         if (_map is null || o.Map != _map) return;
+        if (o.Range == AnnounceRange.Manual)
+        {
+            Enter(o);
+            return;
+        }
         if (o.Range == AnnounceRange.Cluster)
         {
             if (_clusterSent) Enter(o);

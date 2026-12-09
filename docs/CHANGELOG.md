@@ -1,10 +1,35 @@
 # Changelog
 
+## 2026-12-08 - Morgana shoes blink VFX
+
+- `DMG_BLINK` now sends the `DMG_BLINK_BUFF` `CastHit` (4089) after the caster's active-effect list and blink
+  `ForcedMovement`. Its client spell data uses that hit event for the repeating light VFX, so the buff applied correctly
+  before but the visual was missing or differed from the official server.
+- Visual-only `applyspell` children with `spellvfx event="OnSpellHit"` get one standalone hit per target. Applied spells
+  that already emit a health/energy `CastHit` are left alone, preventing duplicate hit events.
+
+## 2026-12-07 — Dragon key channels stop on movement
+
+- Placing or retrieving a Dragon Area island key now cancels after the player moves more than one metre from
+  the interaction position. The key remains carried or stays on the active pedestal respectively, and the native
+  carriable/channel cancel events close the client action bar instead of letting a moving character finish the action.
+- Before the authoritative 336/681 channel, the server resets the matching predicted delivery/retrieval state. This
+  prevents the client from cancelling and re-entering the same action state in one frame, which left the progress component
+  missing even though the animation completed.
+
+## 2026-12-07 — Bear W multispell cooldown
+
+- Bear form's W (`BEAR_DASH_THROUGH`) now follows its client data's multispell contract: the holder is blocked during
+  the 8-second window that offers `BEAR_ROAR`, an unused window applies the authored 7-second `timeoutcooldown`, and using
+  `BEAR_ROAR` carries its 18-second recast back to the returned holder W. Transformation slot names now resolve to
+  CharacterSpellSlot 15-20 instead of being rejected as unsupported.
+
 ## 2026-12-06 — Dragon teleporter connection sync
 
-- All 120 `NewTeleporterNode` objects of an Ancient Lands instance are now cluster-wide. The client therefore knows every
-  island connection before `TeleporterConnectionsFullStateUpdate` (679), removing the repeated
-  `could not find connection for id ISLAND_xx_ISLAND_yy` client errors that prevented remote connections from being usable.
+- `TeleporterConnectionsFullStateUpdate` (679) still carries all 60 island connections, while `NewTeleporterNode` (677)
+  now registers only the player's current island (normally 3-4 pedestals). Carrying an island key therefore no longer
+  makes the client paint every island's pedestals on the minimap. Crossing to another island leaves the old pedestals and
+  registers the new island's set.
 - The instance hint now states whether the key-bearing Spirit Weaver is still alive on an outer island. Its key is generated
   on the client layout's `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest, not on the
   corpse; ordinary Keeper fanatics, druids and giants are not the key bearer. The Keeper, pedestal and chest are selected as
@@ -21,26 +46,22 @@
   (679) is now sent after the client has applied the `NewTeleporterNode` events, with one retry, so pedestals can accept the
   carried key. The primary-quest text argument now matches the client's
   `RelevantMobCountForKillPercentageInArea` variable.
-- `NewTeleporterNode` and `TeleporterNodeStateChanged` now carry the actual key-present flag instead of a constant `true`.
-  Retrieving a key therefore clears the pedestal model on both connection endpoints, and inactive pedestals on other islands
-  can accept the carried key normally.
-- Teleporter state changes now use the client's 677 upsert path so the inserted/removed key survives visual updates. Joining
-  re-sends the complete node set before the 679 and 680 connection tables, allowing the minimap line overlay to distinguish
-  inactive, recently activated and established routes.
+- `NewTeleporterNode` and `TeleporterNodeStateChanged` carry the actual key-present flag instead of a constant `true`.
+  Retrieving a key clears the pedestal model; the hidden endpoint on the far island receives the current state when its
+  island is registered later.
+- Teleporter state changes update a registered node with 678, and only viewers that currently know that node receive it.
+  Joining sends the current island's 677 set before the full 679 connection table, allowing the minimap overlay to
+  distinguish inactive, recently activated and established routes.
 - The Ancient Lands main quest now sends `edl=target` and `edm=progress` as the client expects, fixing the young-drake
   tracker from `4/0` to `0/4`. `LocalQuestInfos` (539) also carries the real local-quest index in `d8q`.
 - A teleporter key is now stored only on the endpoint where it was inserted. Both endpoints keep the open route, but only
   the source pedestal exposes the key and can retrieve it; the destination cannot reclaim it remotely.
-- Inserting a teleporter key now sends its response before the native `DeliverCarriableObjectStart` state event. Removing the
-  later generic simple-action event prevents it from replacing the working native `ActionState 39` progress bar.
-- Key retrieval keeps the native retrieve events for item and pedestal state, and adds the client's working `ActionState 39`
-  resource-bar event because this client has no cast-bar branch for `ActionState 44`. The aliased start, cancel and finish
-  events use only the existing protocol and leave the client files untouched.
+- Inserting and retrieving a teleporter key send their operation response before the native `DeliverCarriableObjectStart`
+  (336) or `RetrieveCarriableObjectStart` (681) state events. No generic `SimpleAction 12` event is aliased onto the key
+  interaction: it replaces the native carriable state and makes the progress bar flash and disappear.
 - Key pedestal placement and retrieval now share one request-to-completion state machine. Their visible channels start
   200 ms after the operation response, receive a fresh full-duration timestamp there, and are completed or cancelled only
   by the same action record, preventing the request response from painting and then immediately clearing the progress bar.
-- Both key channels now end in the client's verified `SimpleAction 12` action state, which feeds
-  `CastBarsHudGui.DisplaySimpleActionProgress`; the native deliver/retrieve events still drive the key and pedestal animations.
 - Dragon-area drake islands now adopt the `M_DR_Drake_01` template's authored neutral drake instead of adding a second
   young drake at the island centre. Only an explicitly mapped key guardian creates a key, and each guardian can do so once.
 - Self-target pulls now retain the original hit target as their movement anchor. `SKILLSHOT_TELEPORT`/Shadow Edge and

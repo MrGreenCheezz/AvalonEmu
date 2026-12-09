@@ -162,6 +162,7 @@ public sealed class Carriables(World world)
         {
             if (drop.Map != map || !map.Objects.ContainsKey(drop.Id)) return;
             if (drop.TakenBy is { } taker) CancelPickup(taker, "the object decayed");
+            world.DragonAreas.KeyRemoved(drop);
             map.RemoveObject(drop);
             if (drop.Parent is { } owner && owner.Map == map && !owner.Removed) SpawnManager.Despawn(owner, world, respawn: false);
             Log.Info("world", $"{drop} decayed");
@@ -216,6 +217,7 @@ public sealed class Carriables(World world)
         p.SendAround(new PickupCarriableObjectFinishedEvent { ddn = p.Id, dl0 = world.GameNow, dl1 = drop.Id });
         if (drop.Parent is { } parent && parent.Map == pick.Map && !parent.Removed)
             SpawnManager.Despawn(parent, world, respawn: false);
+        world.DragonAreas.KeyRemoved(drop);
         pick.Map.RemoveObject(drop);
     }
 

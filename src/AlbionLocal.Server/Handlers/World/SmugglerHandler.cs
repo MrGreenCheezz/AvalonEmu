@@ -38,6 +38,7 @@ public sealed partial class WorldSession
         if (world.DragonAreas.TryStartKeyDelivery(player, req.jn, out var dragonWhy))
         {
             if (dragonWhy is null) return new GenericResponse();
+            world.DragonAreas.RefuseKeyDelivery(player);
             Log.Info(Name, $"'{player.Character.Name}' dragon key delivery #{req.jn} refused: {dragonWhy}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };
         }

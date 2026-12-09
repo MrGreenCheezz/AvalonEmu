@@ -150,8 +150,12 @@ public static class Mounts
         var map = p.Map!;
         var item = ItemOf(p)!;
         var now = world.GameNow;
-        var near = remount && p.Mount.Object is { } o
-            && Vector2.Distance(SpellMovement.PositionOf(p, now), o.Position) <= o.Item.Mount!.RemountDistance + RemountTolerance;
+        // The mount object and its distance are authoritative. Some clients omit or mis-set
+        // the remount hint even while their local action already chose remounttime.
+        var at = SpellMovement.PositionOf(p, now);
+        var mountObject = p.Mount.Object;
+        var distance = mountObject is { } o ? Vector2.Distance(at, o.Position) : float.PositiveInfinity;
+        var near = mountObject is not null && distance <= mountObject.Item.Mount!.RemountDistance + RemountTolerance;
         var data = item.Template.Mount!;
         var pending = new PendingMount(now, now + SpellCasts.Seconds(near ? data.RemountTime : data.MountTime), near, item);
         p.Mount.State = MountState.Mounting;
@@ -161,7 +165,9 @@ public static class Mounts
         SpellEffects.Break(world, p, "mounting", now); // mountingbreakseffect (the invisibilities, stageD effects batch 2)
         p.Session.Send(Network.WorldSession.ItemObject(item, inUse: true));
         p.SendToObservers(new MountStartEvent { ddn = p.Id, csu = now, csv = item.Template.Index, csw = near });
-        Log.Debug("mount", $"'{p.Character.Name}' mounts {item.Template.Name}{(near ? " (remount)" : "")}: {(pending.End - now) / TimeSpan.TicksPerMillisecond} ms");
+        Log.Info("mount", $"'{p.Character.Name}' starts mounting {item.Template.Name}{(near ? " (remount)" : "")}: "
+            + $"{(pending.End - now) / TimeSpan.TicksPerMillisecond} ms (client hint {remount}, "
+            + $"object {(mountObject is null ? "missing" : $"#{mountObject.Id} at {distance:0.###} m")})");
         world.Modules.MountEvent(world.Modules.Hooks.MountStart, p, item.Template, near ? "remount" : "mount"); // Mounts.OnMountStart
         SpellCasts.At(world, map, pending.End, () =>
         {
@@ -578,7 +584,12 @@ public static class Mounts
         }
         if (p.Map is null || p.Mount.Speed is not { } buff || ItemOf(p) is not { } item) return;
         var now = p.World.GameNow;
-        var moving = p.Movement is { } m && m.Speed >= buff.MinMoveSpeed && m.PositionAt(DateTime.UtcNow) != m.Target;
+        // A Move sample can reach its target between two client packets. Keep treating it as moving while
+        // the sample is fresh and actually spans a distance; otherwise every small step resets the timer.
+        var moving = p.Movement is { } m
+            && m.Speed >= buff.MinMoveSpeed
+            && Vector2.DistanceSquared(m.From, m.Target) > 0.0025f
+            && DateTime.UtcNow - m.At <= TimeSpan.FromSeconds(1);
         var mount = p.Mount;
         if (moving)
         {

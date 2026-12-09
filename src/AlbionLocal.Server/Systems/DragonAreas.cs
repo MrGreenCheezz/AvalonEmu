@@ -120,8 +120,8 @@ public sealed class DragonAreas(World world)
     /// <summary>The client resets its request state while applying the operation response; start the visible channel after it.</summary>
     private static readonly TimeSpan KeyPedestalResponseSettle = TimeSpan.FromMilliseconds(200);
 
-    /// <summary>UseTeleporterNode is the client's existing non-cast action channel whose HUD branch is verified.</summary>
-    private const byte KeyBarAction = 12;
+    /// <summary>A placement or retrieval channel ends as soon as its actor moves farther than this from where it started.</summary>
+    public const float KeyActionMoveTolerance = 1;
 
     /// <summary>The way back stands this far in front (south) of the entrance [assume].</summary>
     public const float BackOffset = 4;
@@ -132,19 +132,24 @@ public sealed class DragonAreas(World world)
     private readonly List<DragonAreaEntrance> _entrances = [];
     private readonly Dictionary<string, DragonAreaInstance> _instances = new(StringComparer.Ordinal);
     private readonly List<Task> _builds = [];
-    private readonly Dictionary<Player, (TimeSpan Due, int Attempt)> _teleporterSync = [];
+    private readonly Dictionary<Player, TimeSpan> _teleporterSync = [];
     private readonly Dictionary<Player, KeyPedestalAction> _keyPedestalActions = [];
     private readonly Dictionary<Player, TeleporterUse> _teleporterUses = [];
-    private byte _keyPedestalCounter;
+    private readonly Dictionary<long, (Map Map, Vector2 Position)> _keyMapMarkers = [];
+    private readonly Dictionary<Player, (int X, int Z)> _teleporterCells = [];
 
     /// <summary>
     /// One placement or retrieval from request acceptance to completion. StartAt is unset until the response has gone
     /// out; Due is unset until the client-visible channel starts, so response handling can never shorten its duration.
     /// </summary>
     private sealed record KeyPedestalAction(Map Map, DragonAreaTeleporterNode Node, bool Delivery, int TypeId, byte Rarity,
-        TimeSpan Duration, byte Counter, TimeSpan? StartAt = null, TimeSpan? Due = null, bool Started = false);
+        Vector2 From, TimeSpan Duration, TimeSpan? StartAt = null, TimeSpan? Due = null, bool Started = false);
     private sealed record TeleporterUse(Map Map, DragonAreaTeleporterNode Node, DragonAreaTeleporterNode Destination,
         byte Counter, byte Action, bool Flag, Vector2 From, TimeSpan Due);
+
+    /// <summary>A visible pedestal channel owns the player's movement until it completes or is cancelled.</summary>
+    public bool KeyPedestalChannelActive(Player p) =>
+        _keyPedestalActions.TryGetValue(p, out var action) && action.Started;
 
     /// <summary>A player using an entrance: its state and stamps, and the clock time its channel ends.</summary>
     public sealed class Using(DragonAreaEntrance entrance)
@@ -186,6 +191,23 @@ public sealed class DragonAreas(World world)
         if (world.Smugglers.Data?.Carriable(IslandKey) is not { Rarities.Count: > 0 } keyType) return null;
         var rarity = keyType.Rarities.Keys.Order().First();
         return world.Carriables.Drop(map, keyType, rarity, at);
+    }
+
+    /// <summary>
+    /// A guardian-dropped key is no longer on the ground: clear its dedicated 698 minimap marker. Other drops use
+    /// their normal NewCarriableObject label and are not tracked here.
+    /// </summary>
+    public void KeyRemoved(CarriableDrop drop)
+    {
+        if (!_keyMapMarkers.Remove(drop.Id, out var marker) || marker.Map.Unloaded) return;
+        var update = new DragonAreaTeleporterKeyUpdateEvent
+        {
+            edq = drop.Id,
+            edr = world.GameNow,
+            eds = marker.Position,
+            edt = 0,
+        };
+        foreach (var viewer in marker.Map.Players.Values) viewer.Session.Send(update);
     }
 
     /// <summary>The use state of <paramref name="p"/>, or null.</summary>
@@ -696,11 +718,14 @@ public sealed class DragonAreas(World world)
         instance.Closed = true;
         if (world.Maps.Find(instance.Id) is { } map)
         {
+            foreach (var id in _keyMapMarkers.Where(kv => kv.Value.Map == map).Select(kv => kv.Key).ToList())
+                _keyMapMarkers.Remove(id);
             foreach (var p in map.Players.Values.ToList())
             {
                 _teleporterSync.Remove(p);
                 _keyPedestalActions.Remove(p);
                 _teleporterUses.Remove(p);
+                _teleporterCells.Remove(p);
                 if (p.Session.Status != Network.SessionStatus.InWorld || p.Session.Player != p)
                 {
                     world.Maps.Remove(p, world.Clock.Now);
@@ -730,6 +755,7 @@ public sealed class DragonAreas(World world)
     {
         var now = world.Clock.Now;
         UpdateKeyPedestalActions(now);
+        SyncTeleporterGroups();
         foreach (var (p, use) in _teleporterUses.ToList())
         {
             if (p.Session.Player != p || p.Map != use.Map || Find(use.Map.Cluster) is not { } instance
@@ -746,18 +772,16 @@ public sealed class DragonAreas(World world)
             }
             if (now >= use.Due) FinishTeleporterUse(p, use);
         }
-        foreach (var (p, sync) in _teleporterSync.ToList())
+        foreach (var (p, due) in _teleporterSync.ToList())
         {
             if (p.Session.Player != p || p.Map is not { } map || Find(map.Cluster) is not { } instance)
             {
                 _teleporterSync.Remove(p);
                 continue;
             }
-            if (now < sync.Due) continue;
-            foreach (var node in instance.Teleporters) p.Session.Send(node.Event());
+            if (now < due) continue;
             TellTeleporterConnections(p, instance);
-            if (sync.Attempt == 0) _teleporterSync[p] = (now + TimeSpan.FromSeconds(5), 1);
-            else _teleporterSync.Remove(p);
+            _teleporterSync.Remove(p);
         }
         foreach (var e in _entrances.ToList())
         {
@@ -875,9 +899,9 @@ public sealed class DragonAreas(World world)
             edp = instance.Energy.GetValueOrDefault(p.Character.Id) * 10_000L,
         });
         TellLocalQuests(p, instance);
-        // Node creation is applied by the client after the spawn events; sending 679 in the same Join batch can run
-        // before those dynamic objects are registered. Repeat it briefly after the world is visible.
-        _teleporterSync[p] = (world.Now + TimeSpan.FromSeconds(3), 0);
+        // The 677 node-creation events are already part of this Join. Replaying them re-registers map labels, so only
+        // replay the 679 connection table after the client has finished creating its node objects.
+        _teleporterSync[p] = world.Now + TimeSpan.FromSeconds(3);
     }
 
     private void SetMainQuest(DragonAreaInstance instance, DragonAreaMainQuestState state, int progress)
@@ -1016,7 +1040,15 @@ public sealed class DragonAreas(World world)
             why = $"the dragon pedestal takes no {carried.Type.Name}";
             return true;
         }
-        if (_keyPedestalActions.ContainsKey(p) || world.Smugglers.Busy(p) || world.Abyss.Busy(p) || world.Carriables.PickingUp(p))
+        if (_keyPedestalActions.TryGetValue(p, out var running))
+        {
+            // The native interaction can send the same start operation twice while its predicted action state settles.
+            // A second success response must not restart or cancel the channel already running.
+            if (running.Delivery && running.Node.Id == node.Id) return true;
+            why = "another pickup or delivery is under way";
+            return true;
+        }
+        if (world.Smugglers.Busy(p) || world.Abyss.Busy(p) || world.Carriables.PickingUp(p))
         {
             why = "another pickup or delivery is under way";
             return true;
@@ -1041,7 +1073,7 @@ public sealed class DragonAreas(World world)
         Mounts.BeforeAction(p, "places a dragon island key");
         var seconds = Math.Max(0.1, carried.Type.DeliverSeconds);
         _keyPedestalActions[p] = new KeyPedestalAction(map, node, true, carried.Type.Index, carried.Rarity,
-            TimeSpan.FromSeconds(seconds), NextKeyPedestalCounter());
+            p.PositionAt(DateTime.UtcNow), TimeSpan.FromSeconds(seconds));
         return true;
     }
 
@@ -1059,10 +1091,13 @@ public sealed class DragonAreas(World world)
         foreach (var (p, action) in _keyPedestalActions.ToList())
         {
             if (p.Session.Player != p || p.Map != action.Map || action.Node.Map != action.Map
-                || !action.Map.Objects.ContainsKey(action.Node.Id) || p.Combat.Down is not null)
+                || !action.Map.Objects.ContainsKey(action.Node.Id) || p.Combat.Down is not null
+                || Vector2.Distance(p.PositionAt(DateTime.UtcNow), action.From) > KeyActionMoveTolerance)
             {
                 CancelKeyPedestalAction(p, action,
-                    p.Map != action.Map ? "left the map" : "knocked down or the pedestal went away");
+                    p.Map != action.Map ? "left the map"
+                    : Vector2.Distance(p.PositionAt(DateTime.UtcNow), action.From) > KeyActionMoveTolerance ? "moved"
+                    : "knocked down or the pedestal went away");
                 continue;
             }
             if (action.StartAt is not { } startAt) continue;
@@ -1088,33 +1123,29 @@ public sealed class DragonAreas(World world)
         var end = start + SpellCasts.Seconds(action.Duration.TotalSeconds);
         if (action.Delivery)
         {
-            action.Map.SendToObservers(action.Node,
-                new ReceiveCarriableObjectStartEvent { ddn = action.Node.Id, dsx = action.Rarity, dsy = action.TypeId });
             p.SendAround(new DeliverCarriableObjectStartEvent
             {
                 ddn = p.Id, b2v = start, b2w = end, b2x = action.Node.Id,
                 b2y = action.TypeId, b2z = action.Rarity, Extra = new() { [4] = action.TypeId },
             });
-            p.SendAround(KeyBarStart(p, action, start, end));
+            action.Map.SendToObservers(action.Node,
+                new ReceiveCarriableObjectStartEvent { ddn = action.Node.Id, dsx = action.Rarity, dsy = action.TypeId });
             Log.Info("world", $"'{p.Character.Name}' starts dragon key placement on {action.Node.GroupId} "
                 + $"({action.Duration.TotalSeconds:0.##} s)");
         }
         else
         {
+            p.SendAround(new RetrieveCarriableObjectStartEvent
+            {
+                ddn = p.Id, dwj = start, dwk = end, dwl = action.Node.Id,
+                dwm = action.TypeId, dwn = action.Rarity,
+            });
             action.Map.SendToObservers(action.Node, new LosingCarriableObjectStartEvent
             {
                 ddn = action.Node.Id,
                 cod = action.Rarity,
                 coe = action.TypeId,
             });
-            action.Map.SendToObservers(action.Node, new RetrieveCarriableObjectStartEvent
-            {
-                ddn = p.Id, dwj = start, dwk = end, dwl = action.Node.Id,
-                dwm = action.TypeId, dwn = action.Rarity,
-            });
-            // ActionState 44 has no branch in CastBarsHudGui.Update in this client. The native deliver state 39
-            // cannot be used without a carried item, so alias a supported generic simple action for the progress UI.
-            p.SendAround(KeyBarStart(p, action, start, end));
             Log.Info("world", $"'{p.Character.Name}' starts dragon key retrieval from {action.Node.GroupId} "
                 + $"({action.Duration.TotalSeconds:0.##} s)");
         }
@@ -1125,7 +1156,6 @@ public sealed class DragonAreas(World world)
         if (!_keyPedestalActions.Remove(p)) return;
         if (action.Delivery)
         {
-            if (action.Started) p.SendAround(KeyBarCancel(p, action.Counter));
             p.SendAround(new DeliverCarriableObjectCancelEvent
             {
                 ddn = p.Id,
@@ -1134,7 +1164,6 @@ public sealed class DragonAreas(World world)
         }
         else
         {
-            if (action.Started) p.SendAround(KeyBarCancel(p, action.Counter));
             action.Map.SendToObservers(action.Node, new LosingCarriableObjectFinishedEvent
             {
                 ddn = action.Node.Id,
@@ -1157,6 +1186,16 @@ public sealed class DragonAreas(World world)
         return true;
     }
 
+    /// <summary>Clear the client's locally predicted placement gesture after the server refuses it.</summary>
+    public void RefuseKeyDelivery(Player p)
+    {
+        p.SendAround(new DeliverCarriableObjectCancelEvent
+        {
+            ddn = p.Id,
+            b2q = world.Carriables.Of(p)?.Type.Index ?? 0,
+        });
+    }
+
     /// <summary>
     /// RetrieveCarriableObjectStart (543) from an active teleporter pedestal. False means the id is not a node of the
     /// current instance; true means it is and the retrieval either started (<paramref name="why"/> null) or was refused.
@@ -1169,8 +1208,13 @@ public sealed class DragonAreas(World world)
             return false;
         if (p.Combat.Down is { } down) { why = $"knocked down ({down.Kind})"; return true; }
         if (world.Carriables.Of(p) is { } carried) { why = $"carries {carried.Type.Name} already"; return true; }
-        if (_keyPedestalActions.ContainsKey(p)
-            || world.Smugglers.Busy(p) || world.Abyss.Busy(p) || world.Carriables.PickingUp(p))
+        if (_keyPedestalActions.TryGetValue(p, out var running))
+        {
+            if (!running.Delivery && running.Node.Id == node.Id) return true;
+            why = "another pickup or delivery is under way";
+            return true;
+        }
+        if (world.Smugglers.Busy(p) || world.Abyss.Busy(p) || world.Carriables.PickingUp(p))
         {
             why = "another pickup or delivery is under way";
             return true;
@@ -1201,7 +1245,7 @@ public sealed class DragonAreas(World world)
         Mounts.BeforeAction(p, "retrieves a dragon island key");
         var seconds = Math.Max(0.1, key.DeliverSeconds);
         _keyPedestalActions[p] = new KeyPedestalAction(map, node, false, node.KeyTypeId, node.KeyRarity,
-            TimeSpan.FromSeconds(seconds), NextKeyPedestalCounter());
+            p.PositionAt(DateTime.UtcNow), TimeSpan.FromSeconds(seconds));
         return true;
     }
 
@@ -1213,6 +1257,10 @@ public sealed class DragonAreas(World world)
         return true;
     }
 
+    /// <summary>Clear the client's locally predicted retrieval gesture after the server refuses it.</summary>
+    public void RefuseKeyRetrieval(Player p) =>
+        p.SendAround(new RetrieveCarriableObjectCancelEvent { ddn = p.Id, dwe = 0 });
+
     private void FinishKeyRetrieval(Player p, KeyPedestalAction retrieval)
     {
         _keyPedestalActions.Remove(p);
@@ -1222,9 +1270,8 @@ public sealed class DragonAreas(World world)
             || !instance.TeleporterConnections.GetValueOrDefault(retrieval.Node.ConnectionId)
             || retrieval.Node.KeyTypeId != retrieval.TypeId
             || KeyType(retrieval.TypeId) is not { } key
-            || Vector2.Distance(p.PositionAt(DateTime.UtcNow), retrieval.Node.KeyInteractionPosition) > 14)
+            || Vector2.Distance(p.PositionAt(DateTime.UtcNow), retrieval.From) > KeyActionMoveTolerance)
         {
-            p.SendAround(KeyBarCancel(p, retrieval.Counter));
             retrieval.Map.SendToObservers(retrieval.Node,
                 new RetrieveCarriableObjectCancelEvent { ddn = p.Id, dwe = retrieval.TypeId });
             Log.Info("world", $"'{p.Character.Name}' dragon key retrieval dropped: its key, node or instance moved");
@@ -1232,7 +1279,6 @@ public sealed class DragonAreas(World world)
         }
         if (!world.Carriables.Take(p, key, retrieval.Rarity))
         {
-            p.SendAround(KeyBarCancel(p, retrieval.Counter));
             retrieval.Map.SendToObservers(retrieval.Node,
                 new RetrieveCarriableObjectCancelEvent { ddn = p.Id, dwe = retrieval.TypeId });
             return;
@@ -1246,7 +1292,6 @@ public sealed class DragonAreas(World world)
             cob = retrieval.TypeId,
             coc = false,
         });
-        p.SendAround(KeyBarFinished(p, retrieval.Node, retrieval.Counter));
         retrieval.Map.SendToObservers(retrieval.Node,
             new RetrieveCarriableObjectFinishedEvent { ddn = p.Id, dwf = key.Index, dwg = retrieval.Rarity });
         Expeditions.Tell(p, "Dragon teleporter deactivated; the island key is back in your hands.");
@@ -1256,19 +1301,13 @@ public sealed class DragonAreas(World world)
 
     private CarriableType? KeyType(int typeId) => world.Smugglers.Data?.Carriables.FirstOrDefault(t => t.Index == typeId);
 
-    private byte NextKeyPedestalCounter()
-    {
-        _keyPedestalCounter = _keyPedestalCounter == byte.MaxValue ? (byte)1 : (byte)(_keyPedestalCounter + 1);
-        return _keyPedestalCounter;
-    }
-
     private void FinishKeyDelivery(Player p, KeyPedestalAction delivery)
     {
         _keyPedestalActions.Remove(p);
         if (p.Map != delivery.Map || delivery.Node.Map != delivery.Map || !delivery.Map.Objects.ContainsKey(delivery.Node.Id)
             || world.Carriables.Of(p)?.Type.Name != IslandKey
             || Find(delivery.Map.Cluster) is not { } instance
-            || Vector2.Distance(p.PositionAt(DateTime.UtcNow), delivery.Node.KeyInteractionPosition) > 14)
+            || Vector2.Distance(p.PositionAt(DateTime.UtcNow), delivery.From) > KeyActionMoveTolerance)
         {
             p.SendAround(new DeliverCarriableObjectCancelEvent { ddn = p.Id, b2q = world.Carriables.Of(p)?.Type.Index ?? 0 });
             Log.Info("world", $"'{p.Character.Name}' dragon key delivery dropped: its key, node or instance moved");
@@ -1286,26 +1325,9 @@ public sealed class DragonAreas(World world)
         });
         delivery.Map.SendToObservers(delivery.Node,
             new ReceiveCarriableObjectFinishedEvent { ddn = delivery.Node.Id, dst = true, dsu = carried.Rarity, dsv = carried.Type.Index });
-        p.SendAround(KeyBarFinished(p, delivery.Node, delivery.Counter));
         Expeditions.Tell(p, "Dragon teleporter activated with the island key.");
         Log.Info("world", $"'{p.Character.Name}' places {IslandKey} on dragon teleporter {delivery.Node.GroupId} ({delivery.Node.ConnectionId})");
     }
-
-    private static DoSimpleActionStartEvent KeyBarStart(Player p, KeyPedestalAction action, long start, long end) =>
-        new()
-        {
-            ddn = p.Id, b3o = start, b3p = end, b3q = KeyBarAction, b3r = action.Counter,
-            b3s = action.Node.Id, Extra = new() { [4] = action.Counter },
-        };
-
-    private static DoSimpleActionCancelEvent KeyBarCancel(Player p, byte counter) =>
-        new() { ddn = p.Id, b3j = counter, Extra = new() { [1] = counter } };
-
-    private static DoSimpleActionFinishedEvent KeyBarFinished(Player p, DragonAreaTeleporterNode node, byte counter) =>
-        new()
-        {
-            ddn = p.Id, b3k = counter, b3l = KeyBarAction, b3m = node.Id, b3n = true,
-        };
 
     /// <summary>DoSimpleActionStart action 12 (UseTeleporterNode): starts the teleporter's interaction channel and moves on its tick.</summary>
     public DoSimpleActionStartResponse SimpleActionStart(Player p, DoSimpleActionStartRequest req)
@@ -1444,10 +1466,8 @@ public sealed class DragonAreas(World world)
             }
             if (map is not null)
                 foreach (var viewer in map.Players.Values)
-                {
-                    viewer.Session.Send(node.Event());
-                    viewer.Session.Send(node.Changed());
-                }
+                    if (viewer.Visibility.Knows(node))
+                        viewer.Session.Send(node.Changed());
         }
         var changed = new TeleporterConnectionStateChangedEvent
         {
@@ -1458,6 +1478,47 @@ public sealed class DragonAreas(World world)
         if (map is not null)
             foreach (var viewer in map.Players.Values)
                 viewer.Session.Send(changed);
+        // 680 updates the existing marker and raises its per-route change signal. A full 679 is sent on Join and by the
+        // delayed repair pass only; sending it after every 680 bypasses that signal and re-runs connection discovery.
+    }
+
+    /// <summary>
+    /// The client's teleporter label manager shows every node the client knows while its player carries an island key.
+    /// Register only one generated island's nodes at a time, independent of the full 679 connection table.
+    /// </summary>
+    private void SyncTeleporterGroups()
+    {
+        foreach (var instance in _instances.Values.Where(i => !i.Closed).ToList())
+        {
+            if (world.Maps.Find(instance.Id) is not { Grid: { } grid } map) continue;
+            foreach (var p in map.Players.Values.ToList())
+            {
+                var position = p.PositionAt(DateTime.UtcNow);
+                var cell = grid.CellOf(position);
+                if (_teleporterCells.TryGetValue(p, out var last) && last == cell) continue;
+                _teleporterCells[p] = cell;
+
+                var current = instance.Teleporters.Where(n => n.Map == map)
+                    .MinBy(n => Vector2.Distance(n.Position, position))?.GroupId;
+                var shown = current is null
+                    ? Enumerable.Empty<DragonAreaTeleporterNode>()
+                    : instance.Teleporters.Where(n => n.Map == map && n.GroupId == current);
+                var shownSet = shown.ToHashSet();
+                foreach (var node in instance.Teleporters.Where(n => n.Map == map && !shownSet.Contains(n)
+                             && p.Visibility.Knows(n)).ToList())
+                {
+                    p.Session.Send(new LeaveEvent { ObjectId = node.Id });
+                    p.Visibility.Forget(node);
+                }
+                foreach (var node in shown)
+                    if (!p.Visibility.Knows(node))
+                        p.Visibility.Show(node);
+            }
+        }
+
+        foreach (var p in _teleporterCells.Keys.ToList())
+            if (p.Session.Player != p || p.Map is not { } map || Find(map.Cluster) is null)
+                _teleporterCells.Remove(p);
     }
 
     /// <summary>
@@ -1488,6 +1549,7 @@ public sealed class DragonAreas(World world)
                     edt = 1,
                 };
                 foreach (var viewer in map.Players.Values) viewer.Session.Send(keyUpdate);
+                _keyMapMarkers[keyDrop.Id] = (map, keyAt.Value);
                 foreach (var p in map.Players.Values)
                     Expeditions.Tell(p, "The Spirit Weaver left a Dragon Area Island Key on the pedestal beside the chest.");
                 Log.Info("world", $"{instance}: the island key appeared on the chest pedestal at ({keyAt.Value.X:0.##}, {keyAt.Value.Y:0.##})");

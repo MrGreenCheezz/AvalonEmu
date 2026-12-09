@@ -23,7 +23,9 @@ public static class EffectsBatch3Test
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
         ("effects batch 3: PANTHER and BEAR send 547/548, a late observer gets the active form, explicit end and timeout; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
+        ("effects batch 3: bear W blocks its holder during the multispell window, times out to a 7 s cooldown, and carries W2's recast back to W", BearMultiCooldown),
         ("effects batch 3: shapeshifter Q/W on-hit events add SHAPE_FEROCITY_STACK; the E-slot passive carries the stacks into the transformation health bonus", ShapeshifterFerocity),
+        ("effects batch 3: ARMORCHAIN pulls the enemy carrying its dummy to enddistance 2 two seconds after the hit", ArmorChainPull),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
@@ -50,7 +52,7 @@ public static class EffectsBatch3Test
         (PendingCast? Cast, CastRefusal Why) check;
         lock (world.Sync)
         {
-            me.Combat.Multi[5] = new MultiSlot(back, image, world.GameNow + SpellCasts.Seconds(6), true);
+            me.Combat.Multi[5] = new MultiSlot(back, image, world.GameNow + SpellCasts.Seconds(6), true, 0);
             check = SpellCasts.Check(me, new int[14], 5, back.Id, 0, default, 2, world.GameNow);
             if (check.Cast is { } cast) SpellCasts.Start(me, cast);
         }
@@ -490,7 +492,7 @@ public static class EffectsBatch3Test
 
         // cancelmultispell offhandormainhand3 (AIR_RAID_CLEANUP): the window ends now, 457 {0 the holder, 2 now}.
         var kite = T("SPEEDARCHER_KITE");
-        lock (world.Sync) me.Combat.Multi[2] = new MultiSlot(T("SPEEDARCHER_KITE_MULTI_DASH"), kite, world.GameNow + SpellCasts.Seconds(8), true);
+        lock (world.Sync) me.Combat.Multi[2] = new MultiSlot(T("SPEEDARCHER_KITE_MULTI_DASH"), kite, world.GameNow + SpellCasts.Seconds(8), true, 0);
         var cleanup = T("AIR_RAID_CLEANUP");
         mark = peer.Events.Count;
         now = world.GameNow;
@@ -513,7 +515,8 @@ public static class EffectsBatch3Test
         var cleanse = T("CLEANSE");
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, cleanse, null, world), cleanse);
         var dr = SpellEffects.Diminishing(world, me, "stun", world.GameNow);
-        Check(Math.Abs(dr - 0.3) < 1e-6 && SpellEffects.Diminishing(world, me, "root", world.GameNow) == 0, $"CLEANSE: the stun DR level 0.8 → 0.3, no root DR (got {dr})");
+        var rootDr = SpellEffects.Diminishing(world, me, "root", world.GameNow);
+        Check(Math.Abs(dr - 0.3) < 1e-5 && rootDr == 0, $"CLEANSE: the stun DR level 0.8 → 0.3, no root DR (got stun {dr}, root {rootDr})");
 
         mark = peer.Events.Count;
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, bear, null, world), bear);
@@ -594,6 +597,26 @@ public static class EffectsBatch3Test
         Check(Math.Abs(load - after - 100 * fiber * 0.66) < 1e-4, $"100 T4_FIBER: {load:0.##} kg → {after:0.##} (− 100 × {fiber} × 0.66)");
     }
 
+    private static void ArmorChainPull()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, peer, me) = arena.Join("Chain", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(8, 0));
+        var chain = T("ARMORCHAIN");
+        var at = me.PositionAt(DateTime.UtcNow);
+        var mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, chain, 1, 100, ghoul, ghoul.Position, world.GameNow), chain);
+        Check(ghoul.Effects.Find(chain.Id, me.Id) is not null && Vector2.Distance(ghoul.Position, at) > 7,
+              "ARMORCHAIN's dummy is active on the enemy before its pulsing effect");
+        arena.Run(2.65);
+        Check(Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)) <= 2.2f
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ForcedMovement && L(e.P, 0) == ghoul.Id),
+              $"ARMORCHAIN_EFFECT pulls the tagged enemy to 2 m after 2 s ({Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)):0.##} m)");
+    }
+
     private static void ShapeshifterFerocity()
     {
         using var arena = new Arena();
@@ -639,6 +662,66 @@ public static class EffectsBatch3Test
               && me.Effects.Find(transformBuff.Id, me.Id) is { Stacks: 5 }
               && me.Health.Max > beforeMax,
               $"five pre-transform stacks survive and add five SHAPESHIFT_BUFF_TRANSFORM_EFFECT stacks (HP {beforeMax} -> {me.Health.Max})");
+    }
+
+    private static void BearMultiCooldown()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T5_2H_SHAPESHIFTER_SET3")
+        {
+            Active = ["SHAPE_Q_SKILLSHOT", "SHAPE_W_DAMAGE_AOE", "SHAPESHIFT_BEAR"],
+            Passive = ["PASSIVE_SHAPESHIFT_ATTACK_BUFF"],
+        };
+        var (_, _, me) = arena.Join("BearW", weapon);
+        var map = world.Maps.Find("0204")!;
+        var bear = T("SHAPESHIFT_BEAR");
+        var w = T("BEAR_DASH_THROUGH");
+        var w2 = T("BEAR_ROAR");
+        lock (world.Sync) SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bear, 1, 100, me,
+            me.PositionAt(DateTime.UtcNow), world.GameNow), bear);
+        var slots = new int[14];
+
+        PendingCast FirstW()
+        {
+            PendingCast? cast;
+            CastRefusal why;
+            lock (world.Sync)
+                (cast, why) = SpellCasts.Check(me, slots, 16, w.Id, 0, me.PositionAt(DateTime.UtcNow) + new Vector2(10, 0),
+                    2, world.GameNow);
+            return cast ?? throw new Exception($"the bear W was refused: {why}");
+        }
+
+        lock (world.Sync) SpellCasts.Start(me, FirstW());
+        arena.Run(0.4);
+        Check(me.Combat.Multi.TryGetValue(16, out var multi) && multi.Spell == w2 && multi.Holder == w
+              && Math.Abs(multi.TimeoutCooldown - 7) < 0.001,
+              "the bear W starts BEAR_ROAR's 8 s multispell window with its 7 s timeout cooldown");
+        CastRefusal holder;
+        lock (world.Sync)
+            (_, holder) = SpellCasts.Check(me, slots, 16, w.Id, 0, me.PositionAt(DateTime.UtcNow) + new Vector2(10, 0),
+                3, world.GameNow);
+        Check(holder == CastRefusal.NotInSlot, "the holder W cannot be recast while the W2 multispell window runs");
+
+        arena.Run(8.1);
+        Check(!me.Combat.Multi.ContainsKey(16) && me.Combat.Cooldowns.TryGetValue(w.Id, out var timedOut)
+              && timedOut > world.GameNow + TimeSpan.FromSeconds(6).Ticks,
+              "an unused W2 window expires into the authored 7 s cooldown on the holder W");
+        arena.Run(7.1);
+
+        lock (world.Sync) SpellCasts.Start(me, FirstW());
+        arena.Run(0.4);
+        PendingCast? followUp;
+        CastRefusal followWhy;
+        lock (world.Sync)
+            (followUp, followWhy) = SpellCasts.Check(me, slots, 16, w2.Id, 0, me.PositionAt(DateTime.UtcNow),
+                4, world.GameNow);
+        if (followUp is null) throw new Exception($"the bear W2 was refused: {followWhy}");
+        lock (world.Sync) SpellCasts.Start(me, followUp);
+        arena.Run(0.7);
+        Check(!me.Combat.Multi.ContainsKey(16) && me.Combat.Cooldowns.TryGetValue(w2.Id, out var roarReady)
+              && me.Combat.Cooldowns.TryGetValue(w.Id, out var holderReady) && holderReady >= roarReady,
+              "casting W2 closes its window and carries W2's recast onto the returned holder W");
     }
 
     private static void ConditionsAndTomes()

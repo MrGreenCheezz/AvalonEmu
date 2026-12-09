@@ -12,6 +12,12 @@ public enum AnnounceRange
 
     /// <summary>To every player on the map at Join (phase B), whatever the distance, and never left while the player stays: the faction trader.</summary>
     Cluster,
+
+    /// <summary>
+    /// Registered by its owner only (the Ancient Lands teleporter nodes: the current island's nodes), not by the
+    /// generic window or cluster Join phases.
+    /// </summary>
+    Manual,
 }
 
 /// <summary>

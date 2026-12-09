@@ -38,6 +38,13 @@ public sealed partial class WorldSession
         if (walks && (SpellEffects.Stunned(player, world.GameNow) || SpellEffects.Rooted(player, world.GameNow))) return null;
         if (!SpellMovement.AcceptMove(player, req.wb, world.GameNow, req.v6 is [var ex, var ey] ? new Vector2(ex, ey) : null)) return null; // on a dash: only its key-6 echo ends the lock
         if (BlockedMove(player, req.v6) is { } last) { Correct(player, last, req.v6); return null; }
+        if (world.DragonAreas.KeyPedestalChannelActive(player)
+            && req.v6 is [var keyX, var keyY]
+            && Vector2.Distance(player.PositionAt(DateTime.UtcNow), new Vector2(keyX, keyY)) > 0.05f)
+        {
+            Correct(player, player.PositionAt(DateTime.UtcNow), req.v6);
+            return null;
+        }
         if (walks && player.Combat.Channel is { Info.AllowMovement: false }) SpellCasts.EndChannel(player, SpellCasts.ChannelEnd.Cancelled);
         if (walks) Emotes.Stop(player, "walks"); // stageN qol: a looping emote ends for the observers (the client has left it)
         if (walks) Revive.Interrupt(player, "walks", interrupted: false); // stageN: PLAYER_BLEEDOUT_REVIVE has keepmovingaftercast false (the client has left it)

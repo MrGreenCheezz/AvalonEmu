@@ -50,6 +50,7 @@ public static class PvpSpellTest
         ("pvp spells: HOWL_EFFECT (interruptscasting) on B cancels its cast; its enemyplayers debuffs are on, the enemymobs ones not", InterruptsCasting),
         ("pvp spells T2.5: a knockback on B: ForcedMovement {0 B, 9 A} to B and A, B's own Moves ignored on the path", KnockbackOnPlayer),
         ("pvp spells: JUMPSHOT2 knocks opposite the aim; GHOSTSTRIKE and Shadow Edge pull through their target by enddistance", SelfMovementAnchors),
+        ("pvp spells: GHOSTSTRIKE keeps its 25 s cooldown without three ASSASSINSPIRIT_STACK charges", GhoststrikeCooldown),
         ("pvp spells T2.6/T2.8: a spell's killing hit knocks B down (KnockedDown {2 A}, A among its attackers); on a mounted B it hits the mount bar", KillingHitAndMount),
         ("pvp spells: SWORD_SPIN_DAMAGE's radius node hits the Red player beside the caster (origin 3), not the Blue one (consensual)", RadiusOnPlayers),
         ("pvp spells: a Blue player's knockback on a Red patrol engages it (it may answer him) and its brain leaves the path alone", SpellOnBot),
@@ -509,6 +510,27 @@ public static class PvpSpellTest
             Check(pull is { Kind: 4 } && pull.To.X > target.Position.X + 1,
                   $"SKILLSHOT_TELEPORT_EFFECT (Shadow Edge) pulls its caster behind the hit target: {pull?.To}, target {target.Position} (kind {pull?.Kind})");
         }
+    }
+
+    private static void GhoststrikeCooldown()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = arena.Join("GhostCooldown",
+            new InventoryItem("T8_MAIN_DAGGER") { Active = [null, null, "GHOSTSTRIKE"] });
+        var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(5, 0));
+        var ghost = T("GHOSTSTRIKE");
+        var mark = peer.Events.Count;
+        var start = world.GameNow;
+        Send(session, new CastStartRequest { wf = start, dx = 2, d0 = ghost.Id, d1 = target.Id, d4 = 1 });
+        arena.Run(0.2);
+        var reset = Since(peer, mark).Any(e =>
+            e.Code == EventCodes.SpellCooldownUpdate && e.P.GetValueOrDefault((byte)0) is byte[] and [2]);
+        Check(me.Combat.Cooldowns.TryGetValue(ghost.Id, out var ready)
+              && ready >= start + SpellCasts.Seconds(ghost.RecastDelay) - TimeSpan.TicksPerMillisecond
+              && !reset,
+              $"GHOSTSTRIKE without ASSASSINSPIRIT_STACK x3 keeps {ghost.RecastDelay:0} s of cooldown "
+              + $"({(ready - start) / (double)TimeSpan.TicksPerSecond:0.##} s, reset {reset})");
     }
 
     private static void KillingHitAndMount()

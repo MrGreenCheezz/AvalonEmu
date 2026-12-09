@@ -17,7 +17,7 @@ public static class StatsTest
 {
     public static IEnumerable<(string, Action)> All =>
     [
-        ("kill history: a PvP death and a knockdown fill the kill history (143-146 after GetCharacterStats), 148 has the details JSON, an unknown kill is refused", Kills),
+        ("character stats: 142 carries totals, four fame values, standings and the avatar; kill history 143-146, details 148 and unknown kills", Kills),
         ("conqueror: personal might in SEASON_34 (453), the weekly bar and favor (451, 85), the chest needs premium (18080), claimed once (497 {3}, 18081), saved", Weekly),
     ];
 
@@ -38,23 +38,51 @@ public static class StatsTest
         var (_, _, ash) = arena.Join("Ash", new InventoryItem("T4_MAIN_SWORD"));
         var (_, _, bea) = arena.Join("Bea", new InventoryItem("T5_MAIN_SWORD"));
         var (_, _, cid) = arena.Join("Cid", new InventoryItem("T4_MAIN_SWORD"));
-        var (ds, dp, _) = arena.Join("Dan", new InventoryItem("T4_MAIN_SWORD"));
+        var (ds, dp, dan) = arena.Join("Dan", new InventoryItem("T4_MAIN_SWORD"));
         lock (world.Sync)
         {
             Death.Kill(bea, ash, ash.Id, ash.Character.Name, Death.Cause.NoLoss, false, world.GameNow);
             Pvp.KnockedDown(ash, cid, false, world.GameNow);
+            ash.Character.Silver = 12_345L * 10_000;
+            ash.Character.Fame = 500_000L * 10_000;
+            ash.Character.Reputation = 123.45;
+            (ash.Character.Template, ash.Character.AvatarRing, ash.Character.Appearance, ash.Character.Faction) = (4, 2, 1, 3);
+            ash.Character.MistStanding = 1_000L * 10_000;
+            ash.Character.SmugglerStanding = 2_000L * 10_000;
+            ash.Character.DragonStanding = 3_000L * 10_000;
         }
 
         var mark = dp.Events.Count;
         var stats = Ask(world, ds, dp, new GetCharacterStatsRequest { mf = "Ash", mg = 0 });
         var events = Since(dp, mark);
+        var totals = new CharacterStatsEvent();
+        AlbionSerializer.FillFields(totals, events.First(e => e.Code == EventCodes.CharacterStats).P);
         var kills = new CharacterStatsKillHistoryEvent();
         AlbionSerializer.FillFields(kills, events.First(e => e.Code == EventCodes.CharacterStatsKillHistory).P);
         var downs = new CharacterStatsKnockDownHistoryEvent();
         AlbionSerializer.FillFields(downs, events.First(e => e.Code == EventCodes.CharacterStatsKnockDownHistory).P);
-        Check(stats.ReturnCode == 0 && kills.dpv == "Ash" && kills.dpw is ["Bea"] && kills.dpy is [{ Length: 16 }] && kills.dp0 is [> 0]
+        var avatar = world.Vanity.Catalog.Avatars.ElementAtOrDefault(4)?.Name;
+        Check(stats.ReturnCode == 0 && totals.dnz == "Ash" && totals.dn0 == avatar
+              && totals.don == 4 && totals.dop == 3 && totals.doq == 1
+              && totals.dn4 == 12_345L * 10_000 && totals.dn5 == 500_000L * 10_000 && totals.dn6 == 123.45f
+              && totals.dn7 is { } standings && standings[0] == 1_000L * 10_000 && standings[1] == 2_000L * 10_000
+              && standings[2] == 0 && standings[3] == 3_000L * 10_000
+              && totals.dn8 == 1 && totals.dn9 is > 0 && totals.dob is > 0
+              && kills.dpv == "Ash" && kills.dpw is ["Bea"] && kills.dpy is [{ Length: 16 }] && kills.dp0 is [> 0]
               && downs.dp2 is ["Cid"] && events.Any(e => e.Code == EventCodes.CharacterStatsDeathHistory) && events.Any(e => e.Code == EventCodes.CharacterStatsKnockedDownHistory),
-              $"GetCharacterStats Ash: rc {stats.ReturnCode}, 143 {string.Join(",", kills.dpw ?? [])}, 145 {string.Join(",", downs.dp2 ?? [])}, events {string.Join(",", events.Select(e => e.Code))}");
+              $"GetCharacterStats Ash: rc {stats.ReturnCode}, 142 {totals.dnz}/{totals.dn0}, total {totals.dn5}, "
+              + $"PvP {totals.dn9}, PvE {totals.dob}, 143 {string.Join(",", kills.dpw ?? [])}, 145 {string.Join(",", downs.dp2 ?? [])}, "
+              + $"events {string.Join(",", events.Select(e => e.Code))}");
+
+        mark = dp.Events.Count;
+        Ask(world, ds, dp, new GetCharacterStatsRequest { mf = "", mg = 0 });
+        var ownEvent = Since(dp, mark).First(e => e.Code == EventCodes.CharacterStats);
+        var ownTotals = new CharacterStatsEvent();
+        AlbionSerializer.FillFields(ownTotals, ownEvent.P);
+        Check(ownTotals.dnz == "Dan" && ownTotals.don == dan.Character.Template
+              && ownTotals.dop == dan.Character.Faction && ownTotals.doq == dan.Character.Appearance
+              && ownEvent.P.ContainsKey((byte)25) && ownEvent.P.ContainsKey((byte)27) && ownEvent.P.ContainsKey((byte)28),
+              "an empty GetCharacterStats name resolves to the asking character and sends avatar, faction and body explicitly");
 
         mark = dp.Events.Count;
         Ask(world, ds, dp, new GetCharacterStatsRequest { mf = "Bea", mg = 0 });

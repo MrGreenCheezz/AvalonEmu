@@ -83,11 +83,14 @@ public static class Passives
 
     /// <summary>
     /// CharacterSpellSlot of a castfinishedslot / multispell slot name: mainhand1 0, mainhand2 1, offhandormainhand3 2, armor 3, head 4,
-    /// shoes 5, potion 12, food 13; null for the others (the transformation slots).
+    /// shoes 5, potion 12, food 13, transformationmainhand1 15 … transformationshoes 20; null for the others.
     /// </summary>
     public static byte? SlotOf(string? name) => name switch
     {
-        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5, "potion" => 12, "food" => 13, _ => null,
+        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5,
+        "potion" => 12, "food" => 13, "transformationmainhand1" => 15, "transformationmainhand2" => 16,
+        "transformationoffhandormainhand3" => 17, "transformationarmor" => 18, "transformationhead" => 19,
+        "transformationshoes" => 20, _ => null,
     };
 
     /// <summary>The passives of <paramref name="p"/>'s worn items, made anew when the equipment (or a passive choice) changed.</summary>

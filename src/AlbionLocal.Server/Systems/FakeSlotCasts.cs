@@ -233,7 +233,8 @@ public sealed class FakeSlotCasts(World world)
 
     /// <summary>Whether <paramref name="p"/> is inside an instance whose ChangeCluster {0: 0, 3: true} leads out (a random dungeon, an expedition, a corrupted dungeon, a hellgate).</summary>
     public bool MayEscape(Player p) => p.Map?.Cluster is { } c
-        && (world.Dungeons.Find(c) is not null || world.Expeditions.Find(c) is not null || world.Corrupted.Find(c) is not null || world.Hellgates.Find(c) is not null);
+        && (world.Dungeons.Find(c) is not null || world.Expeditions.Find(c) is not null || world.Corrupted.Find(c) is not null
+            || world.Hellgates.Find(c) is not null || world.StaticDungeons.Of(c) is not null);
 
     /// <summary>
     /// CastStart in slot 21 inside an instance (<see cref="MayEscape"/>): a spell with the escapedungeon effect (any of the three: the client picks

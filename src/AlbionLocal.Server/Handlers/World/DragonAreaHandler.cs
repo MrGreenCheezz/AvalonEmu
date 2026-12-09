@@ -78,9 +78,11 @@ public sealed partial class WorldSession
         if (world.DragonAreas.TryStartKeyRetrieval(player, req.aa8, out var why))
         {
             if (why is null) return new GenericResponse();
+            world.DragonAreas.RefuseKeyRetrieval(player);
             Log.Info(Name, $"'{player.Character.Name}' dragon key retrieval #{req.aa8} refused: {why}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };
         }
+        world.DragonAreas.RefuseKeyRetrieval(player);
         Log.Info(Name, $"'{player.Character.Name}' RetrieveCarriableObjectStart #{req.aa8} refused: not a dragon teleporter");
         return new GenericResponse { ReturnCode = Smugglers.Refused };
     }

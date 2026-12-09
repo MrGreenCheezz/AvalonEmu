@@ -96,6 +96,17 @@ public static class StaticDungeonTest
         Check(b.Player!.Map == dmap && Vector2.Distance(b.Player.PositionAt(DateTime.UtcNow), back.Position) < 20 && mobs.Count > 300 && mobs.All(m => m.Template.Tier == 5)
               && mobs.Count(m => ((MobSpawnPoint)m.Spawn).SpawnBehavior?.EndsWith("_BOSS", StringComparison.Ordinal) == true) == 6,
               $"inside near the exit back ({b.Player.PositionAt(DateTime.UtcNow)} vs {back.Position}), {mobs.Count} T5 mobs, the 6 bosses up");
+        var runningCast = new PendingCast(Client.Spells!.Template("HEROICSTRIKE2")!, 0, 1, null, 0, null,
+            b.Player.PositionAt(DateTime.UtcNow), world.GameNow, world.GameNow + SpellCasts.Seconds(2), 0);
+        lock (world.Sync) SpellCasts.Start(b.Player, runningCast);
+        var escapeRequest = peerB.Responses.Count;
+        lock (world.Sync) b.OnRequest(Request(new CastStartRequest
+        {
+            wf = world.GameNow, dx = FakeSlotCasts.EscapeSlot, d0 = Client.Spells.IdOf("ESCAPE_DUNGEON"), d4 = 0,
+        }, 7), encrypted: false);
+        Check(peerB.Responses.Count == escapeRequest && ReferenceEquals(b.Player.Combat.Cast, runningCast),
+              "slot 21 in a static dungeon is ignored while another action runs: no refusal and no client cancellation");
+        lock (world.Sync) SpellCasts.Cancel(b.Player, runningCast, interrupted: false);
         Check(Events(peerB, EventCodes.StaticDungeonEntrancesDungeonEventStatusUpdates) is [{ d0c: [var own] } s2] && own == stoneroot.Id && s2.d0d![0] == 0 && s2.d0g![0] == 4,
               "Join inside: 499 for Stoneroot itself, no event now (start 0), value HIGH (all mobs alive)");
         foreach (var m in mobs.Take(5))
@@ -107,8 +118,27 @@ public static class StaticDungeonTest
         clock.Advance(TimeSpan.FromSeconds(11));
         var exitBack = dmap.Objects.Values.OfType<Exit>().Single(x => x.World.Id == back.Id);
         Check(Change(world, b, peerB, exitBack.Id, 6) is [{ ReturnCode: 0 } outResponse] && outResponse.Parameters[0] is Entrance, "its exit leads back to 4206");
-        var (cc, _) = Join(world, c.Id);
+        var (cc, peerC) = Join(world, c.Id);
         Check(cc.Player!.Map!.Cluster == Entrance && Vector2.Distance(cc.Player.PositionAt(DateTime.UtcNow), inside.Position) < 20, $"back at the entrance ({cc.Player.PositionAt(DateTime.UtcNow)} vs {inside.Position})");
+
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Check(Change(world, cc, peerC, door.Id, 8) is [{ ReturnCode: 0 }], "the entrance can be used again for the escape test");
+        var (esc, escapePeer) = Join(world, c.Id);
+        var escapeResponses = escapePeer.Responses.Count;
+        lock (world.Sync) esc.OnRequest(Request(new CastStartRequest
+        {
+            wf = world.GameNow, dx = FakeSlotCasts.EscapeSlot, d0 = Client.Spells!.IdOf("ESCAPE_DUNGEON"), d4 = 1,
+        }, 9), encrypted: false);
+        Check(escapePeer.Responses.Count == escapeResponses && world.FakeCasts.Of(esc.Player!) is not null,
+              "slot 21 in a static dungeon starts the 7 s escape cast instead of refusing NotInSlot");
+        clock.Advance(TimeSpan.FromSeconds(8));
+        lock (world.Sync) world.Update();
+        Check(Events(escapePeer, EventCodes.DungonEscapeReady).Count == 1, "the static dungeon escape completes with DungonEscapeReady");
+        var exitAnswers = escapePeer.Responses.Count;
+        lock (world.Sync) esc.OnRequest(Request(new ChangeClusterRequest { eh = true }, 10), encrypted: false);
+        var staticExit = escapePeer.Responses.ElementAtOrDefault(exitAnswers);
+        Check(staticExit is { ReturnCode: 0 } && staticExit.Parameters.GetValueOrDefault((byte)0) is Entrance,
+              "the completed static dungeon escape answers with the open-world entrance cluster");
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }

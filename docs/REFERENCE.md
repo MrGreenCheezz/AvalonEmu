@@ -156,8 +156,8 @@ entrance, a relog keeps the layout, an instance that is gone sends the character
 loop: the mode's boss stands at the fire-drake island, all active loot-chest points are populated, and killing that boss unlocks the
 fire-drake reward chest and the eight `MainQuestLocked` exits. Kills tracked by the instance add dragon energy and key-mob kills add
 teleporter keys per character; `.dragon list` shows both totals. The AlwaysActive way out remains available. Keys:
-`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). All 120 teleporter nodes are
-sent cluster-wide before the 60-connection state table, so every connection is known to the client. The key-bearing Keeper
+`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). Only the current generated
+island's teleporter nodes (normally 3-4) are registered with 677; the full 679 table still carries all 60 connections. The key-bearing Keeper
 Spirit Weaver activates the `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest when it dies;
 the island key appears there, not on the corpse. The common fanatics, druids and giants do not carry it. If a layout omits
 the authored key camp, the fallback Keeper is placed beside an outer-island chest. GM: `.dragon entrance [type]`,
@@ -167,6 +167,8 @@ per young drake. Each kill completes that objective with 543 and sends `DragonAr
 1/4 through 4/4; the fourth switches the state to `BossSpawned`. Killing the fire drake switches it to `BossCleared`. The
 `localquestrewardspawnlocation` points are the key pedestals: each outer-island chest is paired with a key-bearing Keeper or
 its camp boss, and that guardian's death creates the key at its own pedestal and announces it with 698.
+Key insertion and retrieval use the carriable channel events and last 1.5 seconds in place; moving more than 1 m cancels
+the channel, keeps the key carried or inserted and closes the client's action progress.
 Still not modelled: the official quest packets (687-691), Dragon Energy and runestone messages (697/698), interactive
 `teleporternode` routing, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item-power requirement and the exact error
 codes. The first loop uses server-side energy/key progress and the existing loot and exit events. Not checked in the client yet:
@@ -315,6 +317,9 @@ ForcedMovement, so a blink goes to the caster and everyone who sees it as one of
 and the client jumps to the aim point on its next frame. Before, only the onlookers were told (Teleport, event 4), the caster
 stayed put on its own screen and its next step put it back on the server too. A dash's or blink's ForcedMovement now also comes
 before the caster's effect list, in the official order, and a pull goes out as the client's pull kind (4, it was 1 = teleport).
+For DMG_BLINK, the applied `DMG_BLINK_BUFF` (4089) and `DMG_BLINK_IMMUNITY` (4090) are listed before the buff's CastHit. That
+hit triggers the client's `OnSpellHit` repeating light VFX; visual-only applyspell children use the same rule without adding a
+second hit to applied damage spells.
 The info log shows, for every own dash and blink, how far the client's next step was from the path's end and start (`echoes its
 forced move ... m from the path's end`) or that no answer came (`sent no echo`), and every error report the client sends
 (`client error: ...`): if a dash still does not move on screen, that line tells whether the client got it.
@@ -559,6 +564,8 @@ CRYSTAL_COBRA 9. The server derives the offset from `characters.bin` rather than
 Q/W/E/armor/head/shoes abilities cast from CharacterSpellSlot 15-20; the server resolves them from the active
 transformation definition and uses the equipped main hand for item power and energy. Shapeshifter Q/W on-hit events add
 `SHAPE_FEROCITY_STACK`, and the transformation-slot passive applies the matching health bonus when the form starts.
+Multispell names resolve to the same transformation slots: the bear W opens `BEAR_ROAR` for 8 seconds, blocks its holder
+during that window, applies its 7-second timeout cooldown when unused, and carries `BEAR_ROAR`'s recast back to W when cast.
 The events are sent when a form starts
 or changes, when the form ends explicitly, when it times out or is removed by a knockdown, and to a client that first
 sees a player already transformed. The default progress and boolean fields follow the local client's prediction
@@ -3190,9 +3197,9 @@ The statistics windows that had no answer (`../analysis/work/stageR/stats/SPEC.m
 
 - **Kill history** (player menu → Stats): every PvP death and PvP knockdown between two players (not bots) is kept with both
   loadouts, guilds, item powers, the killer's fame and the cluster. Asking a character's stats (GetCharacterStats, before an empty
-  "ack") sends its kills, deaths, knockdowns and times knocked down (the newest 50 each); a row opens the kill details window
-  (GetKillHistoryDetails). The stats totals themselves (event 142) are not sent, so the window's numbers stay empty. `.kills` shows
-  the counts.
+  "ack") sends CharacterStats (142) with the portrait avatar, guild role/name, silver, total and category fame, reputation and
+  the four standing values, then its kills, deaths, knockdowns and times knocked down (the newest 50 each); a row opens the
+  kill details window (GetKillHistoryDetails). `.kills` shows the counts.
 - **Personal might**: the might the client data gives (PvE kill fame × 0.0016, a third in a random dungeon without a party;
   gathering and fishing fame × 0.017; a corrupted dungeon's objective; nothing in orange-warning zones), with or without a guild and
   without `Guild:MightFactor`. It counts for the running client guild season by the client's personal types (PVE, GATHERING,
@@ -3208,7 +3215,7 @@ The statistics windows that had no answer (`../analysis/work/stageR/stats/SPEC.m
   the Armory's builds and usage, a legendary item's history, GetRank (0), the activity chest estimates (0). GetPlayerInfoForStalk
   answers the character's id by name.
 
-Not done: the stats totals (142), PvE deaths in the list, item kill history, the daily might bonus, the season rewards (454-457),
+Not done: PvE deaths in the list, item kill history, the daily might bonus, the season rewards (454-457),
 favor per might and event 496, TrackAchievements. Not checked in the client yet: the kill lists and the details window (the JSON
 layout is read from the client code, not captured), the weekly bar, favor and chest claim, the empty windows.
 

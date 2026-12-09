@@ -145,8 +145,8 @@ public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : Wo
     public override string Kind => "dragon area teleporter";
     public override string TypeName => ConnectionId;
     public override bool LeaveOnRange => false;
-    // The full 679 connection table names every island link, so every node must exist client-side before it is sent.
-    public override AnnounceRange Range => AnnounceRange.Cluster;
+    // DragonAreas registers only the current island's pedestals. The 679 connection table still carries every route.
+    public override AnnounceRange Range => AnnounceRange.Manual;
 
     private Vector2 GlobalOffset(string attribute)
     {
