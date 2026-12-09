@@ -25,7 +25,7 @@ public static class AbyssTest
         ("abyss: helldungeons.xml, the a9c layout of floor 1 (tail, name, client reader) and its cluster (spawns, exits, shrines, mobs)", Layout),
         ("abyss: a Hell Den's entrance (638 keys) and its Open/Closed cycle (639)", Entrance),
         ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622, exits), down to floor 2, up to the Hell Den", Enter),
-        ("abyss Day 7: soul drops, the three-slot shrine and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Day7),
+        ("abyss shrine: soul drops, the unified three-slot shrine delivery and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Shrine),
         ("abyss: floor 3's loot (boss chests, treasures, mob camp nodes), a boss's soul, the soul exit, the keys and key chest, the shutdown damage, the chest exit", Loot),
     ];
 
@@ -179,7 +179,7 @@ public static class AbyssTest
         try { Directory.Delete(dir, true); } catch (IOException) { }
     }
 
-    private static void Day7()
+    private static void Shrine()
     {
         var data = Store.HellDungeons;
         var mode = data.ModeById(0)!;
@@ -235,8 +235,14 @@ public static class AbyssTest
         void Deliver(WorldObject target)
         {
             MistsTest.Move(world, s, target.Position);
+            var responses = peer.Responses.Count;
             lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = target.Id }, (ushort)(200 + target.Id)), encrypted: false);
+            Check(world.Abyss.Busy(me) && peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == 0,
+                  $"the unified Abyss delivery to {target.Kind} marks Busy without a refusal "
+                  + $"(busy {world.Abyss.Busy(me)}, responses {responses}->{peer.Responses.Count}, "
+                  + $"carried {world.Carriables.Of(me)?.Type.Name ?? "none"}, shrine {(target as AbyssSoulShrine)?.State.ToString() ?? "-"})");
             MistsTest.Tick(world, clock, 3.1);
+            Check(!world.Abyss.Busy(me), $"the completed Abyss delivery to {target.Kind} clears Busy");
         }
         for (var i = 0; i < 3; i++)
         {
@@ -284,6 +290,14 @@ public static class AbyssTest
 
         var exitSoul = world.Abyss.SpawnSoul(map, me.PositionAt(DateTime.UtcNow) + new Vector2(1, 0))!;
         PickUp(exitSoul);
+        MistsTest.Move(world, s, soulExit.Position);
+        var cancelResponses = peer.Responses.Count;
+        lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = soulExit.Id }, 700), encrypted: false);
+        Check(world.Abyss.Busy(me) && peer.Responses.Count == cancelResponses + 1 && peer.Responses[^1].ReturnCode == 0,
+              "the unified soul-exit delivery starts and marks Busy");
+        lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectCancelRequest(), 701), encrypted: false);
+        Check(!world.Abyss.Busy(me) && world.Carriables.Of(me)?.Type.Name == "HELL_DUNGEON_SOUL",
+              "op 305 cancels the unified channel, clears Busy and leaves the soul carried");
         Deliver(soulExit);
         Check(soulExit.State == 0,
               $"offering a soul opens the floor's soul exit for {mode.SoulExitOpenSeconds:0} s");

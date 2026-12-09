@@ -361,12 +361,10 @@ public sealed partial class AbyssalDepths(World world)
                     objects.Add(new AbyssResurrectionShrine(world.ObjectIds.Next(), s));
                     break;
             }
-        objects.AddRange(Day7Objects(map, instance, template));
+        objects.AddRange(ShrineObjects(instance, template));
         if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
             map.Difficulty = group.GetValueOrDefault(instance.Level);
         objects.AddRange(FillLoot(map, instance, template)); // AbyssalDepths.Loot.cs: the chests, the treasures and keys planned
-        if (_day7.GetValueOrDefault(instance) is { } day7 && instance.Floor.KeyChest is { } keyChest)
-            day7.KeyChests.Add(keyChest);
         Log.Info("world", $"{instance}: {objects.OfType<AbyssExit>().Count(e => e.Upward)} upward, {open}/{downs.Count} downward open, "
             + $"{objects.OfType<AbyssResurrectionShrine>().Count()} shrine(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
         return objects;
@@ -424,7 +422,8 @@ public sealed partial class AbyssalDepths(World world)
     public void Close(AbyssInstance instance, string why)
     {
         if (instance.Closed) return;
-        CloseDay7(instance);
+        CloseShrines(instance);
+        CloseChannels(instance);
         instance.Closed = true;
         if (world.Maps.Find(instance.Id) is { } map)
         {
@@ -456,7 +455,6 @@ public sealed partial class AbyssalDepths(World world)
     public void Update()
     {
         var now = world.Clock.Now;
-        UpdateDay7(now);
         var data = world.Clusters?.HellDungeonsIfLoaded;
         foreach (var e in _entrances.ToList())
         {
@@ -515,7 +513,11 @@ public sealed partial class AbyssalDepths(World world)
                 Close(instance, "shutdown");
                 continue;
             }
-            if (map is not null) UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
+            if (map is not null)
+            {
+                UpdateSoulShrines(instance, map);
+                UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
+            }
             if (!instance.WarnedShutdown && now >= instance.ShutdownStartAt)
             {
                 instance.WarnedShutdown = true;

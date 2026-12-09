@@ -82,6 +82,9 @@ public sealed partial class AbyssalDepths
     private readonly Dictionary<Player, Channel> _deliveries = [];
     private readonly Dictionary<Player, Channel> _exiting = [];
 
+    /// <summary>Whether an Abyssal Depths delivery or chest-exit channel is under way (the one shared state for other systems).</summary>
+    public bool Busy(Player p) => _deliveries.ContainsKey(p) || _exiting.ContainsKey(p);
+
     private SmugglerData? CarryData => world.Smugglers.Data;
 
     // ---- the fill ----
@@ -216,10 +219,10 @@ public sealed partial class AbyssalDepths
 
     // ---- the deliveries (op 304 / 305) ----
 
-    /// <summary>Whether <paramref name="id"/> is an Abyssal Depths delivery target on <paramref name="p"/>'s floor (a resurrection shrine, a soul exit, a key chest).</summary>
+    /// <summary>Whether <paramref name="id"/> is an Abyssal Depths delivery target on <paramref name="p"/>'s floor (a soul shrine or resurrection shrine, a soul exit, a key chest).</summary>
     public bool IsTarget(Player p, long id) =>
         p.Map is { } map && Find(map.Cluster) is not null && map.Objects.TryGetValue(id, out var o)
-        && o is AbyssResurrectionShrine or AbyssExit { Soul: true } or LootChest { Template.RequiredCarriable: not null };
+        && o is AbyssSoulShrine or AbyssResurrectionShrine or AbyssExit { Soul: true } or LootChest { Template.RequiredCarriable: not null };
 
     /// <summary>
     /// DeliverCarriableObjectStart (op 304) at an Abyssal Depths target: the right carriable carried (a soul for a shrine or soul exit, the chest's
@@ -237,6 +240,15 @@ public sealed partial class AbyssalDepths
         var size = 0f;
         switch (target)
         {
+            case AbyssSoulShrine soulShrine:
+                if (carried.Type.Name != soul) return $"the shrine takes no {carried.Type.Name}";
+                if (soulShrine.State != AbyssSoulShrineState.WaitingForSoul)
+                    return soulShrine.State == AbyssSoulShrineState.AllSlotsOccupied
+                        ? "the shrine has no free soul slot"
+                        : $"the shrine is {soulShrine.State}";
+                if (soulShrine.Used + _deliveries.Values.Count(d => d.Target == soulShrine) >= soulShrine.MaxSlots)
+                    return "the shrine has no free soul slot";
+                break;
             case AbyssResurrectionShrine shrine:
                 if (carried.Type.Name != soul) return $"the shrine takes no {carried.Type.Name}";
                 if (shrine.State != 0) return "the shrine is depleted";
@@ -279,6 +291,23 @@ public sealed partial class AbyssalDepths
         return true;
     }
 
+    /// <summary>The key vault's server-side lock: it opens only after the required key deliveries.</summary>
+    public string? ChestRefused(Player p, LootChest chest)
+    {
+        if (chest.Template.RequiredCarriable != SmugglerData.Key
+            || chest.CarriablesDelivered >= chest.Template.RequiredCarriableAmount) return null;
+        return $"the key vault needs {chest.Template.RequiredCarriableAmount - chest.CarriablesDelivered} more {chest.Template.RequiredCarriable}";
+    }
+
+    /// <summary>A closed floor cancels its deliveries and chest-exit channels before its map goes.</summary>
+    internal void CloseChannels(AbyssInstance instance)
+    {
+        foreach (var p in _deliveries.Where(kv => kv.Value.Map.Cluster == instance.Id).Select(kv => kv.Key).ToList())
+            CancelDeliver(p, "the floor closed");
+        foreach (var p in _exiting.Where(kv => kv.Value.Map.Cluster == instance.Id).Select(kv => kv.Key).ToList())
+            CancelExit(p, "the floor closed");
+    }
+
     /// <summary>The members of <paramref name="p"/>'s team (its party) on <paramref name="map"/> who are dead or knocked down, <paramref name="p"/> left out.</summary>
     private IEnumerable<Player> ToRaise(Player p, Map map)
     {
@@ -300,6 +329,10 @@ public sealed partial class AbyssalDepths
         var instance = Find(map.Cluster);
         switch (ch.Target)
         {
+            case AbyssSoulShrine soulShrine:
+                FinishSoulShrine(p, map, soulShrine);
+                Log.Info("world", $"'{p.Character.Name}' offered a soul at {soulShrine} in {instance}");
+                break;
             case AbyssResurrectionShrine shrine:
                 var raised = ToRaise(p, map).ToList();
                 foreach (var m in raised)

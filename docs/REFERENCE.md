@@ -188,12 +188,14 @@ the downward exits (635) open into the next floor (floor 2 and 3, the same team 
 resurrection shrines (627); at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog keeps
 the layout, a floor that is gone sends the character back.
 
-Day 7 completes the first playable loot/extraction loop. `helldungeonsouldropsetup` gives each mob category its soul chance
+The local shrine layer completes the first playable loot/extraction loop. `helldungeonsouldropsetup` gives each mob category its soul chance
 (orange: standard/champion 2%, miniboss/boss 100%), and a kill leaves the real `HELL_DUNGEON_SOUL` carriable. A floor has a
 three-slot `helldungeonsoulshrine`; DEMON guards keep it Protected, then it accepts souls. Event 625 and update 626 carry the
 client's Protected / WaitingForSoul / AllSlotsOccupied / Depleted state, the slot flags, soul Guids and timestamps. The third
 soul creates three `HD_DEMON_SOUL_REWARD` chests at the tile's authored reward positions. A soul delivered to a resurrection
 shrine raises a downed party member at 30%, while a soul delivered to the floor's soul exit opens that exit for the mode's 30 s.
+All these soul and key targets use one delivery queue, one cancel operation and the same `Busy` state; the local shrine file does
+not run a second channel implementation.
 
 The mode's CHEST/COFFER rules use `treasuredistribution.bin`'s `<HellDungeon>` draws and their initial/final block windows;
 `HD_TREASURE_CHEST_*` and `HD_TREASURE_COFFER_*` are real loot chests. Mob-layer boss chests use the normal BossLocked path.

@@ -199,7 +199,7 @@ public sealed class FakeSlotCasts(World world)
         if (!chest.MayOpen(p)) return $"{chest} is locked (ChestState {chest.ViewerState(p).State})";
         if (world.Corrupted.ChestRefused(p, chest) is { } refused) return refused;
         if (world.Hellgates.ChestRefused(p, chest) is { } lost) return lost; // stageL hellgates phase B: a match's chests are the winners'
-        if (world.Abyss.ChestRefused(p, chest) is { } abyss) return abyss; // Day 7: the key vault
+        if (world.Abyss.ChestRefused(p, chest) is { } abyss) return abyss; // the Abyssal Depths key vault
         var seconds = spell is not null ? spell.CastingTime : DefaultChestSeconds; // 0.5 s OPEN_LOOTCHEST_SOLO, 5 s OPEN_TREASURECHEST
         Start(p, new ChestCast(map, aim, spellId, counter, start, start + SpellCasts.Seconds(seconds), world.Now + TimeSpan.FromSeconds(seconds), chest));
         Log.Info("world", $"'{p.Character.Name}' casts {spell?.Name ?? spellId.ToString(CultureInfo.InvariantCulture)} on {chest}");
