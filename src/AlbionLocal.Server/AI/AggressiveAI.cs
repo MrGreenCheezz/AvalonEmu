@@ -161,7 +161,9 @@ public class AggressiveAI(Mob me) : MobAI(me)
                 : t.RoamingIdleTimeMin + (Math.Max(t.RoamingIdleTimeMin, t.RoamingIdleTimeMax) - t.RoamingIdleTimeMin) * map.Random.NextDouble());
             return;
         }
-        if (Me.Motion.Moving || !map.ObserversOf(Me).Any()) return; // nobody sees it: it stands (active cells, ARCHITECTURE.md §4.3)
+        if (Me.Motion.Moving) return;
+        if (_idleUntil is { } waits && now < waits) return; // waiting (asked before the observers: the cheaper look, the same outcome)
+        if (!map.Observed(Me)) return; // nobody sees it: it stands (active cells, ARCHITECTURE.md §4.3)
         if (_idleUntil is null)
         {
             // Just spawned or back home: a first wait before it moves.
@@ -208,20 +210,26 @@ public class AggressiveAI(Mob me) : MobAI(me)
         var reach = Math.Max(t.AggroRadius, t.AggroConeLength);
         Player? best = null;
         var bestDistance = float.MaxValue;
-        foreach (var p in map.Fighters)
-        {
-            if (!Valid(p, map) || (p.IsMounted && !t.CanAggroMountedPlayers)) continue; // mobs.xml canaggromountedplayers (stageD mounts)
-            if (Me.Foes is { } foes && !foes(p)) continue; // stageQ: a tower guard picks only its faction's enemies
-            if (Systems.SpellEffects.InvisibleToMobs(p, world.GameNow)) continue; // invisibility to mobs (stageD effects batch 2): no aggro
-            var at = p.PositionAt(DateTime.UtcNow);
-            var d = Vector2.Distance(here, at);
-            if (d > reach || d >= bestDistance) continue;
-            if (d > t.AggroRadius && !InCone(here, at)) continue;
-            if (!Sees(world, map, here, at)) continue; // behind a wall (stageN mobnav)
-            (best, bestDistance) = (p, d);
-        }
+        // Every idle mob asks every tick, so the distance goes first (most players are far) and the clock is read once; the other
+        // checks are pure, so their order does not change the pick: the nearest player that passes them all.
+        var utc = DateTime.UtcNow;
+        foreach (var p in map.FighterPlayers) Consider(p);
+        foreach (var p in map.FighterCompanions) Consider(p);
         if (best is not null && world.Modules.BeforeAggro(Me, best)) return null; // the modules' Mobs.OnBeforeAggro
         return best;
+
+        void Consider(Player p)
+        {
+            var at = p.PositionAt(utc);
+            var d = Vector2.Distance(here, at);
+            if (d > reach || d >= bestDistance) return;
+            if (!Valid(p, map) || (p.IsMounted && !t.CanAggroMountedPlayers)) return; // mobs.xml canaggromountedplayers (stageD mounts)
+            if (Me.Foes is { } foes && !foes(p)) return; // stageQ: a tower guard picks only its faction's enemies
+            if (Systems.SpellEffects.InvisibleToMobs(p, world.GameNow)) return; // invisibility to mobs (stageD effects batch 2): no aggro
+            if (d > t.AggroRadius && !InCone(here, at)) return;
+            if (!Sees(world, map, here, at)) return; // behind a wall (stageN mobnav)
+            (best, bestDistance) = (p, d);
+        }
     }
 
     /// <summary>Whether <paramref name="at"/> lies within the frontal cone (half of aggrofrontalconeangle either side of its facing).</summary>
@@ -255,7 +263,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         _lastSwing = world.Now;
         _aim = null;
         _idleUntil = null;
-        Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
+        if (Log.Level <= LogLevel.Debug) Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
             $"{Me} fights '{target.Character.Name}': first basic attack ready in {(_nextSwing - world.GameNow) / (double)TimeSpan.TicksPerSecond:0.###} s"));
         OnEnterCombat(world);
         world.Modules.MobAggro(Me, target); // the modules' Mobs.OnAggro
@@ -447,7 +455,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         WindupEnd = damageAt;
         var flight = melee ? 0 : Vector2.Distance(Me.Position, target.PositionAt(DateTime.UtcNow)) / world.Combat.AutoAttackProjectileSpeed;
         var impact = damageAt + SpellCasts.Seconds(flight);
-        Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
+        if (Log.Level <= LogLevel.Debug) Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
             $"{Me} starts a basic attack on '{target.Character.Name}': hit in {(impact - now) / (double)TimeSpan.TicksPerSecond:0.###} s"));
         byte type = t.AttackType switch { "ranged" => 2, "magic" => 4, _ => 1 };
         map.SendToObservers(Me, new AttackEvent
@@ -576,7 +584,15 @@ public class AggressiveAI(Mob me) : MobAI(me)
             }
             else map.SendToObservers(Me, buff.Effects(Me.Id, now));
         });
-        WalkHome(world, map); // keepPositionOnReset: home already, a no-op
+        // StageR spell-effects: a returnhomespell with teleporttohome (the fire dragons' MOB_DRAGON_RESET) puts the mob home at once [assume:
+        // at the reset, not after the spell's 1.6 s cast]; every other mob runs home.
+        if (world.Spells?.Template(t.ReturnHomeSpell ?? ReturnHomeBuff.DefaultSpell) is { } returnSpell
+            && returnSpell.Effects.Any(e => e.Name.LocalName == "teleporttohome"))
+        {
+            Me.Motion.Teleport(Me.Home, Me.HomeDirection);
+            Log.Debug("ai", $"{Me} teleports home ({returnSpell.Name})");
+        }
+        else WalkHome(world, map); // keepPositionOnReset: home already, a no-op
         OnResetDone(world, map);
     }
 

@@ -31,7 +31,7 @@ public sealed partial class SqliteCharacterRepository : IAllianceStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction(); // disposed without Commit = rolled back
+            using var tx = Begin(); // disposed without Commit = rolled back
             using (var upsert = Command("""
                        INSERT INTO alliances (id, name, tag, founder, created) VALUES ($id, $name, $tag, $founder, $created)
                        ON CONFLICT (id) DO UPDATE SET founder = $founder

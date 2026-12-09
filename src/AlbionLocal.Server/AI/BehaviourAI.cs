@@ -514,7 +514,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             _moveReady[m] = _moveEnd + SpellCasts.Seconds(m.Cooldown);
             if (!m.AutoAttacks) NextSwing = Math.Max(NextSwing, _moveEnd);
             RestartLeash(world);
-            AlbionLocal.Photon.Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
+            if (AlbionLocal.Photon.Log.Level <= AlbionLocal.Photon.LogLevel.Debug) AlbionLocal.Photon.Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
                 $"{Me} repositions {Vector2.Distance(here, dest):0.#} m at {m.Angle:0}° from {(candidate == Me ? "its facing" : $"#{candidate.Id}")}"));
             RunEvent(world, map, m.Events, "onMovementStarted", null);
             return true;

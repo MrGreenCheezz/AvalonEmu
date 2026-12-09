@@ -467,7 +467,7 @@ public sealed class AvalonRoads(World world, IRoadStore? store)
         if (clock >= _nextFlush)
         {
             _nextFlush = clock + FlushInterval;
-            Flush();
+            if (!Flush(FlushRows)) _nextFlush = clock; // more than one batch's worth (the first flush after a start): the next pass goes on
         }
     }
 
@@ -722,30 +722,52 @@ public sealed class AvalonRoads(World world, IRoadStore? store)
     // ---- the store ----
 
     /// <summary>Writes the changes since the last batch (one transaction); also at the end (World.Dispose).</summary>
-    public void Flush()
+    public void Flush() => Flush(int.MaxValue);
+
+    /// <summary>
+    /// The most links and spots one batch of the world tick writes (<see cref="Update"/>): the first flush after a start is every exit's row (about
+    /// 4900), which took one tick of 25-45 ms; now a few passes of about 2 ms. What is left stays dirty and goes in the next pass (a crash between
+    /// two loses no more than the unbatched rows would have: the restore takes each row on its own merits).
+    /// </summary>
+    private const int FlushRows = 1000;
+
+    /// <summary>Writes at most <paramref name="max"/> of the changed links and spots (and every dropped link) in one transaction; true when none is left.</summary>
+    private bool Flush(int max)
     {
-        if (_dirtyLinks.Count == 0 && _droppedLinks.Count == 0 && _dirtySlots.Count == 0) return;
+        if (_dirtyLinks.Count == 0 && _droppedLinks.Count == 0 && _dirtySlots.Count == 0) return true;
         if (store is null)
         {
             _dirtyLinks.Clear();
             _droppedLinks.Clear();
             _dirtySlots.Clear();
-            return;
+            return true;
         }
-        var links = _dirtyLinks.Where(l => _links.ContainsKey(l.Id)).Select(l => new RoadLinkRow(l.Id, l.Out.Cluster, l.Out.Path, l.In.Cluster, l.In.Path, l.Type, l.Opened,
+        var all = _dirtyLinks.Count + _dirtySlots.Count <= max;
+        var takenLinks = all ? null : _dirtyLinks.Take(max).ToList();
+        var takenSlots = all ? null : _dirtySlots.Take(max - takenLinks!.Count).ToList();
+        IEnumerable<RoadLink> dirtyLinks = takenLinks ?? (IEnumerable<RoadLink>)_dirtyLinks;
+        IEnumerable<RoadSlot> dirtySlots = takenSlots ?? (IEnumerable<RoadSlot>)_dirtySlots;
+        var links = dirtyLinks.Where(l => _links.ContainsKey(l.Id)).Select(l => new RoadLinkRow(l.Id, l.Out.Cluster, l.Out.Path, l.In.Cluster, l.In.Path, l.Type, l.Opened,
             l.Closes, l.Charges, l.NextCharge, l.RecentUntil)).ToList();
-        var slots = _dirtySlots.Where(s => s.State is RoadSlotState.Idle or RoadSlotState.Searching)
+        var slots = dirtySlots.Where(s => s.State is RoadSlotState.Idle or RoadSlotState.Searching)
             .Select(s => new RoadSlotRow(s.Cluster, s.Path, (int)s.State, s.Keyword, s.Closes)).ToList();
-        var dropped = _dirtySlots.Where(s => s.State is not (RoadSlotState.Idle or RoadSlotState.Searching)).Select(s => (s.Cluster, s.Path)).ToList();
+        var dropped = dirtySlots.Where(s => s.State is not (RoadSlotState.Idle or RoadSlotState.Searching)).Select(s => (s.Cluster, s.Path)).ToList();
         try { store.SaveRoads(links, [.. _droppedLinks], slots, dropped); }
         catch (Exception e)
         {
             Log.Error("db", $"roads: {links.Count} link(s) and {slots.Count + dropped.Count} spot(s) not saved: {e.Message}");
-            return; // kept for the next batch
+            return true; // kept for the next batch, a flush interval later
         }
-        _dirtyLinks.Clear();
         _droppedLinks.Clear();
-        _dirtySlots.Clear();
+        if (all)
+        {
+            _dirtyLinks.Clear();
+            _dirtySlots.Clear();
+            return true;
+        }
+        foreach (var l in takenLinks!) _dirtyLinks.Remove(l);
+        foreach (var s in takenSlots!) _dirtySlots.Remove(s);
+        return _dirtyLinks.Count == 0 && _dirtySlots.Count == 0;
     }
 
     // ---- the GM's and the players' views (.roads) ----

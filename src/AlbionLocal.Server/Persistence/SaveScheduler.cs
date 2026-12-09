@@ -154,6 +154,12 @@ public sealed class SaveScheduler : IDisposable
         return _repository.Find(id);
     }
 
+    /// <summary>The snapshot of <paramref name="id"/> still waiting for the writer (or a retry), not copied: only to read; null when none.</summary>
+    public Character? Queued(Guid id)
+    {
+        lock (_gate) return _queued.GetValueOrDefault(id);
+    }
+
     /// <summary>
     /// Waits until every queued snapshot is written or its latest write has failed (it stays queued for the retry).
     /// Not under World.Sync (it would hold up the world meanwhile).

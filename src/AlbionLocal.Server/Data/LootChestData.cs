@@ -52,6 +52,10 @@ public sealed class LootChestData
                 // public issue #19 (analysis/work/coffers/SPEC.md §1): the contested treasures' countdown, PvP circle, channel and size
                 ProtectionSeconds = D(c, "protectiontimeseconds", 0), PvpZoneRadius = D(c, "pvpzoneradius", 0),
                 AlwaysChannel = (string?)c.Attribute("alwaysrequireschanneling") == "true", ChestType = (string?)c.Attribute("chesttype") ?? "",
+                // stageR abyss: the key chests (TREASURE_VAULT_HELL_DUNGEON_*: 3 HELL_DUNGEON_KEY, the chest exit at attachmentoffset 7 0)
+                RequiredCarriable = (string?)c.Attribute("requiredcarriabletypeforunlock") is { Length: > 0 } carriable ? carriable : null,
+                RequiredCarriableAmount = (int)D(c, "requiredcarriableamountforunlock", 0),
+                AttachmentOffset = TileMath.V2((string?)c.Attribute("attachmentoffset")),
             });
         }
         // The spawnpoint kinds of the file (stageH bosses SPEC §4.2-4.4; LootChestSpawnpointChestUpgrade, the Roads of Avalon chests,
@@ -219,6 +223,14 @@ public sealed record LootChestTemplate(string Name, string Prefab, string? NameL
 
     /// <summary>chesttype (treasurecoffer, treasurechestsmall, treasurechestmedium, treasurechestlarge, factionchest…); "" without.</summary>
     public string ChestType { get; init; } = "";
+
+    /// <summary>requiredcarriabletypeforunlock / …amountforunlock: the carriables that unlock it (LockedByMissingCarriables until delivered); null = none.</summary>
+    public string? RequiredCarriable { get; init; }
+
+    public int RequiredCarriableAmount { get; init; }
+
+    /// <summary>attachmentoffset ("7 0" on the Abyssal Depths key chests); null without.</summary>
+    public System.Numerics.Vector2? AttachmentOffset { get; init; }
 
     /// <summary>
     /// NewLootChest key 4, the tile the client places (clj.arn 0x180B496D0: "No tileid set loot chest" and nothing placed without one;

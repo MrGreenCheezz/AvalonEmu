@@ -106,7 +106,7 @@ public sealed class VisibilityTracker(Player player)
     public void Join(Map map, Vector2 position)
     {
         _map = map;
-        _known.Clear();
+        ClearKnown();
         _unlisted.Clear();
         _listedSent.Clear();
         _accessPending = [];
@@ -321,7 +321,7 @@ public sealed class VisibilityTracker(Player player)
             if (o.Range == AnnounceRange.Window && !(instance && o is Exit) && CellGrid.Distance(o.Cell, cell) >= Options.LeaveCells) (gone ??= []).Add(o);
         foreach (var o in gone ?? [])
         {
-            _known.Remove(o);
+            RemoveKnown(o);
             if (o is Harvestable { Listed: true } h) _unlisted.Remove(h);
             // Never the player's own id: that would make the client ignore every later Leave (ciy.a 0x18096dd50 sets +0xc0).
             else if (o.LeaveOnRange && o.Id != player.Id) Send(o.BuildLeave());
@@ -366,7 +366,7 @@ public sealed class VisibilityTracker(Player player)
     /// <summary>An object taken off the map (a mob despawned): a Leave when the client knows it, then it is forgotten.</summary>
     public void Forget(WorldObject o)
     {
-        if (!_known.Remove(o)) return;
+        if (!RemoveKnown(o)) return;
         if (o is Harvestable { Listed: true } h) _unlisted.Remove(h);
         else if (o.LeaveOnRange && o.Id != player.Id) Send(o.BuildLeave());
     }
@@ -374,7 +374,7 @@ public sealed class VisibilityTracker(Player player)
     private void Enter(WorldObject o)
     {
         if (o is Building { IsInitiallyVisible: false }) return;
-        if (!_known.Add(o)) return;
+        if (!AddKnown(o)) return;
         if (o is Harvestable { Listed: true } h) // an enchanted resource node comes as its own event 40
         {
             _unlisted.Add(h);
@@ -390,4 +390,55 @@ public sealed class VisibilityTracker(Player player)
     }
 
     private void Send(AlbionEvent e) => player.Session.Send(e);
+
+    // ---- the observer counts (WorldObject.ObserverCount, Map.Observed)
+
+    /// <summary>
+    /// The map whose <see cref="Map.Players"/> holds the player (<see cref="Map.Add"/> to <see cref="Map.Remove"/>); null off one, and always for a
+    /// bot. An object's <see cref="WorldObject.ObserverCount"/> counts this tracker exactly while the object is in <see cref="_known"/> and its
+    /// <see cref="WorldObject.Map"/> is this map: every change of either goes through <see cref="AddKnown"/>, <see cref="RemoveKnown"/>,
+    /// <see cref="ClearKnown"/>, <see cref="Attach"/> and <see cref="Detach"/>, and the map counts an object anew when it comes onto it.
+    /// </summary>
+    private Map? _counted;
+
+    /// <summary>The player went into <paramref name="map"/>'s players: the objects of that map it knows count it from now on.</summary>
+    internal void Attach(Map map)
+    {
+        if (_counted == map) return;
+        if (_counted is { } other) Detach(other);
+        _counted = map;
+        foreach (var o in _known)
+            if (o.Map == map) o.ObserverCount++;
+    }
+
+    /// <summary>The player left <paramref name="map"/>'s players: the objects it knows there no longer count it.</summary>
+    internal void Detach(Map map)
+    {
+        if (_counted != map) return;
+        foreach (var o in _known)
+            if (o.Map == map) o.ObserverCount--;
+        _counted = null;
+    }
+
+    private bool AddKnown(WorldObject o)
+    {
+        if (!_known.Add(o)) return false;
+        if (_counted is { } map && o.Map == map) o.ObserverCount++;
+        return true;
+    }
+
+    private bool RemoveKnown(WorldObject o)
+    {
+        if (!_known.Remove(o)) return false;
+        if (_counted is { } map && o.Map == map) o.ObserverCount--;
+        return true;
+    }
+
+    private void ClearKnown()
+    {
+        if (_counted is { } map)
+            foreach (var o in _known)
+                if (o.Map == map) o.ObserverCount--;
+        _known.Clear();
+    }
 }

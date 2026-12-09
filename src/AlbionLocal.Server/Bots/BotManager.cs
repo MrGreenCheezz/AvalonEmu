@@ -840,7 +840,7 @@ public sealed partial class BotManager(World world)
         bot.Visibility.Join(map, at);
         bot.Visibility.AnnounceSelf(); // the humans already in range get its NewCharacter now (Join deferred it)
         BotCombat.Eat(this, bot); // stageN botpower: its meal's buff (Bots:Combat:Food)
-        Log.Debug("bots", string.Create(CultureInfo.InvariantCulture,
+        if (Log.Level <= LogLevel.Debug) Log.Debug("bots", string.Create(CultureInfo.InvariantCulture,
             $"map {map.Cluster}: {role} bot '{name}' T{tier}{(isElite ? " elite" : "")} ({info.PersonaId}{(identity is null ? "" : $", roster #{identity.Index}")}) at ({at.X:0.#}, {at.Y:0.#}), {gear.Count} items, seen by {bot.Observers.Count}"));
         return bot;
     }

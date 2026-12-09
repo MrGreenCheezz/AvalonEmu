@@ -33,6 +33,32 @@ public sealed class HellDungeonData
     /// <summary>&lt;globalsettings chestexitprefabtilename&gt;, chestexitchannelseconds (2), chestexitclosetimeseconds (60).</summary>
     public string ChestExitTile { get; private init; } = "HIGHLAND_DEAD_DNG_HELL_EXIT_CHEST";
 
+    /// <summary>chestexitclosetimeseconds (60): how long the chest exit stands; chestexitchannelseconds (2): its channel.</summary>
+    public double ChestExitCloseSeconds { get; private init; } = 60;
+
+    public double ChestExitChannelSeconds { get; private init; } = 2;
+
+    /// <summary>soulcarriabletype (HELL_DUNGEON_SOUL) and soulcarriablerarity (0): what a mob's soul drop is.</summary>
+    public string SoulCarriable { get; private init; } = "HELL_DUNGEON_SOUL";
+
+    public byte SoulRarity { get; private init; }
+
+    /// <summary>The carriables.xml key type of the key chests (lootchests.xml requiredcarriabletypeforunlock of TREASURE_VAULT_HELL_DUNGEON_*).</summary>
+    public const string KeyCarriable = "HELL_DUNGEON_KEY";
+
+    /// <summary>shutdownprocessstackspell / shutdownprocessdamagespell / shutdownprocessspellinterval (HELLDUNGEON_STACK, HELLDUNGEON_DAMAGE, 60 s).</summary>
+    public string ShutdownStackSpell { get; private init; } = "HELLDUNGEON_STACK";
+
+    public string ShutdownDamageSpell { get; private init; } = "HELLDUNGEON_DAMAGE";
+
+    public double ShutdownSpellInterval { get; private init; } = 60;
+
+    /// <summary>resurrectioneffectspell (HELL_DUNGEON_RESURRECTION_EFFECT): the VFX buff of a resurrection at a shrine.</summary>
+    public string ResurrectionSpell { get; private init; } = "HELL_DUNGEON_RESURRECTION_EFFECT";
+
+    /// <summary>&lt;helldungeonsouldropsetups&gt;: setup name → mobs.xml mobtypecategory (lower case) → the chance a killed mob drops a soul.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> SoulDrops { get; private init; } = new Dictionary<string, IReadOnlyDictionary<string, double>>();
+
     /// <summary>&lt;modetypesetting playerdeathvisualevent&gt; and the rest are client-side only.</summary>
     public IReadOnlyList<HellDungeonMode> Modes { get; private init; } = [];
 
@@ -73,7 +99,14 @@ public sealed class HellDungeonData
             S(m, "clusterdisplayname"), (int)D(m, "maxteamsize", 1), S(m, "mapset"), D(m, "soulexitopenduration", 0), D(m, "itempowerrequirement", 0))
         {
             DifficultyGroup = (string?)m.Attribute("instancerandomdungeondifficultygroup"),
+            KeySpawns = m.Elements("difficultylevel").SelectMany(l => l.Elements("keyspawn").Select(k => new HellDungeonKeySpawn((int)D(l, "level", 0),
+                D(k, "keyspawndelayinseconds", 0), D(k, "spawnminimumdistance", 0), Math.Max(0, (int)D(k, "keyamount", 1))))).ToList(),
+            Treasures = (m.Element("treasures")?.Elements("subtype") ?? []).Select(t => new HellDungeonTreasure(S(t, "name").ToUpperInvariant(), Math.Max(0, (int)D(t, "rolls", 1)),
+                D(t, "chance", 1), D(t, "initialblocktimeseconds", 0), D(t, "finalblocktimeseconds", 0), (int)D(t, "mindifficulty", 0))).ToList(),
         }).ToList();
+        var soulDrops = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
+        foreach (var s in root.Element("helldungeonsouldropsetups")?.Elements("helldungeonsouldropsetup") ?? [])
+            soulDrops.TryAdd(S(s, "name"), s.Elements("mobcategory").GroupBy(c => S(c, "category").ToLowerInvariant()).ToDictionary(g => g.Key, g => D(g.First(), "chance", 0)));
         var sets = new Dictionary<string, IReadOnlyList<HellDungeonMap>>(StringComparer.Ordinal);
         foreach (var s in root.Element("helldungeonmaps")?.Elements("mapset") ?? [])
             if ((string?)s.Attribute("name") is { Length: > 0 } name)
@@ -83,6 +116,7 @@ public sealed class HellDungeonData
                     Weight = D(m, "weight", 1), SoftLimit = (int)D(m, "softplayerlimitmax", 16), DownwardOpenMin = (int)D(m, "downwardexitsopenmin", 0),
                     DownwardOpenMax = (int)D(m, "downwardexitsopenmax", 0), CloseSeconds = D(m, "clusterclosetime", 300), ShutdownStartSeconds = D(m, "clustershutdownstart", 720),
                     ShutdownDamageSeconds = D(m, "clustershutdowndamagestart", 900), ShutdownSeconds = D(m, "clustershutdowntime", 1020),
+                    SoulDropSetup = (string?)m.Attribute("souldropsetup"),
                 })];
         var pools = new Dictionary<string, DragonTemplatePool>(StringComparer.Ordinal);
         foreach (var p in root.Element("helldungeontemplates")?.Elements("templatepool") ?? [])
@@ -124,6 +158,13 @@ public sealed class HellDungeonData
             CityPartySeconds = g is null ? 60 : D(g, "citypartyentrancetimer", 60),
             DownwardPartySeconds = g is null ? 300 : D(g, "downwardpartyentrancetimer", 300),
             ChestExitTile = G("chestexitprefabtilename", "HIGHLAND_DEAD_DNG_HELL_EXIT_CHEST"),
+            ChestExitCloseSeconds = g is null ? 60 : D(g, "chestexitclosetimeseconds", 60),
+            ChestExitChannelSeconds = g is null ? 2 : D(g, "chestexitchannelseconds", 2),
+            SoulCarriable = G("soulcarriabletype", "HELL_DUNGEON_SOUL"), SoulRarity = g is null ? (byte)0 : (byte)D(g, "soulcarriablerarity", 0),
+            ShutdownStackSpell = G("shutdownprocessstackspell", "HELLDUNGEON_STACK"), ShutdownDamageSpell = G("shutdownprocessdamagespell", "HELLDUNGEON_DAMAGE"),
+            ShutdownSpellInterval = g is null ? 60 : D(g, "shutdownprocessspellinterval", 60),
+            ResurrectionSpell = G("resurrectioneffectspell", "HELL_DUNGEON_RESURRECTION_EFFECT"),
+            SoulDrops = soulDrops,
             Modes = modes, MapSets = sets, Pools = pools, Masters = masters, Templates = templates,
             Factions = [.. root.Element("factionweightingtable")?.Elements("faction").Select(f => (S(f, "id"), D(f, "weight", 1))).Where(f => f.Item2 > 0) ?? []],
         };
@@ -137,7 +178,22 @@ public sealed class HellDungeonData
 public sealed record HellDungeonMode(int Id, string Name, string ClusterType, string DisplayName, int MaxTeam, string MapSet, double SoulExitOpenSeconds, double ItemPower)
 {
     public string? DifficultyGroup { get; init; }
+
+    /// <summary>The &lt;keyspawn&gt;s of its &lt;difficultylevel&gt;s (only level 2 has them: 3+1+1 keys duo, 5+1+1+1 trio).</summary>
+    public IReadOnlyList<HellDungeonKeySpawn> KeySpawns { get; init; } = [];
+
+    /// <summary>&lt;treasures&gt; &lt;subtype&gt;: CHEST (1 roll, from difficulty 1), COFFER (3 rolls).</summary>
+    public IReadOnlyList<HellDungeonTreasure> Treasures { get; init; } = [];
+
+    /// <summary>"2V2" for a duo mode, "3V3" for a trio one: the suffix of its lootchests.xml HD_* spawnpoints [data: HD_TREASURE_CHEST_2V2, HD_DEMON_CHEST_BOSS_3V3].</summary>
+    public string TeamTag => $"{MaxTeam}V{MaxTeam}";
 }
+
+/// <summary>A &lt;keyspawn&gt;: at difficulty level <see cref="Level"/>, <see cref="Amount"/> keys <see cref="DelaySeconds"/> after the floor's start, at least <see cref="MinDistance"/> m away.</summary>
+public sealed record HellDungeonKeySpawn(int Level, double DelaySeconds, double MinDistance, int Amount);
+
+/// <summary>A &lt;treasures&gt; &lt;subtype&gt; of a mode: rolls × chance from difficulty <see cref="MinDifficulty"/>, standing uniform(initial, final block time) after the start.</summary>
+public sealed record HellDungeonTreasure(string Subtype, int Rolls, double Chance, double InitialBlockSeconds, double FinalBlockSeconds, int MinDifficulty);
 
 /// <summary>
 /// A &lt;map&gt; of a map set: its id, difficulty level (0-2: the floors one below the other), master, template pool, tier, subbiome (dead: the
@@ -154,6 +210,9 @@ public sealed record HellDungeonMap(string Id, int Level, string Master, string 
     public double ShutdownStartSeconds { get; init; } = 720;
     public double ShutdownDamageSeconds { get; init; } = 900;
     public double ShutdownSeconds { get; init; } = 1020;
+
+    /// <summary>souldropsetup (HELL_DUNGEON_ORANGE_SOUL_SETUP): its mobs' soul drop chances (<see cref="HellDungeonData.SoulDrops"/>).</summary>
+    public string? SoulDropSetup { get; init; }
 
     /// <summary>The templates folder of the subbiome (dead → DEAD).</summary>
     public string Folder => SubBiome.ToLowerInvariant() switch { "dead" => "DEAD", "red" => "RED", "green" => "GREEN", _ => "NONE" };

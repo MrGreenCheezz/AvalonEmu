@@ -108,8 +108,28 @@ public interface ICharacterRepository : IDisposable
     /// <summary>All characters of all accounts in creation order.</summary>
     IReadOnlyList<Character> List();
 
+    /// <summary>
+    /// The faction fields of all characters in creation order (the internal API's faction pages): what <see cref="List()"/> gives
+    /// for them, without reading the rest of every character (its JSON columns and its items).
+    /// </summary>
+    IReadOnlyList<FactionRow> FactionRows() =>
+        [.. List().Select(c => new FactionRow(c.Id, c.Name, c.Faction, c.FactionStanding, c.FactionPoints))];
+
     /// <summary>The characters of <paramref name="account"/> in creation order (the login's character list).</summary>
     IReadOnlyList<Character> List(Guid account);
+
+    /// <summary>
+    /// How many characters each account has (the accounts that have none are missing): the admin panel's account list, one COUNT instead of a
+    /// <see cref="List(Guid)"/> of every character of every account.
+    /// </summary>
+    IReadOnlyDictionary<Guid, int> CharacterCounts() => List().GroupBy(c => c.Account).ToDictionary(g => g.Key, g => g.Count());
+
+    /// <summary>
+    /// The id, name, silver, fame and cluster of each character of <paramref name="account"/> in creation order (the admin panel's account
+    /// page): what <see cref="List(Guid)"/> gives for them, without the rest of each character and its items.
+    /// </summary>
+    IReadOnlyList<CharacterSummary> Summaries(Guid account) =>
+        [.. List(account).Select(c => new CharacterSummary(c.Id, c.Name, c.Silver, c.Fame, c.Cluster))];
 
     Character? Find(Guid id);
 
@@ -140,3 +160,9 @@ public interface ICharacterRepository : IDisposable
     /// <summary>Deletes the character with its items and progression; false when there is none of that name.</summary>
     bool Delete(string name);
 }
+
+/// <summary>A character's few fields of the admin panel's account page (<see cref="ICharacterRepository.Summaries"/>).</summary>
+public sealed record CharacterSummary(Guid Id, string Name, long Silver, long Fame, string Cluster);
+
+/// <summary>A character's faction fields (<see cref="ICharacterRepository.FactionRows"/>).</summary>
+public sealed record FactionRow(Guid Id, string Name, byte Faction, long[] FactionStanding, long[] FactionPoints);

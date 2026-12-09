@@ -169,12 +169,18 @@ with the way back and the HELL_DUNGEON_JOINED_FROM_STATIC_ENTRANCE_DEBUFF. Insid
 HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den, 5-8 of
 the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) closed, the
 resurrection shrines (627) standing; at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog
-keeps the layout, a floor that is gone sends the character back. Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`,
-`CheckItemPower` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den you stand in), `.abyss shut`
-(the floor you are in). Not done (no capture, server rules unknown): souls, soul and room shrines, the soul exit's and the shrines' use,
-keys, key chests and the chest exit (636), treasures and loot chests, the party binding of the entrance (534-536), the real matchmaking,
-the shutdown damage spells. Not checked in the client yet: the entrance and its window, the floors as the client builds them, the exits,
-the 622 shutdown display.
+keeps the layout, a floor that is gone sends the character back. Loot: the mobs' own loot; the boss and miniboss layers' demon chests
+(locked until no boss or miniboss stands within `BossChestRadius`); the mode's treasures (3 coffers, from floor 2 a chest, each appearing
+3-9 min after the start with a PvP circle); the floors' mob camp nodes (the HellDungeon resource presets). Souls: a killed mob drops a
+HELL_DUNGEON_SOUL on the ground by the map's chance (bosses and minibosses always, others 2 %); carried to a resurrection shrine it raises the
+team's dead or knocked-down members and depletes the shrine; carried to a soul exit it opens it for 30 s, and whoever steps in leaves the
+Depths. Keys (floor 3): keys drop on the key markers 5, 8 and 10 min after the start; three delivered unlock the key chest, whose opening
+raises the chest exit (636, 60 s, a 2 s channel out). From the shutdown's damage start (15 min) everyone inside gets HELLDUNGEON_DAMAGE and
+a HELLDUNGEON_STACK each minute (up to 2). Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`, `CheckItemPower`,
+`BossChestRadius`, `ResurrectHealthShare` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den
+you stand in), `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the party binding of
+the entrance (534-536), the real matchmaking, the rankings. Not checked in the client yet: the entrance and its window, the floors as the
+client builds them, the exits, the 622 shutdown display, the souls, keys and chests.
 
 The character database gets new columns (schema v2: facing, previous cluster, pending transfer) the first time this
 version starts; a server build from before step 13 then refuses the file ("schema version 2 is newer").
@@ -480,7 +486,7 @@ around), the bosses' `<AI>` onDeath effects, the mobs' changeaggro (alarm traps 
 mammoths drop their target) and the tracking mobs' EscapeSpellSequence (`.mob escape`; the hunts that trigger it are not
 there yet). The two-step weapon spells that recast at a stored target work: AFTER_IMAGE's return, the knuckles' punch and
 counter dash, the ice sculpture's explosion, the spider thread's pull, the holy shield's second cast.
-StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 95 of 125 kinds run, 82 before):
+StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 114 of 125 kinds run, 82 before):
 the cloth and leather shoes' FROSTWALK, DEMONWALK and AFTER_IMAGE and the infernal staff's HUMAN_TORCH cast their follow-up
 spell every few metres moved (castspellafterdistancemoved; also every 1 s or 1.5 s standing); the bow's SPEEDARCHER_KITE
 debuffs its archer while enemy players stand within 6 m and the panther form turns invisible after 1 s with no enemy within
@@ -488,10 +494,15 @@ debuffs its archer while enemy players stand within 6 m and the panther form tur
 or interrupt protection with it (removeeffectoneventactive); the faction mounts' spells and the transformation tome
 dismount (with the mount blocked 15 / 5 s); the blocker debuffs of the safe portal, the dragon area entrance and the
 Brecilien static entrance now really hold (cannotuseobject was not listed, so their name checks never saw them);
-DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s. Not done (the SPEC has
-the reasons): the carried objects (playertracking, storage, the faction standards and power crystals), link (SOUL_LINK),
-drag (TRIPLE_KICK), the lore snippets, kill-emote charges, premium days, smugglers' standing, the fire dragon's own kinds
-(turn, teleporttohome, killmob, destroybuilding, hideharvestable) and the hideout debuffs. Not checked in the client yet.
+DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s. Second round (114 of
+125 kinds run): "Buy a round" gives its objective's 750 smugglers standing (awardstanding, triggerpvpchallenge); the noble
+robes' "Make it Rain" costs its 5000 / 15 000 silver and drops 4000 / 12 000 in piles anyone may take
+(`Spells:SilverSpawnDecaySeconds`, 300); setcarriable and the sprint spells' dropcarriableobject work on the carried objects;
+the hideout spawn buffs are given (`Hideouts:SpawnBuffs`): repeated respawns in a hideout block its exit 30-240 s, the way
+out gives the hideout shield and a quick way back in, a static dungeon blocks hideouts for 120 s; the fox crop's
+"Dressage" sends the summons to a spot; the fire dragon turns, teleports home on a reset, clears the mobs and resource nodes
+where it lands. Not done (the SPEC has the reasons): link (SOUL_LINK), drag (TRIPLE_KICK), premium days, the cheats, the
+sea marker, leaveisland, smartclusterqueuejoin, townportal. Not checked in the client yet.
 
 Stage 5e (SPEC §5e): mobs do not kill a player, they knock it down (the PvE knockdown of gamedata DeathSettings). At 0
 health the player falls with the "knocked down by @mob" screen (KnockedDown), out of combat; every mob drops it and
@@ -1523,14 +1534,17 @@ count nor are reduced. The client has no spell for it and no reference to its st
 **Zone-entry protection** (`Pvp:SpawnBuffs`, `Pvp:EnterSpellCooldowns`, §2.4). On the Join that ends a cluster change (and a
 respawn's arrival) the cluster type's worldsettings `<spawnbuff>` list is applied as officially: its `SPAWN_*` buffs in document
 order whose conditions hold (isclusterchange, isrevive, ispvppossible = the zone allows any PvP, fromshortspawnbuffcluster = the
-cluster one came from has `hasshortspawnbuffonleave`, i.e. a dungeon, expedition or tunnel; hideouts, GvG and territories do not
+cluster one came from has `hasshortspawnbuffonleave`, i.e. a dungeon, expedition or tunnel; GvG and territory fights do not
 exist here). In blue, yellow, red and black zones that is SPAWN_INVULNERABILITY (30 s invincible, invisible to mobs, immune to
 damage, debuffs and crowd control; ends on attacking, casting, interacting or after 150 m; SPAWN_INVULNERABILITY_SHORT, 50 m,
 coming out of a dungeon), SPAWN_SPEED (+20 % for 15 s) and SPAWN_BUFFIMMUNITY (no second shield within 60 s and 150 m); dungeon
 and expedition entrances give SPAWN_INVULNERABILITY_EXPEDITION; a respawn's SPAWN_BUFFIMMUNITY_ONDEATH blocks the shield for 10 s. A
 spot-bound effect of the last cluster ends first, so each zone change gives a new shield [infer: capture R6]. Hellgates keep giving
-their own lists (`Hellgates:SpawnBuffs`); the lists' other names (ARENA_*, MISTS_*, CORRUPTED_DUNGEON_ENTER, hideout and shrine
-buffs) are their systems'. `spellcooldownsonenteringseconds` (15 s in the yellow, red and black zones, their dungeons and tunnels)
+their own lists (`Hellgates:SpawnBuffs`); the lists' other names (ARENA_*, MISTS_*, CORRUPTED_DUNGEON_ENTER, shrine buffs) are
+their systems'. Since stageR spell-effects (`Hideouts:SpawnBuffs`, on) the hideout ones are given too: fromhideout (out of a hideout,
+or a respawn in it) gives SPAWN_INVULNERABILITY_HIDEOUT (the shield, and a 0 s way back in for 30 s) instead of the zone's shield,
+HIDEOUT_EXIT_ON_RESPAWN counts respawns (from the second within 10 min the hideout's exit refuses 30, 60, 120, then 240 s), and
+coming out of a static dungeon into a PvP zone gives CANNOT_ENTER_HIDEOUT (no hideout for 120 s). `spellcooldownsonenteringseconds` (15 s in the yellow, red and black zones, their dungeons and tunnels)
 puts every gear spell slot (not potion and food) on that cooldown on arrival [infer: which slots; capture R6]. Not on a login.
 
 ## Fame and the destiny board
@@ -1660,11 +1674,15 @@ server build refuses the converted file).
   number of stacks and an estimated value; a location opens to its tab (the bank's default tab) and the tab to its items
   in their slots. The search (text, category, tier, enchantment, quality) lists only the locations and tabs with a match
   and the matching items. It is a read-only view: it is built fresh from the vaults on every request and moves nothing.
-  The estimated value is the items' itemvalue in silver (this server has no market estimate). Shown under the character's
-  last city (Thetford when it has none): the shared vault of `Bank:Shared` and the vault of a hideout that is gone.
-  Not done: recovering vaults (the Recover button, InventoryRecoverItem, InventoryRecoverAllItems, RecoverVaultFromHideout):
-  no recovery vault exists on this server, so the client never shows one; a gone hideout's vault stays listed but can
-  not be emptied. Not checked in the client yet.
+  The estimated value is the items' itemvalue in silver (this server has no market estimate). The shared vault of
+  `Bank:Shared` is shown under the character's last city (Thetford when it has none).
+  **Item recovery**: when a hideout goes (destroyed, removed, its guild disbanded), every character's vault in its bank moves
+  into a recovery tab at the bank of the nearest city (older databases: at the first bank visit or Asset Overview, into the last
+  city's bank). That bank shows the recovery tab ("(Recovered)"); its items can be taken out after the data's wait (7 days) for
+  the client's fee (item weight × fast travel factor × 450, whole silver per item); the Asset Overview lists it under that city
+  with the recovery info, and its Recover button moves an existing hideout's vault there by hand. `AssetOverview:RecoveryCharge`
+  (true; false = free) and `AssetOverview:RecoveryWaitHours` (-1 = the data's 168 h). Schema v54. Not done: the recovery mail,
+  guild recovery vaults. Not checked in the client yet.
 - **Marketplace:** sell orders and buy orders of the players, per city; buying from a sell order pays the seller at once
   (an offline seller at its next login), the bought items wait in the "Finished" tab to be collected; selling into a buy
   order pays from the order's escrow. Fees as the client shows them (gamedata.xml): a new order pays a 2.5 % setup fee (at

@@ -642,6 +642,8 @@ public static class Combat
         world.Dungeons.Killed(map, mob); // stageH: a dungeon boss frees the boss chests it guarded
         world.Corrupted.Killed(map, killer, mob); // stageL: a corrupted dungeon's points (451), the demon, its completion, the chest guards
         world.Hellgates.Killed(map, mob); // stageL: a hellgate's points (453), objective 2, the guardian, the minibosses' chest
+        world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
+        world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
         world.Mists.Killed(map, mob, mistsLooters); // stageL: a mist boss's death line and its reward chest; phase B: a wisp's portal, a shrine room
         world.Mists.Standing(map, group, gain); // stageL mists phase B: the Brecilien standing of a mists kill's fame
 

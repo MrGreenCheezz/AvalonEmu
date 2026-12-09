@@ -22,6 +22,8 @@ public static class SpellKindsTest
         ("spell kinds: castspellafterdistancemoved (FROSTWALK: FROSTWALK_PULSE at once and every 1 s standing, 6 in its 5.5 s; 3 m moved casts at once)", DistanceMoved),
         ("spell kinds: targetsinarea (the panther: invisible after 1 s alone, a mob within 9 m breaks it)", TargetsInArea),
         ("spell kinds: removeeffectoneventactive (SHIELDFRIENDLY's shield used up ends its CCIMMUNITY); cannotuseobject, cannotlootplayers, transparency listed", EventRemovalAndBlocks),
+        ("spell kinds 2: the smugglers' round (750 standing), Make it Rain (public piles), setcarriable / dropcarriableobject, the hideout debuffs", PlayerKinds),
+        ("spell kinds 2: the fire dragon's turn (90 degrees after 1 s) and killmob (the landing clears the mobs within 50 m)", DragonKinds),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -134,6 +136,72 @@ public static class SpellKindsTest
         Check(SpellEffects.Listed.Contains("transparency"), "transparency is listed (the client's own effect)");
         var tags = Client.Spells!.EffectTags();
         var run = tags.Keys.Count(t => SpellCasts.Supported.Contains(t) && !SpellCasts.NoOps.Contains(t));
-        Check(run >= 95, $"the start-up report: {run} of {tags.Count} kinds run (82 before stageR)");
+        Check(run >= 114, $"the start-up report: {run} of {tags.Count} kinds run (82 before stageR, 95 after its first round)");
+    }
+
+    private static void PlayerKinds()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Noble", new InventoryItem("T4_MAIN_SWORD"));
+        Self(me, "QUESTITEM_STANDING_SMUGGLER_SPELL");
+        Check(me.Character.SmugglerStanding == 750 * 10000L,
+              $"Buy a round: PVPCHALLENGE_SMUGGLERS_COIN's 750 smugglers standing, its awardstanding without standingtype nothing (got {me.Character.SmugglerStanding / 10000.0})");
+
+        var point = SpellMovement.PositionOf(me, world.GameNow) + new Vector2(0, 6);
+        int[] Piles() => [.. me.Map!.Objects.Values.OfType<SilverPile>().Where(s => s.Public).Select(s => s.Amount)];
+        var t = T("VANITY_ARMOR_VERY_WEALTHY_NOBLE_SPELL");
+        lock (world.Sync) SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, t, 1, 100, null, point, world.GameNow), t);
+        Check(t.SilverCosts == 15000 && Piles() is [4000, 4000, 4000], $"Make it Rain (15 000 silver): 12 000 in 3 public piles of 4000 (got {string.Join(", ", Piles())})");
+
+        Self(me, "TEST_SET_CARRIABLE");
+        var carried = world.Carriables.Of(me)?.Type.Name;
+        Self(me, "DROP_POWER_CRYSTAL");
+        Check(carried == "HELL_DUNGEON_SOUL" && world.Carriables.Of(me) is null && me.Map!.Objects.Values.OfType<CarriableDrop>().Any(),
+              $"setcarriable takes a HELL_DUNGEON_SOUL (got {carried}), dropcarriableobject drops it where the player stands");
+
+        double first, second;
+        bool noHideout;
+        double? quick;
+        lock (world.Sync)
+        {
+            var counter = T(SpawnBuffs.CountedBuff);
+            SpawnBuffs.GiveCounted(me, counter, world.GameNow);
+            first = SpellEffects.CannotUseExit(me, "HIDEOUT", world.GameNow);
+            SpawnBuffs.GiveCounted(me, counter, world.GameNow);
+            second = SpellEffects.CannotUseExit(me, "HIDEOUT", world.GameNow);
+            Pvp.ApplySpell(me, "CANNOT_ENTER_HIDEOUT", world.GameNow);
+            Pvp.ApplySpell(me, "HIDEOUT_ENTER_DURATION_OVERRIDE", world.GameNow);
+            noHideout = SpellEffects.CannotEnterHideout(me, world.GameNow);
+            quick = SpellEffects.EnterDurationOverride(me, "hideout", world.GameNow);
+        }
+        Check(first == 0 && Math.Abs(second - 30) < 0.01 && noHideout && quick == 0,
+              $"HIDEOUT_EXIT_ON_RESPAWN: the first respawn no exit block, the second 30 s (got {first}, {second}); CANNOT_ENTER_HIDEOUT holds; the entry override 0 s");
+    }
+
+    private static void DragonKinds()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        arena.Join("Watcher", new InventoryItem("T4_MAIN_SWORD"));
+        var dragon = arena.Spawn("T6_MOB_RD_DRAGON_FIRE_ELITE_BOSS", new Vector2(0, 40));
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(10, 40));
+        float before;
+        lock (world.Sync)
+        {
+            world.MobAi = false;
+            before = dragon.Direction;
+            var turn = T("MOB_DRAGON_GENERAL_TURN90R");
+            MobCasts.Execute(new MobCasts.MobHit(dragon, dragon.Map!, turn, 0, 100, dragon, dragon.Position, world.GameNow), turn);
+        }
+        arena.Run(1.2);
+        var turned = (before + 90) % 360;
+        Check(Math.Abs(dragon.Direction - turned) < 0.5f, $"TURN90R: the dragon faces {turned} after 1 s (got {dragon.Direction}, was {before})");
+        lock (world.Sync)
+        {
+            var removal = T("MOB_DRAGON_FIRE_SPAWN_REMOVAL");
+            MobCasts.Execute(new MobCasts.MobHit(dragon, dragon.Map!, removal, 0, 100, dragon, dragon.Position, world.GameNow), removal);
+        }
+        Check(ghoul.Removed && !dragon.Removed, "MOB_DRAGON_FIRE_SPAWN_REMOVAL: the ghoul 10 m off is taken without loot, the dragon stays");
     }
 }

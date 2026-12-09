@@ -45,7 +45,7 @@ public sealed partial class SqliteCharacterRepository : IGuildStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction(); // disposed without Commit = rolled back
+            using var tx = Begin(); // disposed without Commit = rolled back
             using (var upsert = Command("""
                        INSERT INTO guilds (id, name, created, logo, banner, silver, tax, xp, tags, contracts, progress)
                        VALUES ($id, $name, $created, $logo, $banner, $silver, $tax, $xp, $tags, $contracts, $progress)

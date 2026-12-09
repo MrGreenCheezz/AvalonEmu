@@ -37,7 +37,7 @@ public sealed partial class SqliteCharacterRepository : IRatingStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             foreach (var row in rows)
             {
                 using var upsert = Command("""
@@ -88,7 +88,7 @@ public sealed partial class SqliteCharacterRepository : IRankStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             foreach (var row in rows)
             {
                 using var upsert = Command("""

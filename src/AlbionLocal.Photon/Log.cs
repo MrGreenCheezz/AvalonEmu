@@ -2,7 +2,14 @@ namespace AlbionLocal.Photon;
 
 public enum LogLevel { Trace, Debug, Info, Warn, Error }
 
-/// <summary>Minimal console logger (no external packages); <see cref="SetFile"/> also appends every line to a file.</summary>
+/// <summary>
+/// Minimal console logger (no external packages); <see cref="SetFile"/> also appends every line to a file. The file gets each line at once,
+/// in order, under the logger's lock; the console gets it from a writer thread of its own through a bounded queue
+/// (<see cref="ConsoleQueue"/> lines), so a console that stops taking output (a Windows console with a QuickEdit selection, a paused
+/// terminal, a slow one) never holds up a thread that logs, the world thread under the world lock included (public issue #28). When the
+/// queue is full a line is dropped from the console only, counted, and the count is printed once the console takes lines again;
+/// <see cref="Flush"/> (at <see cref="SetFile"/> null, at process exit) waits for the queue.
+/// </summary>
 public static class Log
 {
     private static readonly object Gate = new();
@@ -37,6 +44,7 @@ public static class Log
     /// </summary>
     public static void SetFile(string? path, long rotateBytes = RotateBytes)
     {
+        Flush(TimeSpan.FromSeconds(2)); // the console has had what was logged before (a shutdown closes the file with null)
         lock (Gate)
         {
             _file?.Dispose();
@@ -55,7 +63,7 @@ public static class Log
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 _file = null;
-                Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] cannot write {path}: {e.Message}; console only");
+                ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] cannot write {path}: {e.Message}; console only", ConsoleColor.Yellow);
             }
         }
     }
@@ -75,7 +83,7 @@ public static class Log
             try { File.Move(path, path + ".1", overwrite: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] cannot rename {path}: {e.Message}; it keeps growing");
+                ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] cannot rename {path}: {e.Message}; it keeps growing", ConsoleColor.Yellow);
             }
             stream = Open();
         }
@@ -85,15 +93,85 @@ public static class Log
         _fileBytes = stream.Length < _rotateBytes ? stream.Length : 0;
     }
 
-    private static long _writingSince; // Environment.TickCount64 + 1 while a line is being written, 0 otherwise
+    private static long _writingSince; // Environment.TickCount64 + 1 while a line is being written under the lock, 0 otherwise
+    private static long _consoleSince; // the same for the console writer's line
 
     /// <summary>
-    /// How long the line being written has taken so far (zero when none is). A console that stops taking output (a Windows console
-    /// with a QuickEdit selection, a paused terminal) blocks the writer, and every thread that logs waits behind it, the world thread
-    /// too while it holds the world lock (public issue #28): the server's watchdog reads this without the lock.
+    /// How long the line being written under the logger's lock (its file write) has taken so far (zero when none is): every thread that logs
+    /// waits behind it, the world thread too while it holds the world lock. The server's watchdog reads this without the lock. The console
+    /// no longer counts here (<see cref="ConsoleWritingFor"/>): it has a writer of its own.
     /// </summary>
-    public static TimeSpan WritingFor => Interlocked.Read(ref _writingSince) is var since and > 0
+    public static TimeSpan WritingFor => Since(ref _writingSince);
+
+    /// <summary>How long the console writer has been on its line (a paused console: it waits there; nobody else does).</summary>
+    public static TimeSpan ConsoleWritingFor => Since(ref _consoleSince);
+
+    private static TimeSpan Since(ref long stamp) => Interlocked.Read(ref stamp) is var since and > 0
         ? TimeSpan.FromMilliseconds(Environment.TickCount64 + 1 - since) : TimeSpan.Zero;
+
+    /// <summary>The lines the console's queue holds at most; more are dropped from the console (never from the file) and counted.</summary>
+    public const int ConsoleQueue = 10000;
+
+    /// <summary>The console lines dropped so far because its queue was full (the file has them).</summary>
+    public static long ConsoleDropped => Interlocked.Read(ref _dropped);
+
+    private static long _dropped, _droppedTold, _pending;
+
+    private readonly record struct ConsoleLine(string Text, ConsoleColor Color, TextWriter To);
+
+    private static readonly System.Collections.Concurrent.BlockingCollection<ConsoleLine> Console_ = new(ConsoleQueue);
+
+    private static readonly Lazy<Thread> ConsoleWriter = new(() =>
+    {
+        var t = new Thread(WriteConsole) { Name = "log console", IsBackground = true };
+        t.Start();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush(TimeSpan.FromSeconds(2));
+        return t;
+    });
+
+    /// <summary>The console writer: each queued line to the console it was logged for, in order, with its colour.</summary>
+    private static void WriteConsole()
+    {
+        foreach (var line in Console_.GetConsumingEnumerable())
+        {
+            Interlocked.Exchange(ref _consoleSince, Environment.TickCount64 + 1);
+            try
+            {
+                if (Interlocked.Read(ref _dropped) is var dropped && dropped != _droppedTold)
+                {
+                    line.To.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] {dropped - _droppedTold} line(s) left out here: the console did not keep up (they are in the log file)");
+                    _droppedTold = dropped;
+                }
+                var old = Console.ForegroundColor;
+                Console.ForegroundColor = line.Color;
+                line.To.WriteLine(line.Text);
+                Console.ForegroundColor = old;
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { /* a closed console: the file has the line */ }
+            finally
+            {
+                Interlocked.Exchange(ref _consoleSince, 0);
+                Interlocked.Decrement(ref _pending);
+            }
+        }
+    }
+
+    /// <summary>A line for the console writer; dropped (and counted) when its queue is full, never waited for.</summary>
+    private static void ToConsole(string line, ConsoleColor color)
+    {
+        _ = ConsoleWriter.Value;
+        Interlocked.Increment(ref _pending);
+        if (Console_.TryAdd(new ConsoleLine(line, color, Console.Out))) return;
+        Interlocked.Decrement(ref _pending);
+        Interlocked.Increment(ref _dropped);
+    }
+
+    /// <summary>Waits until the console writer has written every queued line, at most <paramref name="timeout"/> (a stuck console must not stop the exit).</summary>
+    public static void Flush(TimeSpan timeout)
+    {
+        var end = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        while (Interlocked.Read(ref _pending) > 0 && Environment.TickCount64 < end) Thread.Sleep(5);
+    }
 
     /// <summary>
     /// <paramref name="line"/> appended to "&lt;log file&gt;.watchdog.txt" without the logger's lock (it may be the one that is stuck); nothing
@@ -114,17 +192,14 @@ public static class Log
             try
             {
                 var line = $"{DateTime.Now:HH:mm:ss.fff} {level,-5} [{source}] {message}";
-                var old = Console.ForegroundColor;
-                Console.ForegroundColor = level switch
+                ToConsole(line, level switch
                 {
                     LogLevel.Trace => ConsoleColor.DarkGray,
                     LogLevel.Debug => ConsoleColor.Gray,
                     LogLevel.Warn => ConsoleColor.Yellow,
                     LogLevel.Error => ConsoleColor.Red,
                     _ => ConsoleColor.White,
-                };
-                Console.WriteLine(line);
-                Console.ForegroundColor = old;
+                });
                 if (_file is null) return;
                 try
                 {
@@ -140,7 +215,7 @@ public static class Log
                 {
                     // A full disk or a removed drive: say so once and go on with the console.
                     _file = null;
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] writing {_filePath} failed: {e.Message}; console only");
+                    ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] writing {_filePath} failed: {e.Message}; console only", ConsoleColor.Yellow);
                 }
             }
             finally { Interlocked.Exchange(ref _writingSince, 0); }
@@ -149,6 +224,66 @@ public static class Log
 
     public static void Trace(string src, string msg) => Write(LogLevel.Trace, src, msg);
     public static void Debug(string src, string msg) => Write(LogLevel.Debug, src, msg);
+
+    /// <summary>
+    /// <c>Log.Trace(src, $"...")</c>: the message is formatted only when <see cref="Level"/> lets Trace through. The hot paths log at Trace and
+    /// Debug (every ENet command, every event sent, every bot and mob decision), and a string built for a level that is off was most of
+    /// their garbage. The holes are not evaluated when it is off, so a hole must have no side effect.
+    /// </summary>
+    public static void Trace(string src, ref TraceMessage msg)
+    {
+        if (msg.Enabled) Emit(LogLevel.Trace, src, msg.ToStringAndClear());
+    }
+
+    /// <summary><c>Log.Debug(src, $"...")</c>: formatted only when <see cref="Level"/> lets Debug through (see <see cref="Trace(string, ref TraceMessage)"/>).</summary>
+    public static void Debug(string src, ref DebugMessage msg)
+    {
+        if (msg.Enabled) Emit(LogLevel.Debug, src, msg.ToStringAndClear());
+    }
+
+    /// <summary>The interpolated message of <see cref="Trace(string, ref TraceMessage)"/>: built only at <see cref="LogLevel.Trace"/>.</summary>
+    [System.Runtime.CompilerServices.InterpolatedStringHandler]
+    public ref struct TraceMessage
+    {
+        private System.Runtime.CompilerServices.DefaultInterpolatedStringHandler _inner;
+        internal readonly bool Enabled;
+
+        public TraceMessage(int literalLength, int formattedCount, out bool enabled)
+        {
+            Enabled = enabled = Level <= LogLevel.Trace;
+            _inner = enabled ? new(literalLength, formattedCount) : default;
+        }
+
+        public void AppendLiteral(string s) => _inner.AppendLiteral(s);
+        public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
+        public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);
+        public void AppendFormatted<T>(T value, int alignment) => _inner.AppendFormatted(value, alignment);
+        public void AppendFormatted<T>(T value, int alignment, string? format) => _inner.AppendFormatted(value, alignment, format);
+        public void AppendFormatted(string? value) => _inner.AppendFormatted(value);
+        internal string ToStringAndClear() => _inner.ToStringAndClear();
+    }
+
+    /// <summary>The interpolated message of <see cref="Debug(string, ref DebugMessage)"/>: built only at <see cref="LogLevel.Debug"/> or below.</summary>
+    [System.Runtime.CompilerServices.InterpolatedStringHandler]
+    public ref struct DebugMessage
+    {
+        private System.Runtime.CompilerServices.DefaultInterpolatedStringHandler _inner;
+        internal readonly bool Enabled;
+
+        public DebugMessage(int literalLength, int formattedCount, out bool enabled)
+        {
+            Enabled = enabled = Level <= LogLevel.Debug;
+            _inner = enabled ? new(literalLength, formattedCount) : default;
+        }
+
+        public void AppendLiteral(string s) => _inner.AppendLiteral(s);
+        public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
+        public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);
+        public void AppendFormatted<T>(T value, int alignment) => _inner.AppendFormatted(value, alignment);
+        public void AppendFormatted<T>(T value, int alignment, string? format) => _inner.AppendFormatted(value, alignment, format);
+        public void AppendFormatted(string? value) => _inner.AppendFormatted(value);
+        internal string ToStringAndClear() => _inner.ToStringAndClear();
+    }
     public static void Info(string src, string msg) => Write(LogLevel.Info, src, msg);
     public static void Warn(string src, string msg) => Write(LogLevel.Warn, src, msg);
     public static void Error(string src, string msg) => Write(LogLevel.Error, src, msg);

@@ -103,8 +103,13 @@ public static class Overcharge
     /// </summary>
     public static void Update(Player p)
     {
+        if (p.Character.Overcharge.Count == 0) return;
+        Check(p); // apart: its lambda's closure is made at the entry of the method that holds it, every player's every tick otherwise
+    }
+
+    private static void Check(Player p)
+    {
         var list = p.Character.Overcharge;
-        if (list.Count == 0) return;
         var now = p.World.GameNow;
         var worn = Worn.GetOrCreateValue(p);
         var ending = list.Where(o => o.End <= now || !worn.TryGetValue(o.Slot, out var i) || p.Inventory.Equipment[o.Slot] != i).ToList();

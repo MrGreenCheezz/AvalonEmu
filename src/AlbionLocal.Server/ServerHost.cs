@@ -293,7 +293,7 @@ public sealed class ServerHost : IDisposable
             try { InternalApi = new Web.InternalApi(World, Config.Web, Client.Build); }
             catch (System.Net.Sockets.SocketException e) { Log.Error("api", $"internal API not started on {Config.Web.ApiBindAddress}:{Config.Web.ApiPort}: {e.Message} (Web:ApiPort)"); }
         }
-        Log.Info("main", $"{Characters.List().Count} persisted character(s); new character start cluster {World.OpeningTutorial?.Tutorial.StartCluster ?? Starter.Cluster}");
+        Log.Info("main", $"{Characters.CharacterCounts().Values.Sum()} persisted character(s); new character start cluster {World.OpeningTutorial?.Tutorial.StartCluster ?? Starter.Cluster}");
         if (World.OpeningTutorial is not null)
             Log.Info("tutorial", "tutorial lab enabled for newly created characters; existing progress is retained; client-authored island route continues through starter-town departure (visual validation pending)");
         lock (World.Sync) World.Modules.Started(); // the modules' ServerStarted

@@ -7,8 +7,8 @@ namespace AlbionLocal.Server.Network;
 /// <summary>
 /// The Asset Overview window (analysis/work/stageR/assets/SPEC.md; logic in Systems/AssetOverview.cs): the list of the character's bank
 /// locations (520), a location's tabs (521) and a tab's items (522), the same three for a search (524-526), and the cache unfreeze (523).
-/// Read-only: every answer is built from the vaults as they are, nothing is moved or copied. The recover operations (527, and 31/32/413 of
-/// the bank's recovery vaults) stay unanswered: no recovery vault exists on this server (SPEC "Not done").
+/// Read-only: every answer is built from the vaults as they are, nothing is moved or copied. The recovery vaults show as tabs of their city
+/// (bbr 13 with the recovery info); the recover operations (527, 31/32/413) are in RecoveryHandler.cs.
 /// </summary>
 public sealed partial class WorldSession
 {
@@ -21,7 +21,7 @@ public sealed partial class WorldSession
     {
         if (Player is not { } player) return null;
         var l = AssetOverview.List(world, AssetOverview.Locations(world, player), null);
-        return new AssetOverviewResponse { alm = l.At, aln = l.Ids, alo = l.Clusters, alp = l.Kinds, alq = l.Counts, alr = l.Values, als = l.Names, alt = l.Positions };
+        return new AssetOverviewResponse { alm = l.At, aln = l.Ids, alo = l.Clusters, alp = l.Kinds, alq = l.Counts, alr = l.Values, als = l.Names, alt = l.Positions, alu = l.Recover };
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ public sealed partial class WorldSession
         if (Player is not { } player) return null;
         _assetSearch = new AssetOverview.Search(req.b5 is null ? null : [.. req.b5], req.ca);
         var l = AssetOverview.List(world, AssetOverview.Locations(world, player), _assetSearch);
-        return new AssetOverviewSearchResponse { alm = l.At, aln = l.Ids, alo = l.Clusters, alp = l.Kinds, alq = l.Counts, alr = l.Values, als = l.Names, alt = l.Positions };
+        return new AssetOverviewSearchResponse { alm = l.At, aln = l.Ids, alo = l.Clusters, alp = l.Kinds, alq = l.Counts, alr = l.Values, als = l.Names, alt = l.Positions, alu = l.Recover };
     }
 
     /// <summary>
@@ -48,17 +48,17 @@ public sealed partial class WorldSession
     {
         if (Player is not { } player) return null;
         var tabs = AssetOverview.Locations(world, player).FirstOrDefault(l => l.Id == req.ci)?.Tabs ?? [];
-        var (name, icon, color, type) = AssetOverview.TabDisplay(world);
+        var shown = tabs.Select(t => AssetOverview.TabDisplay(world, t)).ToList();
         return new AssetOverviewTabsResponse
         {
-            alx = req.ci, aly = [.. tabs.Select(t => t.Id)], alz = [.. tabs.Select(_ => name)], al0 = [.. tabs.Select(_ => icon)],
-            al1 = [.. tabs.Select(_ => color)], al2 = [.. tabs.Select(t => t.Items.Count)], al3 = [.. tabs.Select(_ => type)],
+            alx = req.ci, aly = [.. tabs.Select(t => t.Id)], alz = [.. shown.Select(d => d.Name)], al0 = [.. shown.Select(d => d.Icon)],
+            al1 = [.. shown.Select(d => d.Color)], al2 = [.. tabs.Select(t => t.Items.Count)], al3 = [.. shown.Select(d => d.Type)],
         };
     }
 
     /// <summary>
     /// AssetOverviewSearchTabs (op 525, pe: 0 the location's Guid): adj as 521 for the tabs with a match of the last search, 7 the number of
-    /// matches per tab (the client lays out that many cells, gpz.a 0x180CF0E20), 8 false (no recovery info).
+    /// matches per tab (the client lays out that many cells, gpz.a 0x180CF0E20), 8 whether it is a recovery tab.
     /// </summary>
     [Handles(OperationCodes.AssetOverviewSearchTabs, Status = SessionStatus.InWorld)]
     private AlbionResponse? AssetOverviewSearchTabs(AssetOverviewSearchTabsRequest req)
@@ -67,12 +67,12 @@ public sealed partial class WorldSession
         var search = _assetSearch ?? new AssetOverview.Search(null, 0);
         var tabs = (AssetOverview.Locations(world, player).FirstOrDefault(l => l.Id == req.cg)?.Tabs ?? [])
             .Select(t => (t, n: AssetOverview.Matching(world, t, search).Count)).Where(e => e.n > 0).ToList();
-        var (name, icon, color, type) = AssetOverview.TabDisplay(world);
+        var shown = tabs.Select(e => AssetOverview.TabDisplay(world, e.t)).ToList();
         return new AssetOverviewSearchTabsResponse
         {
-            alx = req.cg, aly = [.. tabs.Select(e => e.t.Id)], alz = [.. tabs.Select(_ => name)], al0 = [.. tabs.Select(_ => icon)],
-            al1 = [.. tabs.Select(_ => color)], al2 = [.. tabs.Select(e => e.t.Items.Count)], al3 = [.. tabs.Select(_ => type)],
-            alv = [.. tabs.Select(e => e.n)], alw = [.. tabs.Select(_ => false)],
+            alx = req.cg, aly = [.. tabs.Select(e => e.t.Id)], alz = [.. shown.Select(d => d.Name)], al0 = [.. shown.Select(d => d.Icon)],
+            al1 = [.. shown.Select(d => d.Color)], al2 = [.. tabs.Select(e => e.t.Items.Count)], al3 = [.. shown.Select(d => d.Type)],
+            alv = [.. tabs.Select(e => e.n)], alw = [.. tabs.Select(e => e.t.Recovery is not null)],
         };
     }
 
@@ -87,6 +87,7 @@ public sealed partial class WorldSession
         {
             al4 = req.ch, al5 = r?.Type ?? AssetOverview.PlayerBankTab, al6 = r?.Types ?? [], al7 = r?.Slots ?? [], al8 = r?.Counts ?? [], al9 = r?.Durability ?? [],
             ama = r?.Fame ?? [], amb = r?.Quality ?? [], amc = r?.Crafters ?? [], amd = r?.Active ?? [], ame = r?.Passive ?? [], amf = r?.Legendary ?? [],
+            amg = r?.Created ?? 0, amh = r?.RecoveryType ?? 0, ami = r?.Origin,
         };
     }
 
@@ -101,6 +102,7 @@ public sealed partial class WorldSession
         {
             al4 = req.ce, al5 = r?.Type ?? AssetOverview.PlayerBankTab, al6 = r?.Types ?? [], al8 = r?.Counts ?? [], al9 = r?.Durability ?? [],
             ama = r?.Fame ?? [], amb = r?.Quality ?? [], amc = r?.Crafters ?? [], amd = r?.Active ?? [], ame = r?.Passive ?? [], amf = r?.Legendary ?? [],
+            amg = r?.Created ?? 0, amh = r?.RecoveryType ?? 0, ami = r?.Origin,
         };
     }
 

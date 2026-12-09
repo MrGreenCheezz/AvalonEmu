@@ -407,7 +407,7 @@ public sealed partial class ModuleHost
                 Guard(ctx, "timer", t.Action);
             }
             timers.RemoveAll(t => t.Cancelled);
-            if (ctx.StorageImpl.Due(StorageDelay)) ctx.StorageImpl.Save();
+            if (ctx.StorageImpl.Due(StorageDelay)) ctx.StorageImpl.SaveLater(); // the file written off the world thread
         }
         if (Hooks.ServerTick.Any) Hooks.ServerTick.Raise(null, new TickArgs(now.TotalSeconds, World.Delta.TotalSeconds));
     }

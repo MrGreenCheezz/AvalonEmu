@@ -93,6 +93,9 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
     /// </summary>
     internal HashSet<long>? Guards { get; set; }
 
+    /// <summary>StageR abyss: the carriables delivered to a key chest so far (NewLootChest key 29, UpdateLootChest key 18); 0 for every other chest.</summary>
+    public int CarriablesDelivered { get; set; }
+
     /// <summary>The rolled loot (an empty container until the first opening).</summary>
     public override Container Items => _items;
 
@@ -216,7 +219,7 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
             d4u = !Personal,                            // [15] (26)
             d4v = mine,                                 // [16] the viewer's ChestState (23)
             d4w = since,                                // [17] its stamp (24)
-            d4x = 0,                                    // [18] carriables (29)
+            d4x = (short)CarriablesDelivered,           // [18] carriables (29)
             d4y = 0,                                    // [19] FlaggingStatus (31)
         };
         e.Extra = Zeros(e, [1, 2, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19]);
@@ -254,7 +257,7 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
             c4o = ProtectedByMobs && MinimapDisplay,    // [19] read only with a MinimapDisplay
             c4q = RarityFor(mine),                      // [21] rarity, −1 hidden
             c4s = mine,                                 // [23] ChestState for this viewer → clj+0x8C
-            c4y = 0,                                    // [29] carriables delivered
+            c4y = (short)CarriablesDelivered,           // [29] carriables delivered
             c40 = 0,                                    // [31] FlaggingStatus
             c4w = PvpZone,                              // [27] a treasure's PvP circle up (issue #19; absent = false otherwise)
             c4p = TreasureGuid?.ToString(),             // [20] a listed treasure's Guid (issue #23; absent otherwise)

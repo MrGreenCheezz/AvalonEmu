@@ -33,6 +33,9 @@ public enum CastRefusal
 
     /// <summary>A spell with usableincombat="false" (OUTOFCOMBATHEAL) while the caster is in combat (stageM bots).</summary>
     InCombat,
+
+    /// <summary>A spell with silvercosts the caster cannot pay (the noble robes' "Make it Rain"; stageR spell-effects).</summary>
+    NoSilver,
 }
 
 /// <summary>
@@ -119,6 +122,13 @@ public static partial class SpellCasts
         // spells their own systems cast (OwnSystems).
         "castspellafterdistancemoved", "targetsinarea", "removeeffectoneventactive", "cannotuseobject", "cannotlootplayers", "transparency",
         "dismount", "escapedungeon", "useobject", "findtrack", "coupdegrace", "revivefrombleedout", "changeflagging",
+        // StageR spell-effects, second round (SPEC §2.4): the kill-emote charges and lore scrolls (Consumables.Award, run since stageR
+        // kill-vanity and lore but not counted), standings and challenge objectives, the silver throw, the carriables' effects (the carry
+        // buffs' tracking and storage listed), the hideout debuffs (Systems.Hideouts), the zerg debuff's flag, the summons' move order, and the
+        // fire dragons' own kinds (Systems.MobCasts.Kinds, AI.AggressiveAI's teleport home).
+        "addvanityconsumablecharges", "claimloresnippet", "awardstanding", "triggerpvpchallenge", "silverspawn", "setcarriable",
+        "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
+        "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
     };
 
     /// <summary>
@@ -235,6 +245,7 @@ public static partial class SpellCasts
         var source = mount ?? Combat.SpellSource(p.Inventory, slot);
         var cost = Combat.EnergyCost(p, spell, source);
         if (p.Energy.At(start) < cost) return (null, CastRefusal.NoEnergy);
+        if (spell.SilverCosts > 0 && p.Character.Silver < spell.SilverCosts * 10000) return (null, CastRefusal.NoSilver); // stageR: silvercosts
         var castTime = spell.CastingTime / Math.Max(0.01, 1 + p.Effects.Sum("magiccasttimereduction", start)); // stageD SPEC §3.1 correction
         var end = start + Seconds(castTime);
         return (new PendingCast(spell, slot, counter, source, Combat.AbilityPowerOf(p, source), target, point, start, end, cost)
@@ -356,6 +367,12 @@ public static partial class SpellCasts
             return;
         }
         var spell = cast.Spell;
+        // StageR spell-effects: silvercosts is taken when the cast goes off (a cast that cannot pay any more is interrupted, as an energy shortfall is not).
+        if (spell.SilverCosts > 0 && !Wallet.TrySpend(p, spell.SilverCosts * 10000, spell.Name))
+        {
+            Cancel(p, cast, interrupted: true);
+            return;
+        }
         var energyBefore = p.Energy.At(cast.End);
         var energy = energyBefore - cast.EnergyCost;
         p.Energy.Set(energy, Math.Max(cast.End, p.Energy.Stamp));
@@ -1045,6 +1062,28 @@ public static partial class SpellCasts
                 case "escapedungeon": // stageR: an escape spell run as any spell (BUFFSHRINE_ESCAPE_DUNGEON)
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
+                    break;
+                case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
+                    foreach (var target in Targets(c, node))
+                        if (UnitOf(c, target) is Player q && !q.IsBot && !Blocked(plan, c, spell, q))
+                        {
+                            if (tag == "awardstanding") AwardStanding(c, node, q);
+                            else TriggerChallenge(c, node, q);
+                        }
+                    break;
+                case "silverspawn": // stageR: the noble robes' "Make it Rain"
+                    SilverSpawn(c, spell, node);
+                    break;
+                case "setcarriable" or "dropcarriableobject": // stageR: on top of Systems.Carriables
+                    foreach (var target in Targets(c, node))
+                        if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q))
+                        {
+                            if (tag == "setcarriable") SetCarriable(spell, node, q);
+                            else DropCarriable(spell, q);
+                        }
+                    break;
+                case "settargetforcasterownedmobs": // stageR: the fox crop's "Dressage"
+                    Summons.Reposition(world, c.Map, c.Caster, node, c.Target, c.Point);
                     break;
                 case var _ when OwnSystems.Contains(tag):
                     break; // stageR: their spells are cast by their own systems (OwnSystems)

@@ -35,6 +35,18 @@ public sealed partial class WorldSession
     private AlbionResponse? DeliverCarriableObjectStart(DeliverCarriableObjectStartRequest req)
     {
         if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
+        if (world.Abyss.IsTarget(player, req.jn)) // stageR abyss: a soul to a resurrection shrine or soul exit, a key to a key chest
+        {
+            if (world.Abyss.StartDeliver(player, req.jn) is not { } no) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery to #{req.jn} refused: {no}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
+        if (world.Abyss.IsTarget(player, req.jn)) // stageR abyss: a soul to a resurrection shrine or soul exit, a key to a key chest
+        {
+            if (world.Abyss.StartDeliver(player, req.jn) is not { } no) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery to #{req.jn} refused: {no}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
         if (world.Smugglers.StartDeliver(player, req.jn) is not { } why) return new GenericResponse();
         Log.Info(Name, $"'{player.Character.Name}' DeliverCarriableObjectStart #{req.jn} refused: {why}");
         return new GenericResponse { ReturnCode = Smugglers.Refused };
@@ -44,7 +56,7 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.DeliverCarriableObjectCancel, Status = SessionStatus.InWorld)]
     private AlbionResponse? DeliverCarriableObjectCancel(DeliverCarriableObjectCancelRequest req)
     {
-        if (Player is { } player) world.Smugglers.Cancel(player, "cancelled by the client");
+        if (Player is { } player && !world.Abyss.CancelDeliver(player, "cancelled by the client")) world.Smugglers.Cancel(player, "cancelled by the client");
         return new GenericResponse();
     }
 

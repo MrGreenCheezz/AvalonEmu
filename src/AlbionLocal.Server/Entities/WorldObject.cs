@@ -45,6 +45,13 @@ public abstract class WorldObject(long id, ClusterObject spawn)
     /// <summary>The map the object is on (set when the map spawns it).</summary>
     public Map? Map { get; internal set; }
 
+    /// <summary>
+    /// The players of <see cref="Map"/> (its <see cref="Map.Players"/>) whose clients know the object (<see cref="VisibilityTracker.Knows"/>),
+    /// kept by their trackers (<see cref="VisibilityTracker"/>: every change of what they know, of the map they are on) and by the map when the
+    /// object goes onto one; what makes <see cref="Map.Observed"/> one look instead of a walk over the players.
+    /// </summary>
+    internal int ObserverCount { get; set; }
+
     /// <summary>Its visibility cell on the map (<see cref="CellGrid"/>), set when the map adds it.</summary>
     public (int X, int Z) Cell { get; internal set; }
 

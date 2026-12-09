@@ -160,7 +160,7 @@ public sealed partial class WorldSession
         var inventory = player.Inventory;
         var container = inventory.Equipment.Find(req.ri) is not null ? inventory.Equipment
             : inventory.Bag.Find(req.ri) is not null ? inventory.Bag
-            : player.OpenVaults.Values.Select(v => v.Container).FirstOrDefault(c => c.Find(req.ri) is not null);
+            : player.OpenVaults.Values.Where(v => !v.Recovery).Select(v => v.Container).FirstOrDefault(c => c.Find(req.ri) is not null);
         if (container?.Find(req.ri) is not { } item)
         {
             Log.Info(Name, $"destroy of unknown item object {req.ri}");

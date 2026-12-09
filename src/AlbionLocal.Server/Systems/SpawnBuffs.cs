@@ -34,6 +34,16 @@ public static class SpawnBuffs
     public static bool Ours(string name) => name.StartsWith("SPAWN_", StringComparison.Ordinal);
 
     /// <summary>
+    /// StageR spell-effects (SPEC §2.4): the hideout buffs of the lists this system gives too under Hideouts:SpawnBuffs, with their carriers
+    /// cannotuseexit and cannotenterhideout (<see cref="Hideouts"/> checks them): HIDEOUT_EXIT_ON_RESPAWN (<see cref="GiveCounted"/>) and
+    /// CANNOT_ENTER_HIDEOUT. SMUGGLERS_DEN_BONUS (hashomeincluster in a den: no den is a home here) and HIDEOUT_BONUS_REMOVAL stay out.
+    /// </summary>
+    public static bool OursWithHideouts(string name) => Ours(name) || name is CountedBuff or "CANNOT_ENTER_HIDEOUT";
+
+    /// <summary>The respawn counter whose cannotuseexit effects hold from a number of charges on (IfSpellActive atleastcharges).</summary>
+    public const string CountedBuff = "HIDEOUT_EXIT_ON_RESPAWN";
+
+    /// <summary>
     /// After <paramref name="p"/>'s Join (<see cref="Network.WorldSession"/>): <paramref name="arrived"/> the arrival of a cluster change,
     /// <paramref name="revived"/> a respawn's arrival. The spawn buffs and the spell cooldowns on entering (see the class).
     /// </summary>
@@ -48,15 +58,24 @@ public static class SpawnBuffs
             var rule = Pvp.RulesOf(world, map).Rule;
             var from = world.Clusters?.WorldIfLoaded?.Find(p.Character.PreviousCluster)?.Type;
             var fromShort = from is not null && Archetypes(world)?.ShortSpawnBuffOnLeave(from) == true;
+            // StageR spell-effects (Hideouts:SpawnBuffs): out of a hideout's instance, or a respawn in one [infer: the HIDEOUT list's isrevive +
+            // fromhideout]; out of a static dungeon; the character's home hideout stands in this cluster.
+            var hideouts = world.Config.HideoutSpawnBuffs;
+            var previous = p.Character.PreviousCluster;
+            var fromHideout = hideouts && (arrived && HideoutData.GuidOf(previous) is not null || revived && HideoutData.GuidOf(map.Cluster) is not null);
+            var fromStatic = hideouts && arrived && world.StaticDungeons.Of(previous) is not null;
             bool Holds(string condition) => condition switch
             {
                 "isclusterchange" => arrived,
                 "isrevive" => revived,
                 "ispvppossible" => rule is PvpRule.FactionPvpOnly or PvpRule.PvpAllowed or PvpRule.PvpForced,
                 "fromshortspawnbuffcluster" => fromShort,
+                "fromhideout" => fromHideout,
+                "fromstaticdungeon" => fromStatic,
+                "hashomeincluster" => hideouts && world.Hideouts.HomeOf(p.Character.Id) is { } home && (home.Cluster == map.Cluster || home.Instance == map.Cluster),
                 _ => false,
             };
-            var given = Give(p, t.SpawnBuffs, Holds, Ours);
+            var given = Give(p, t.SpawnBuffs, Holds, hideouts ? OursWithHideouts : Ours);
             if (given.Count > 0) Log.Info("world", $"'{p.Character.Name}' enters {map.Cluster} ({type}): {string.Join(", ", given)}");
         }
         if (arrived && world.Config.PvpEnterSpellCooldowns && Archetypes(world)?.EnterCooldownOf(type) is > 0 and var seconds)
@@ -64,6 +83,25 @@ public static class SpawnBuffs
             var slots = SpellCasts.EnterCooldowns(p, seconds);
             if (slots > 0) Log.Debug("world", $"'{p.Character.Name}' enters {map.Cluster}: {slots} spell slot(s) on {seconds} s");
         }
+    }
+
+    /// <summary>
+    /// HIDEOUT_EXIT_ON_RESPAWN (maxcharges 5): one charge more (its 600 s dummy restarts), and each sub-effect whose IfSpellActive on the spell
+    /// itself asks for atleastcharges holds when the entry has that many with this one [infer: counted after the new charge, so the second
+    /// respawn within 10 min blocks the exit 30 s, the third 60 s, the fourth 120 s, the fifth and later 240 s]. The caller sends the list.
+    /// </summary>
+    public static void GiveCounted(Player p, SpellTemplate spell, long now)
+    {
+        var world = p.World;
+        p.Effects.Prune(now);
+        var charges = Math.Min(spell.StackLimit, (p.Effects.Find(spell.Id, p.Id)?.Stacks ?? 0) + 1);
+        var planned = spell.Effects.Select((node, i) =>
+        {
+            var need = node.Elements("IfSpellActive").Where(e => (string?)e.Attribute("spell") == spell.Name)
+                .Select(e => (int)SpellTemplate.Float(e, "atleastcharges", 1)).DefaultIfEmpty(0).Max();
+            return charges >= need ? SpellEffects.Make(world, p, 100, 100, node, i, p, now) : null;
+        }).ToArray();
+        SpellEffects.Apply(world, p, spell, p.Id, 100, 100, now, planned);
     }
 
     private static WorldArchetypes? Archetypes(World world)
@@ -91,6 +129,11 @@ public static class SpawnBuffs
             if (run && p.Map is { } map)
             {
                 SpellCasts.Execute(new SpellCasts.SpellContext(p, map, spell, 0, 100, null, p.PositionAt(DateTime.UtcNow), now), spell);
+                given.Add(b.Name);
+            }
+            else if (b.Name == CountedBuff)
+            {
+                GiveCounted(p, spell, now);
                 given.Add(b.Name);
             }
             else if (Pvp.ApplySpell(p, b.Name, now, send: false)) given.Add(b.Name);

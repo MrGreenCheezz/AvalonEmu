@@ -15,7 +15,7 @@ try { options = TestRunOptions.Parse(args); }
 catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
 if (options.Help)
 {
-    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots>]");
+    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db]");
     return 0;
 }
 AlbionTests.ClientGameDataOverride = options.ClientGameData;
@@ -155,6 +155,7 @@ tests.AddRange(HideoutTest.All);
 tests.AddRange(ModuleTest.All);
 tests.AddRange(ModuleHooksTest.All);
 tests.AddRange(CompanionTest.All);
+tests.AddRange(ObserverCountTest.All);
 tests.AddRange(LabExercises.All);
 tests.AddRange(LabTests.All);
 
@@ -162,7 +163,8 @@ Log.Level = options.Verbose ? LogLevel.Trace : LogLevel.Warn;
 // As the server's Program.cs: compressed GameTimeStamps count from the Login key 251 value.
 AlbionLocal.Server.Protocol.AlbionSerializer.CompressedTimeBase = AlbionLocal.Server.Game.GameTime.StartTicks;
 // --bench=<bots>: the tick benchmark instead of the tests.
-if (options.Bench is { } bench) return Bench.Run(bench);
+if (options.BenchDb) return Bench.RunDb();
+if (options.Bench is { } bench) return Bench.Run(bench, options.BenchHumans, options.BenchClusters, options.BenchFight);
 // --only=<text>: just the tests whose name contains it (a quick run while working on one system).
 if (options.Lab is { } lab)
     tests = [.. tests.Where(t => LabExercises.InStage(t.Name, lab))];
@@ -171,12 +173,16 @@ if (options.Only is { } only)
 var results = new List<TestResult>();
 var failed = 0;
 var skipped = 0;
+// Every world of every test checks the observer counts its trackers keep (Map.Observed) against a recount after each tick.
+ObserverCountCheck.Install();
 foreach (var (name, body) in tests)
 {
     var watch = Stopwatch.StartNew();
     try
     {
+        ObserverCountCheck.Reset();
         body();
+        ObserverCountCheck.ThrowIfAny();
         results.Add(new(name, "passed", watch.Elapsed.TotalMilliseconds));
         Console.WriteLine($"PASS  {name}");
     }

@@ -83,21 +83,38 @@ public abstract class MobAI(Mob me)
     public static void Update(Map map, World world)
     {
         if (map.Players.Count == 0 || map.Grid is null) return;
-        foreach (var mob in map.Objects.Values.OfType<Mob>().ToList())
+        // A list of the map's mobs as they were at the start (an AI may spawn or remove mobs), reused across ticks; a nested
+        // call (a module's hook that ticks a map) takes a list of its own.
+        var mobs = _scratch is { } free ? free : [];
+        _scratch = null;
+        map.CollectMobs(mobs);
+        try
         {
-            if (mob.Dead || mob.Removed || mob.Map != map) continue;
-            try
-            {
-                if (!mob.SpawnSpellsCast) Systems.MobEvents.Spawned(world, map, mob); // stageN spells-bosses: <SpawnSpells>
-                if (world.Modules.BeforeThink(mob, map)) continue; // the modules' Mobs.OnBeforeThink
-                mob.AI.Update(world, map);
-            }
-            catch (Exception e)
-            {
-                // One broken mob must not take the rest of the world tick with it: logged once per template, it stops.
-                Systems.Combat.LogOnce("ai-failed:" + mob.Template.Name, $"{mob}: AI failed, the mob stops: {e}");
-                try { mob.AI.Halt(world, map); } catch (Exception) { /* logged above */ }
-            }
+            foreach (var mob in mobs) Think(mob, map, world);
+        }
+        finally
+        {
+            mobs.Clear();
+            _scratch = mobs;
+        }
+    }
+
+    [ThreadStatic] private static List<Mob>? _scratch;
+
+    private static void Think(Mob mob, Map map, World world)
+    {
+        if (mob.Dead || mob.Removed || mob.Map != map) return;
+        try
+        {
+            if (!mob.SpawnSpellsCast) Systems.MobEvents.Spawned(world, map, mob); // stageN spells-bosses: <SpawnSpells>
+            if (world.Modules.BeforeThink(mob, map)) return; // the modules' Mobs.OnBeforeThink
+            mob.AI.Update(world, map);
+        }
+        catch (Exception e)
+        {
+            // One broken mob must not take the rest of the world tick with it: logged once per template, it stops.
+            Systems.Combat.LogOnce("ai-failed:" + mob.Template.Name, $"{mob}: AI failed, the mob stops: {e}");
+            try { mob.AI.Halt(world, map); } catch (Exception) { /* logged above */ }
         }
     }
 
@@ -116,16 +133,16 @@ public abstract class MobAI(Mob me)
     /// <summary><paramref name="p"/> leaves <paramref name="map"/> or goes down: every mob there drops it from its threat list.</summary>
     public static void Forget(Map map, Player p)
     {
-        foreach (var mob in map.Objects.Values.OfType<Mob>())
-            if (mob.Threat.ContainsKey(p)) mob.AI.Forget(p);
+        foreach (var o in map.ObjectValues) // the map's mobs in Objects order, without OfType's iterator
+            if (o is Mob mob && mob.Threat.ContainsKey(p)) mob.AI.Forget(p);
     }
 
     /// <summary>A heal of <paramref name="target"/> by <paramref name="healer"/>: threat for the healer on every mob fighting the target.</summary>
     public static void Healed(Map map, Player healer, Player target, double amount)
     {
         if (amount <= 0) return;
-        foreach (var mob in map.Objects.Values.OfType<Mob>())
-            if (mob.Threat.ContainsKey(target)) mob.AI.OnHealed(healer, target, amount);
+        foreach (var o in map.ObjectValues) // the map's mobs in Objects order, without OfType's iterator
+            if (o is Mob mob && mob.Threat.ContainsKey(target)) mob.AI.OnHealed(healer, target, amount);
     }
 }
 

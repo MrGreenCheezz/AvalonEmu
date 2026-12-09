@@ -78,8 +78,12 @@ public static class AlbionSerializer
             .ToArray());
 
     public static OperationCodes CodeOf(object msg) =>
-        msg.GetType().GetCustomAttribute<AlbionOperationAttribute>()?.Code
+        OperationCodeOf.GetOrAdd(msg.GetType(), static t => t.GetCustomAttribute<AlbionOperationAttribute>()?.Code)
         ?? throw new ArgumentException($"{msg.GetType().Name} has no operation code");
+
+    // The message types' codes by type: GetCustomAttribute per message sent (every event to every observer) was a reflection walk and its garbage.
+    private static readonly ConcurrentDictionary<Type, OperationCodes?> OperationCodeOf = new();
+    private static readonly ConcurrentDictionary<Type, EventCodes?> EventCodeOf = new();
 
     public static Dictionary<byte, object?> ToParameters(object msg)
     {
@@ -109,15 +113,18 @@ public static class AlbionSerializer
         return new OperationResponse(PhotonOperationCode, p) { ReturnCode = returnCode, DebugMessage = debug };
     }
 
-    public static EventData BuildEvent(AlbionEvent ev)
+    public static EventData BuildEvent(AlbionEvent ev) => BuildEvent(ev, shared: false);
+
+    /// <summary><paramref name="ev"/> as a Photon event; <paramref name="shared"/>: built once for many clients (<see cref="EventData.Shared"/>).</summary>
+    public static EventData BuildEvent(AlbionEvent ev, bool shared)
     {
-        var code = ev.GetType().GetCustomAttribute<AlbionEventAttribute>()?.Code
+        var code = EventCodeOf.GetOrAdd(ev.GetType(), static t => t.GetCustomAttribute<AlbionEventAttribute>()?.Code)
                    ?? throw new ArgumentException($"{ev.GetType().Name} has no event code");
         var p = ToParameters(ev);
         if (ev.Extra is { } extra)
             foreach (var (k, v) in extra) p[k] = v;
         p[ReservedKeys.EventCode] = (short)code;
-        return new EventData(PhotonEventCode, p);
+        return new EventData(PhotonEventCode, p) { Shared = shared };
     }
 
     public static AlbionRequest? ParseRequest(OperationRequest req, out OperationCodes code, out int? requestId)

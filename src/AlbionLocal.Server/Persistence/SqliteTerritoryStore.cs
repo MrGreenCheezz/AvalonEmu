@@ -30,7 +30,7 @@ public sealed partial class SqliteCharacterRepository : ITerritoryStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             var id = ("$territory", (object?)o.Territory.ToString());
             if (o.Guild == Guid.Empty)
             {

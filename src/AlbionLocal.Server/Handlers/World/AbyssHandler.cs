@@ -48,7 +48,7 @@ public sealed partial class WorldSession
         }
         var abyss = world.Abyss;
         var from = abyss.Find(map.Cluster);
-        if (exit.Upward || from is null)
+        if (exit.Upward || from is null || exit.ExitKind == AbyssExit.SoulExitKind && exit.State == 0) // stageR abyss: a soul exit a soul opened leads out too
         {
             var to = abyss.Out(player, from);
             Commit(player, to, $"abyss:{map.Cluster}:up");

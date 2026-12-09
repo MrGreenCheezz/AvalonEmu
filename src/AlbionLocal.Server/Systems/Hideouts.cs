@@ -342,9 +342,11 @@ public sealed partial class Hideouts
         foreach (var h in OfGuild(g.Id)) Remove(h, "its guild was disbanded");
     }
 
-    /// <summary>Takes <paramref name="h"/> away: the players inside out to its zone, its objects off the maps, its homes, its row.</summary>
+    /// <summary>Takes <paramref name="h"/> away: its members' vaults into recovery (Systems.Recovery), the players inside out to its zone, its
+    /// objects off the maps, its homes, its row.</summary>
     public void Remove(Hideout h, string why)
     {
+        Recovery.HideoutRemoved(world, h); // stageR assets: its vaults go into recovery at a city bank (before the eviction saves those inside)
         Evict(h, why, "The hideout is gone.");
         _hideouts.Remove(h.Id);
         foreach (var c in _homes.Where(kv => kv.Value == h.Id).Select(kv => kv.Key).ToList()) _homes.Remove(c);

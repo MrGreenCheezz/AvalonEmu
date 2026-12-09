@@ -153,10 +153,71 @@ public sealed class Map(string cluster)
     /// </summary>
     public IEnumerable<Player> ObserversOf(WorldObject o) => _players.Values.Where(p => p.Visibility.Knows(o));
 
+    /// <summary>
+    /// Whether a player's client knows <paramref name="o"/> (<see cref="ObserversOf"/> has any): one look at the count the trackers keep
+    /// (<see cref="WorldObject.ObserverCount"/>; the idle mobs ask every tick), the walk over the players for an object of another map.
+    /// </summary>
+    public bool Observed(WorldObject o) => o.Map == this ? o.ObserverCount > 0 : CountObservers(o) > 0;
+
+    /// <summary>
+    /// The players whose clients know <paramref name="o"/>, counted by a walk over them: what <see cref="WorldObject.ObserverCount"/> must
+    /// equal for an object of this map (the self-test's check, and the count of an object coming onto the map).
+    /// </summary>
+    internal int CountObservers(WorldObject o)
+    {
+        var n = 0;
+        foreach (var p in _players.Values)
+            if (p.Visibility.Knows(o)) n++;
+        return n;
+    }
+
+    /// <summary>
+    /// The self-test's check of the kept counts: every object of every map, and every object a player of a map knows, whose
+    /// <see cref="WorldObject.ObserverCount"/> differs from the recount (<see cref="CountObservers"/>), one line each; none when all are exact.
+    /// </summary>
+    public static IEnumerable<string> CheckObserverCounts(World world)
+    {
+        var seen = new HashSet<WorldObject>();
+        foreach (var map in world.Maps.Maps)
+        {
+            foreach (var o in map._objects.Values) seen.Add(o);
+            foreach (var p in map._players.Values)
+                foreach (var o in p.Visibility.Known) seen.Add(o);
+        }
+        foreach (var o in seen)
+        {
+            if (o.Map is not { } map) continue;
+            var count = map.CountObservers(o);
+            if (count != o.ObserverCount) yield return $"{o.Kind} #{o.Id} on {map.Cluster}: kept {o.ObserverCount}, counted {count}";
+        }
+    }
+
+    /// <summary>
+    /// The living mobs' scan of a tick (<see cref="AI.MobAI.Update(Map, World)"/>): the map's mobs in <see cref="Objects"/> order into
+    /// <paramref name="into"/> (cleared first), without a LINQ list per map and tick.
+    /// </summary>
+    internal void CollectMobs(List<Mob> into)
+    {
+        into.Clear();
+        foreach (var o in _objects.Values)
+            if (o is Mob m) into.Add(m);
+    }
+
+    /// <summary><see cref="Objects"/>' values without an enumerator box (the scans of every mob on a heal or a player leaving).</summary>
+    internal Dictionary<long, WorldObject>.ValueCollection ObjectValues => _objects.Values;
+
+    /// <summary><see cref="Fighters"/> without an enumerator box: the humans (the hired companions are <see cref="FighterCompanions"/>).</summary>
+    internal Dictionary<long, Player>.ValueCollection FighterPlayers => _players.Values;
+
+    /// <summary>The hired companions of <see cref="Fighters"/>, after <see cref="FighterPlayers"/>.</summary>
+    internal IReadOnlyList<Player> FighterCompanions => Companions;
+
     /// <summary><paramref name="e"/> to every player whose client knows <paramref name="o"/>.</summary>
     public void SendToObservers(WorldObject o, AlbionLocal.Server.Protocol.AlbionEvent e)
     {
-        foreach (var p in ObserversOf(o)) p.Session.Send(e);
+        Photon.Serialization.EventData? shared = null; // built and serialized once for all of them
+        foreach (var p in _players.Values) // ObserversOf's walk without its iterator and closure (every event about a mob)
+            if (p.Visibility.Knows(o)) p.Session.SendShared(e, ref shared);
     }
 
     /// <summary>Spawn keys handed out to GM mobs on this map ("&lt;cluster&gt;:custom:&lt;n&gt;").</summary>
@@ -175,6 +236,7 @@ public sealed class Map(string cluster)
     {
         if (Grid is null) throw new InvalidOperationException($"map {Cluster} has no template yet");
         o.Map = this;
+        o.ObserverCount = CountObservers(o); // none but a stale tracker's knows a new object; counted, so the count stays exact
         _objects.Add(o.Id, o);
         if (o.Range == AnnounceRange.Cluster) _clusterWide.Add(o);
         else Grid.Add(o);
@@ -209,6 +271,7 @@ public sealed class Map(string cluster)
         _players.Add(player.Id, player);
         player.Map = this;
         EmptySince = null;
+        player.Visibility.Attach(this); // what its client knows of this map counts from now on (WorldObject.ObserverCount)
     }
 
     /// <summary>A bot onto the map (<see cref="Bots"/>); the map's <see cref="EmptySince"/> is left alone.</summary>
@@ -230,6 +293,7 @@ public sealed class Map(string cluster)
     {
         if (!_players.Remove(player.Id)) return;
         player.Map = null;
+        player.Visibility.Detach(this);
         if (_players.Count == 0) EmptySince = now;
     }
 
@@ -246,6 +310,7 @@ public sealed class Map(string cluster)
         foreach (var o in objects)
         {
             o.Map = this;
+            o.ObserverCount = CountObservers(o);
             _objects.Add(o.Id, o);
             if (o is Harvestable { IsResourceNode: true } node) ResourceNodes.Add(node);
             if (o is FishingZone zone) _fishingZones.Add(zone);

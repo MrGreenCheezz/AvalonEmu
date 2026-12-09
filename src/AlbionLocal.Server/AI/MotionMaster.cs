@@ -130,6 +130,18 @@ public sealed class MotionMaster(Mob me)
     }
 
     /// <summary>
+    /// Puts the mob at <paramref name="to"/> facing <paramref name="facing"/> at once (teleporttohome, the fire dragon's MOB_DRAGON_RESET; stageR
+    /// spell-effects): its walk dropped, a stop sample there to the observers (event 3) and its cell moved [assume: the client snaps a mob to a
+    /// far stop sample; the official teleport event for mobs is not captured].
+    /// </summary>
+    public void Teleport(Vector2 to, float facing)
+    {
+        Moving = false;
+        _legs.Clear();
+        Set(new MovementState(to, to, 0, me.Time) { Direction = facing, Stamp = me.NextStamp() });
+    }
+
+    /// <summary>
     /// Freezes the mob where it is without telling anyone (its death: the client plays the fall where it last saw it); the
     /// corpse then stands there for later NewMobs and its loot bag.
     /// </summary>
@@ -182,7 +194,8 @@ public sealed class MotionMaster(Mob me)
         _sent = sample.Stamp;
         if (me.Map is not { } map) return;
         var ev = MovementCodec.Event(me.Id, MovementCodec.EncodeSample(sample.Stamp, sample.From, sample.Direction, sample.Speed, sample.Target, 0));
-        foreach (var p in map.ObserversOf(me)) p.Session.SendMovement(ev);
+        foreach (var p in map.FighterPlayers) // the map's humans: ObserversOf without its iterator and closure (every step of every walking mob)
+            if (p.Visibility.Knows(me)) p.Session.SendMovement(ev);
         map.Relocate(me);
     }
 }

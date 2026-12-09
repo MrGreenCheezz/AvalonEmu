@@ -89,6 +89,8 @@
   //   "RespawnAtHome": true, // a death respawns in the home hideout (Make Home) while its owner still lets the character in; false = the city as before
   //   "Upkeep": true, // the daily food (15000/20000/25000 nutrition at the zone's prime time; a starving day costs a shield); false = no food is eaten
   //   "Sieges": false, // attacks on hideouts are not made yet: the construction phases are timers (true changes nothing yet)
+  //   "SpawnBuffs": true, // the data's hideout spawn buffs with Pvp:SpawnBuffs (the shield out of a hideout, the exit blocked after repeated respawns
+  //                       // in it, no hideout for 120 s after a static dungeon); false = not given (stageR spell-effects)
   //   "PowerDecay": true, "Headquarters": true, "RecoveryFeeFactor": "data", "RecoveryWaitSeconds": "data" }, // read for the later phases (power cores, HQ, recovery)
   // "FactionWarfare": { "Outposts": true, // the faction warfare towers of the yellow and red zones (README Faction warfare), owned at first by the zone's duchy
   //   "OutpostGuards": true, // each tower's outpost.xml guards (1 boss + 7 of its owner) stand and fight players flagged for another faction
@@ -135,11 +137,15 @@
   //   entrances refuse ("disabled"); NaturalSpawn false = only the GM's entrances (.dragon entrance), true = treasuredistribution's DRAGONAREA_ENTRANCE events on the
   //   tracking spots; RedrawMinutes 0 = each event draws once per map fill (the data's neverreschedule), n = again n minutes after its entrance is gone (a server choice)
   // "LoreSnippets": { "Enabled": true }, // the lore snippets in the world (README "Lore snippets"), both presets: false = none placed, claims refused, all unclaimed
-  // "AbyssalDepths": { "Enabled": true, "SharedInstances": true, "EnterDelaySeconds": 3, "CheckItemPower": true }, // the Abyssal Depths (README "Abyssal Depths"), both presets: Enabled
+  // "Spells": { "SilverSpawnDecaySeconds": 300 }, // both presets: how long the silver of the noble robes' "Make it Rain" lies for anyone (an estimate, the mobs' piles' 300 s)
+  // "AbyssalDepths": { "Enabled": true, "SharedInstances": true, "EnterDelaySeconds": 3, "CheckItemPower": true, "BossChestRadius": 20, "ResurrectHealthShare": 1 }, // the Abyssal Depths (README "Abyssal Depths"), both presets: Enabled
   //   false = the Hell Dens' entrances refuse ("disabled"); SharedInstances true = teams of one mode and floor share an open instance (up to the map's soft limit),
   //   false = each team its own; EnterDelaySeconds = the wait between the accepted use and the way in (the official matchmaking time is not known);
-  //   CheckItemPower false = no item power requirement (official: the mode's 900)
+  //   CheckItemPower false = no item power requirement (official: the mode's 900); BossChestRadius = how near a standing boss/miniboss keeps a floor's boss
+  //   chest locked (m, a guess); ResurrectHealthShare = the health a team member raised by a soul at a resurrection shrine gets up with (a guess)
   // "Bank": { "Shared": false }, // false = one bank vault per city (both presets); true = one for every city, the other vaults' items move in when a bank opens
+  // "AssetOverview": { "RecoveryCharge": true, "RecoveryWaitHours": -1 }, // the recovery vaults of a gone hideout's items (README "Asset Overview"):
+  //   RecoveryCharge false = taking them out is free (official: a fee by weight); RecoveryWaitHours -1 = the data's 168 h before they can be taken, n = n hours
   // "Smugglers": { "Crates": true, "NetworkMarket": true }, // README "Smuggler's dens and crates": Crates = the Outlands' crate piles and Smuggler Stashes
   //   (pickup, carrying, delivery for the smugglers standing; false = none); NetworkMarket true = every den's Smuggler's Market is one order book (the
   //   official Smuggler's Network), false = each den its own. The dens' banks are each den's own either way (official); the cities are not touched.

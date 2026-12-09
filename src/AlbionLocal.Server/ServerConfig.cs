@@ -373,6 +373,20 @@ public sealed record ServerConfig
     public bool LoreSnippetsEnabled { get; init; } = true;
 
     /// <summary>
+    /// Spells:SilverSpawnDecaySeconds (300 in both presets; stageR spell-effects SPEC §2.4 [assume]): how long a silver pile of silverspawn (the noble
+    /// robes' "Make it Rain") lies for anyone to take; the mobs' silver decays after harvestables.xml's 300 s, the spell's own time is not known.
+    /// </summary>
+    public double SilverSpawnDecaySeconds { get; init; } = 300;
+
+    /// <summary>
+    /// Hideouts:SpawnBuffs (true in both presets = the data's; stageR spell-effects SPEC §2.4): worldsettings' hideout spawn buffs are given with
+    /// Pvp:SpawnBuffs: fromhideout (out of a hideout, or a respawn in it [infer]) gives SPAWN_INVULNERABILITY_HIDEOUT instead of the zone's shield,
+    /// HIDEOUT_EXIT_ON_RESPAWN counts respawns (the exit blocked 30-240 s from the second within 10 min), fromstaticdungeon gives
+    /// CANNOT_ENTER_HIDEOUT (120 s). False: fromhideout and fromstaticdungeon read as false and these buffs are not given (the stage P behaviour).
+    /// </summary>
+    public bool HideoutSpawnBuffs { get; init; } = true;
+
+    /// <summary>
     /// AbyssalDepths:Enabled (true in both presets; stageR abyss SPEC): the Hell Dens' Abyssal Depths entrances can be used (op 532: the instance built and
     /// entered). False: they stand, and their use is refused with the entrance window's "disabled by feature switch" (21285).
     /// </summary>
@@ -395,6 +409,18 @@ public sealed record ServerConfig
     /// of the equipment (the client's window checks its adjusted item power, which is never above it); false = no check.
     /// </summary>
     public bool AbyssalDepthsCheckItemPower { get; init; } = true;
+
+    /// <summary>
+    /// AbyssalDepths:BossChestRadius (20 m in both presets [assume]): a floor's boss and miniboss loot chests stay BossLocked while a boss or miniboss whose
+    /// spawn point is this near stands (the templates put the chest about 12 m from its guard).
+    /// </summary>
+    public double AbyssalDepthsBossChestRadius { get; init; } = 20;
+
+    /// <summary>
+    /// AbyssalDepths:ResurrectHealthShare (1 in both presets [assume]): the share of the maximum health a dead or knocked-down team member gets up with when
+    /// a soul is delivered at a resurrection shrine.
+    /// </summary>
+    public double AbyssalDepthsResurrectHealth { get; init; } = 1;
 
     /// <summary>
     /// TreasureCoffers:Sizes (all four in both presets): which treasures may be placed, by the lootchests.xml chesttype of their chests: coffer
@@ -425,6 +451,14 @@ public sealed record ServerConfig
     /// into the first city bank opened the same way, so nothing becomes unreachable.
     /// </summary>
     public bool BankShared { get; init; }
+
+    /// <summary>AssetOverview:RecoveryCharge (true): the recovery vaults' fee (hideouts.bin itemrecovery feefactor 450 × weight × fasttravelfactor
+    /// per item, Systems.Recovery); false = taking items out is free [server choice].</summary>
+    public bool AssetRecoveryCharge { get; init; } = true;
+
+    /// <summary>AssetOverview:RecoveryWaitHours (−1): the wait before a recovery vault's items can be taken; −1 = the data's (notclaimabletime
+    /// 604800 s = 168 h), n = n hours (the created time sent to the client is moved back by the difference, as the client counts from it).</summary>
+    public double AssetRecoveryWaitHours { get; init; } = -1;
 
     /// <summary>
     /// Bm:BuyFactor (0; the pve preset 5): the Black Market's NPC buy orders (Systems.BlackMarket, stageH blackmarket SPEC §3): every
@@ -1329,13 +1363,19 @@ public sealed record ServerConfig
             DragonAreaNaturalSpawn = Flag("DragonAreas:NaturalSpawn", d.DragonAreaNaturalSpawn),
             DragonAreaRedrawMinutes = Number("DragonAreas:RedrawMinutes", d.DragonAreaRedrawMinutes, 0, 1440),
             LoreSnippetsEnabled = Flag("LoreSnippets:Enabled", d.LoreSnippetsEnabled),
+            SilverSpawnDecaySeconds = Number("Spells:SilverSpawnDecaySeconds", d.SilverSpawnDecaySeconds, 1, 86400),
+            HideoutSpawnBuffs = Flag("Hideouts:SpawnBuffs", d.HideoutSpawnBuffs),
             AbyssalDepthsEnabled = Flag("AbyssalDepths:Enabled", d.AbyssalDepthsEnabled),
             AbyssalDepthsShared = Flag("AbyssalDepths:SharedInstances", d.AbyssalDepthsShared),
             AbyssalDepthsEnterDelay = Number("AbyssalDepths:EnterDelaySeconds", d.AbyssalDepthsEnterDelay, 0, 600),
             AbyssalDepthsCheckItemPower = Flag("AbyssalDepths:CheckItemPower", d.AbyssalDepthsCheckItemPower),
+            AbyssalDepthsBossChestRadius = Number("AbyssalDepths:BossChestRadius", d.AbyssalDepthsBossChestRadius, 0, 500),
+            AbyssalDepthsResurrectHealth = Number("AbyssalDepths:ResurrectHealthShare", d.AbyssalDepthsResurrectHealth, 0.01, 1),
             TreasureSizes = Take("TreasureCoffers:Sizes") is not { } sizes ? d.TreasureSizes : Sizes(sizes),
             TreasureTestAlways = Flag("TreasureCoffers:TestAlways", d.TreasureTestAlways),
             BankShared = Flag("Bank:Shared", d.BankShared),
+            AssetRecoveryCharge = Flag("AssetOverview:RecoveryCharge", d.AssetRecoveryCharge),
+            AssetRecoveryWaitHours = Number("AssetOverview:RecoveryWaitHours", d.AssetRecoveryWaitHours, -1, 8760),
             Smugglers = new SmugglerOptions
             {
                 Crates = Flag("Smugglers:Crates", d.Smugglers.Crates),

@@ -309,8 +309,18 @@ public sealed class WebPanel : IDisposable
 
     private async Task<WebResponse> Accounts(AdminSession s)
     {
-        var rows = await OnWorld(() => _world.Characters.Accounts()
-            .Select(a => new AccountRow(a, _world.Characters.List(a.Id).Count, AccountCommands.Online(_world, a.Id))).ToList());
+        // The database outside the world lock (the repository has its own): the accounts and one COUNT per account, not a List of every
+        // character of every account on the world thread (100 ms and more with a few thousand characters); then who is online, there.
+        var accounts = _world.Characters.Accounts();
+        var counts = _world.Characters.CharacterCounts();
+        var rows = await OnWorld(() =>
+        {
+            var inWorld = new HashSet<Guid>();
+            foreach (var m in _world.Maps.Maps)
+                foreach (var p in m.Players.Values) inWorld.Add(p.Character.Account);
+            // AccountCommands.Online for each, its walk over the players made once.
+            return accounts.Select(a => new AccountRow(a, counts.GetValueOrDefault(a.Id), _world.Accounts.Sessions(a.Id).Count > 0 || inWorld.Contains(a.Id))).ToList();
+        });
         var now = DateTime.UtcNow;
         var body = new StringBuilder($"<div class=card><h2>Accounts ({rows.Count})</h2><div class=scroll><table>")
             .Append("<tr><th>Name</th><th>Level</th><th>Chars</th><th>State</th><th>Created</th></tr>");
@@ -338,10 +348,15 @@ public sealed class WebPanel : IDisposable
         var data = await OnWorld(() =>
         {
             if (_world.Characters.FindAccount(id) is not { } a) return null;
-            var live = _world.Maps.Maps.SelectMany(m => m.Players.Values).Select(p => p.Character.Id).ToHashSet();
-            // The newest state of each: a player's live character, else a snapshot waiting for the writer, else the saved one.
-            var chars = _world.Characters.List(id).Select(c => _world.LoadCharacter(c.Id) ?? c)
-                .Select(c => new CharacterRow(c.Name, c.Silver, c.Fame, c.Cluster, live.Contains(c.Id))).ToList();
+            var live = new Dictionary<Guid, Game.Character>();
+            foreach (var m in _world.Maps.Maps)
+                foreach (var p in m.Players.Values) live.TryAdd(p.Character.Id, p.Character); // the first, as World.LoadCharacter
+            // The newest state of each: a player's live character, else a snapshot waiting for the writer, else the saved one (a few columns
+            // of the account's characters, not each whole character read twice).
+            var chars = _world.Characters.Summaries(id)
+                .Select(c => (live.GetValueOrDefault(c.Id) ?? _world.Saves.Queued(c.Id)) is { } n
+                    ? new CharacterRow(n.Name, n.Silver, n.Fame, n.Cluster, live.ContainsKey(c.Id))
+                    : new CharacterRow(c.Name, c.Silver, c.Fame, c.Cluster, false)).ToList();
             return new { Account = a, Characters = chars, Online = AccountCommands.Online(_world, id) };
         });
         if (data is null) return Text(404, "no such account");
@@ -386,7 +401,7 @@ public sealed class WebPanel : IDisposable
     private async Task<WebResponse> DeletePage(WebRequest r, AdminSession s)
     {
         if (!Guid.TryParse(r.Q("id"), out var id) || _world.Characters.FindAccount(id) is not { Name: not null } a) return Text(404, "no such account");
-        var count = await OnWorld(() => _world.Characters.List(id).Count);
+        var count = _world.Characters.CharacterCounts().GetValueOrDefault(id); // a COUNT, outside the world lock
         var body = $"<div class=card><h2>Delete account {H(a.Shown)}?</h2><p>This deletes the account and its {count} character(s) for good "
             + "(a backup first: <a href=\"/admin/backups\">Backups</a>). An online account must be banned first.</p>"
             + Form(s, "/admin/delete", "Delete for good", "danger", ("id", a.Id.ToString()),

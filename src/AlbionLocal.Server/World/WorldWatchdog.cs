@@ -59,7 +59,8 @@ public static class WorldActivity
 /// line has been in writing for <see cref="Threshold"/> or longer, it writes what holds the lock (the tick and the section it is in
 /// after <see cref="TickProfile.After"/>, or the request), how long, whether the logger is stuck and the thread pool's size and queue;
 /// again every <see cref="RepeatEvery"/> while it lasts, and once more when the world runs again. While the logger itself is stuck (a
-/// paused console blocks every thread that logs) the line goes to "&lt;log file&gt;.watchdog.txt" instead (<see cref="Log.WriteAside"/>).
+/// file write that does not return blocks every thread that logs; a paused console no longer does, it has a writer thread of its own,
+/// <see cref="Log.ConsoleWritingFor"/>) the line goes to "&lt;log file&gt;.watchdog.txt" instead (<see cref="Log.WriteAside"/>).
 /// </summary>
 public sealed class WorldWatchdog : IDisposable
 {
@@ -129,7 +130,7 @@ public sealed class WorldWatchdog : IDisposable
             ? "nothing known holds the world lock (the world loop gets no thread, or a listener's flush is stuck)"
             : string.Create(CultureInfo.InvariantCulture, $"the world lock is held by {holder}{where} for {held.TotalSeconds:0.0} s");
         var log = logging >= TimeSpan.FromSeconds(1)
-            ? string.Create(CultureInfo.InvariantCulture, $"one log line has been in writing for {logging.TotalSeconds:0.0} s (a paused console? press Esc or Enter in it)")
+            ? string.Create(CultureInfo.InvariantCulture, $"one log line has been in writing for {logging.TotalSeconds:0.0} s (the log file's disk?)")
             : "the logger is free";
         return string.Create(CultureInfo.InvariantCulture,
             $"no world tick for {sinceTick.TotalSeconds:0.0} s; {who}; {log}; thread pool {poolThreads} threads, {poolQueued} queued");

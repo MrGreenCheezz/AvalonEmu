@@ -33,11 +33,19 @@ public static class AssetOverview
     public const string FallbackCluster = "0000";
 
     /// <summary>One vault tab: its key in <see cref="Character.Vaults"/>, its overview Guid (the vault's container Guid) and its items by slot.</summary>
-    public sealed record Tab(string Key, Guid Id, Guid BankTab, IReadOnlyList<(int Slot, InventoryItem Item)> Items);
+    public sealed record Tab(string Key, Guid Id, Guid BankTab, IReadOnlyList<(int Slot, InventoryItem Item)> Items)
+    {
+        /// <summary>The recovery info of a recovery vault tab (bbr 13, adl keys 12-14); null for a bank tab.</summary>
+        public RecoveryTab? Recovery { get; init; }
+    }
 
     /// <summary>One location (adf row): its Guid, cfi.b kind, cluster id (key 2), name (key 6), map position (key 7) and tabs.</summary>
     public sealed record Location(Guid Id, string Vault, int Kind, string Cluster, string Name, Vector2? Position, IReadOnlyList<Tab> Tabs)
     {
+        /// <summary>adf key 8: the city a recovery by hand (527) sends this location's items to (a hideout's vault; the client shows the Recover
+        /// button for a row with one [infer: gpv.i6]); "" for none.</summary>
+        public string RecoverTo { get; init; } = "";
+
         public int Count => Tabs.Sum(t => t.Items.Count);
     }
 
@@ -55,6 +63,7 @@ public static class AssetOverview
     /// </summary>
     public static List<Location> Locations(World world, Player player)
     {
+        Recovery.Sweep(world, player); // stageR assets: the vaults of gone hideouts go into recovery first
         var c = player.Character;
         var slots = new Dictionary<string, IReadOnlyList<InventoryItem?>>(StringComparer.Ordinal);
         foreach (var (key, items) in c.Vaults) slots[key] = items;
@@ -69,8 +78,12 @@ public static class AssetOverview
                 .Where(e => e.item is { } i && world.Items.Find(i.Name) is not null).Select(e => (e.slot, e.item!)).ToList();
             if (listed.Count == 0) continue;
             var location = key[..bar];
+            // StageR assets: a recovery tab is one of the city bank holding it (the client marks it "(Recovered)" by its bbr 13).
+            var recovery = location == Character.RecoveryVault ? Recovery.Find(c, bankTab) : null;
+            if (location == Character.RecoveryVault && recovery is null) continue;
+            if (recovery is not null) location = world.Config.BankShared ? Character.SharedVault : recovery.Location;
             if (!byLocation.TryGetValue(location, out var tabs)) byLocation[location] = tabs = [];
-            tabs.Add(new Tab(key, Network.WorldSession.VaultContainerId(c.Id, key), bankTab, listed));
+            tabs.Add(new Tab(key, Network.WorldSession.VaultContainerId(c.Id, key), bankTab, listed) { Recovery = recovery });
         }
         return [.. byLocation.Select(kv => Describe(world, c, kv.Key, kv.Value))];
     }
@@ -84,7 +97,10 @@ public static class AssetOverview
         if (HideoutData.IsInstance(vault))
         {
             if (world.Hideouts.Find(vault) is { } h)
-                return new Location(id, vault, HideoutBank, h.Cluster, world.Hideouts.Info(h).GuildName, h.Position, tabs);
+                return new Location(id, vault, HideoutBank, h.Cluster, world.Hideouts.Info(h).GuildName, h.Position, tabs)
+                {
+                    RecoverTo = tabs.Any(t => t.Recovery is null) ? Recovery.Destination(world, c, h.Cluster).Target : "",
+                };
             return new Location(id, vault, HideoutBank, Known(world, c.LastCity) ?? FallbackCluster, "", null, tabs);
         }
         if (vault == Character.SharedVault)
@@ -114,16 +130,17 @@ public static class AssetOverview
 
     /// <summary>
     /// The location list (AssetOverview 520 / AssetOverviewSearch 524, adf): 0 the snapshot's GameTimeStamp, 1 Guids, 2 cluster ids, 3 cfi.b,
-    /// 4 item counts, 5 values (a7m), 6 names, 7 positions. Key 8 (a second cluster per row, read as optional by gps) stays unsent. With
-    /// <paramref name="search"/> only the matching items count, and only locations with a match are listed.
+    /// 4 item counts, 5 values (a7m), 6 names, 7 positions, 8 the recovery city of a row the player may recover by hand (<see
+    /// cref="Location.RecoverTo"/>; "" for the others). With <paramref name="search"/> only the matching items count, and only locations with
+    /// a match are listed.
     /// </summary>
-    public static (long At, Guid[] Ids, string[] Clusters, int[] Kinds, int[] Counts, long[] Values, string[] Names, Vector2[] Positions) List(
+    public static (long At, Guid[] Ids, string[] Clusters, int[] Kinds, int[] Counts, long[] Values, string[] Names, Vector2[] Positions, string[] Recover) List(
         World world, IReadOnlyList<Location> locations, Search? search)
     {
         var rows = locations.Select(l => (l, items: Items(world, l, search))).Where(r => r.items.Count > 0).ToList();
         return (world.GameNow, [.. rows.Select(r => r.l.Id)], [.. rows.Select(r => r.l.Cluster)], [.. rows.Select(r => r.l.Kind)],
             [.. rows.Select(r => r.items.Count)], [.. rows.Select(r => r.items.Sum(i => Value(world, i)))], [.. rows.Select(r => r.l.Name)],
-            [.. rows.Select(r => r.l.Position ?? Vector2.Zero)]);
+            [.. rows.Select(r => r.l.Position ?? Vector2.Zero)], [.. rows.Select(r => r.l.RecoverTo)]);
     }
 
     private static List<InventoryItem> Items(World world, Location l, Search? search) =>
@@ -134,15 +151,17 @@ public static class AssetOverview
         [.. tab.Items.Where(e => search is null || (world.Items.Find(e.Item.Name) is { } t && search.Matches(t, e.Item)))];
 
     /// <summary>The bank tab's display (adk keys 2-4, 6): CityBank DefaultTab's name, icon and colour for every tab (only the default tab
-    /// exists here: tab purchase is not made), bbr 4 (player bank).</summary>
-    public static (string Name, string Icon, int Color, int Type) TabDisplay(World world) =>
-        (world.Economy.BankTabName, world.Economy.BankTabIcon, world.Economy.BankTabColor, PlayerBankTab);
+    /// exists here: tab purchase is not made), bbr 4 (player bank); a recovery tab its own name and bbr 13.</summary>
+    public static (string Name, string Icon, int Color, int Type) TabDisplay(World world, Tab tab) => tab.Recovery is { } r
+        ? (r.Name, world.Economy.BankTabIcon, world.Economy.BankTabColor, Systems.Recovery.PlayerRecoveryTab)
+        : (world.Economy.BankTabName, world.Economy.BankTabIcon, world.Economy.BankTabColor, PlayerBankTab);
 
     /// <summary>
     /// A tab's items as adl (AssetOverviewTabContent 522 / AssetOverviewSearchTabContent 526): 1 bbr, 2 type indices, 3 slots (null = in
     /// order: the search's list of matches, gpz.a 0x180CF1340 then puts them in the first cells), 4 counts, 5 durability (a7m), 6 a journal's
     /// fame (a7m) [infer: dn8 takes both a7m], 7 qualities, 8 crafter names (none kept: ""), 9/10 active/passive spell ids per slot (-1 none),
-    /// 11 LegendaryItemType (a6i: 1 awakened), 12-14 the recovery info (none: 0, 0, null).
+    /// 11 LegendaryItemType (a6i: 1 awakened), 12-14 the recovery info of a recovery tab (its created GameTimeStamp as sent, RecoveryType,
+    /// origin; none: 0, 0, null).
     /// </summary>
     public static Rows Content(World world, Tab tab, Search? search)
     {
@@ -171,13 +190,15 @@ public static class AssetOverview
             passive.Add(Spells(world, item.Passive));
             legendary.Add((byte)(t.IsEquipment && item.Soul is not null ? 1 : 0));
         }
-        return new Rows(tab.Id, PlayerBankTab, [.. types], search is null ? [.. slots] : null, [.. counts], [.. durability], [.. fame], [.. quality],
-            [.. crafters], [.. active], [.. passive], [.. legendary]);
+        var r = tab.Recovery;
+        return new Rows(tab.Id, r is null ? PlayerBankTab : Systems.Recovery.PlayerRecoveryTab, [.. types], search is null ? [.. slots] : null, [.. counts],
+            [.. durability], [.. fame], [.. quality], [.. crafters], [.. active], [.. passive], [.. legendary],
+            r is null ? 0 : Systems.Recovery.SentCreated(world, r), r?.Type ?? 0, r?.Origin);
     }
 
-    /// <summary>The adl keys 0-11 of a tab's content (<see cref="Content"/>).</summary>
+    /// <summary>The adl keys 0-14 of a tab's content (<see cref="Content"/>).</summary>
     public sealed record Rows(Guid Tab, int Type, int[] Types, short[]? Slots, short[] Counts, long[] Durability, long[] Fame, short[] Quality,
-        string[] Crafters, int[][] Active, int[][] Passive, byte[] Legendary);
+        string[] Crafters, int[][] Active, int[][] Passive, byte[] Legendary, long Created, byte RecoveryType, string? Origin);
 
     /// <summary>The spell ids of saved spell names (-1 for none or an unknown name); empty when none were saved (the client then shows no
     /// choice).</summary>

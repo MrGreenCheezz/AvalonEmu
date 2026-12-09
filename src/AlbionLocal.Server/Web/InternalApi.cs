@@ -401,7 +401,7 @@ public sealed class InternalApi : IDisposable
     {
         var data = await OnWorld(() =>
         {
-            var characters = _world.Characters.List();
+            var characters = _world.Characters.FactionRows(); // not List(): every character with its items, ~0.1 s per 1000 under the world lock
             var rows = FactionDefaults.Select(f =>
             {
                 var enlisted = characters.Where(c => c.Faction == f.Id).ToList();
@@ -431,7 +431,7 @@ public sealed class InternalApi : IDisposable
         var limit = ParseInt(r.Q("limit"), 20, 1, 100);
         var data = await OnWorld(() =>
         {
-            var rows = _world.Characters.List()
+            var rows = _world.Characters.FactionRows()
                 .Select(c => new
                 {
                     characterId = c.Id,

@@ -102,7 +102,12 @@ public sealed class ActiveSpell
     public bool On(SubEffect s, long now) => s.Active && EndOf(s) > now;
 
     /// <summary>A spell whose Active sub-effects have all ended is dropped from the list.</summary>
-    public bool Live(long now) => Subs.Any(s => On(s, now));
+    public bool Live(long now)
+    {
+        foreach (var s in Subs)
+            if (On(s, now)) return true;
+        return false;
+    }
 
     /// <summary>
     /// An entry with known sub-effect states, outside any list (the captured examples of SPEC §2 for the layout, which list
@@ -220,15 +225,35 @@ public sealed class EffectList
     }
 
     /// <summary>Whether a sub-effect with <paramref name="tag"/> is in force (stun, root, silence, invincibility, …).</summary>
-    public bool Has(string tag, long now) => On(now).Any(x => x.Sub.Tag == tag);
+    public bool Has(string tag, long now) => Has(tag, now, null);
+
+    /// <summary>
+    /// Whether a sub-effect with <paramref name="tag"/> that passes <paramref name="where"/> (when given) is in force. <see cref="On"/>'s walk
+    /// without its iterator and closures: the AI and the combat ask several times per unit and tick (stunned, rooted, cannot attack, invisible).
+    /// </summary>
+    public bool Has(string tag, long now, Func<SubEffect, bool>? where)
+    {
+        foreach (var s in _spells)
+            if (!s.Pending)
+                foreach (var sub in s.Subs)
+                    if (s.On(sub, now) && sub.Tag == tag && (where is null || where(sub))) return true;
+        return false;
+    }
 
     /// <summary>
     /// The sum of the buffovertime values on <paramref name="attribute"/> in force, each × its spell's stacks (SPEC §3.1), and of a
     /// player's passive buffs on it (stageD effects batch 2, <see cref="Passives"/>).
     /// </summary>
-    public double Sum(string attribute, long now) =>
-        On(now).Where(x => x.Sub.Attribute == attribute).Sum(x => x.Sub.Value * x.Spell.Stacks) + (PassiveBuffs?.Invoke().GetValueOrDefault(attribute) ?? 0)
-        + (_modifierSums?.GetValueOrDefault(attribute) ?? 0);
+    public double Sum(string attribute, long now)
+    {
+        // On(now)'s walk added up in the same order (the same double), without its iterator and closures.
+        var sum = 0.0;
+        foreach (var s in _spells)
+            if (!s.Pending)
+                foreach (var sub in s.Subs)
+                    if (s.On(sub, now) && sub.Attribute == attribute) sum += sub.Value * s.Stacks;
+        return sum + (PassiveBuffs?.Invoke().GetValueOrDefault(attribute) ?? 0) + (_modifierSums?.GetValueOrDefault(attribute) ?? 0);
+    }
 
     /// <summary>The entry of <paramref name="spell"/> by <paramref name="caster"/>; null = none.</summary>
     public ActiveSpell? Find(short spell, long caster) => _spells.FirstOrDefault(s => s.Spell.Id == spell && s.Caster == caster);
@@ -295,6 +320,9 @@ public static class SpellEffects
         // StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md): the watchers of Systems.SpellWatchers, the object and loot blocks
         // the server checks (SafePortals, DragonAreaHandler, Mists.Brecilien by name; PlayerLootBag.MayOpen), the client's own transparency.
         "castspellafterdistancemoved", "targetsinarea", "removeeffectoneventactive", "cannotuseobject", "cannotlootplayers", "transparency",
+        // StageR spell-effects, second round (SPEC §2.4): the carry buffs' tracking and storage (the client's; Systems.Carriables lists them
+        // itself), the hideout debuffs Systems.Hideouts checks (CannotUseExit, CannotEnterHideout, EnterDurationOverride), the zerg debuff's flag.
+        "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff",
     };
 
     private static EffectSettings Settings(World world) => world.GameData?.Effects ?? EffectSettings.Default;
@@ -811,7 +839,7 @@ public static class SpellEffects
     /// batch 2; PASSIVE_CAPE_UNDEAD_EFFECT, the ambush and stealth spells).
     /// </summary>
     public static bool InvisibleToMobs(IUnit unit, long now) => unit.Effects.Count > 0
-        && unit.Effects.On(now).Any(x => x.Sub.Tag == "invisibility" && (string?)x.Sub.Node.Attribute("to") is null or "everyone" or "mobs" or "mobsexceptplayerguardmobs" or "enemies");
+        && unit.Effects.Has("invisibility", now, static sub => (string?)sub.Node.Attribute("to") is null or "everyone" or "mobs" or "mobsexceptplayerguardmobs" or "enemies");
 
     /// <summary>notinterruptible (HYPER_FOCUS, PASSIVE_HOLY_ASCENDED_EFFECT, the territory guards' INTERRUPT_PROTECTION): no stun, interruptcast or damagecancelscasting hit cancels its cast or channel.</summary>
     public static bool NotInterruptible(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("notinterruptible", now);
@@ -845,6 +873,39 @@ public static class SpellEffects
 
     /// <summary>cannotlootplayers (DISMOUNTED_HOSTILE, 5 s; stageR spell-effects): the unit opens no dead player's loot bag (<see cref="PlayerLootBag.MayOpen"/>).</summary>
     public static bool CannotLootPlayers(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("cannotlootplayers", now);
+
+    /// <summary>
+    /// cannotuseexit (HIDEOUT_EXIT_ON_RESPAWN from the second respawn within its 600 s; stageR spell-effects): the player may not leave through
+    /// the exit of a cluster of an effect's onlyinclustertype (HIDEOUT, PLAYERCITY_BLACK_SMUGGLERSDEN; none = every cluster) while it is on.
+    /// Returns the seconds left of the longest one that holds there, 0 when none.
+    /// </summary>
+    public static double CannotUseExit(IUnit unit, string? clusterType, long now)
+    {
+        if (unit.Effects.Count == 0) return 0;
+        var left = 0L;
+        foreach (var (s, sub) in unit.Effects.On(now))
+            if (sub.Tag == "cannotuseexit" && ((string?)sub.Node.Attribute("onlyinclustertype") is not { Length: > 0 } only || string.Equals(only, clusterType, StringComparison.OrdinalIgnoreCase)))
+                left = Math.Max(left, sub.DurationMs > 0 ? s.EndOf(sub) - now : TimeSpan.TicksPerDay);
+        return left / (double)TimeSpan.TicksPerSecond;
+    }
+
+    /// <summary>cannotenterhideout (CANNOT_ENTER_HIDEOUT, 120 s after leaving a static dungeon into a PvP zone; stageR spell-effects): no hideout may be entered.</summary>
+    public static bool CannotEnterHideout(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("cannotenterhideout", now);
+
+    /// <summary>
+    /// enterobjecttimeoverride type enterdurationsec (SPAWN_INVULNERABILITY_HIDEOUT's 0 s for 30 s after leaving a hideout,
+    /// HIDEOUT_ENTER_DURATION_OVERRIDE; stageR spell-effects): the channel time of entering an object of <paramref name="type"/> (hideout) while
+    /// one is on (the shortest), else null.
+    /// </summary>
+    public static double? EnterDurationOverride(IUnit unit, string type, long now)
+    {
+        if (unit.Effects.Count == 0) return null;
+        double? seconds = null;
+        foreach (var (_, sub) in unit.Effects.On(now))
+            if (sub.Tag == "enterobjecttimeoverride" && string.Equals((string?)sub.Node.Attribute("type"), type, StringComparison.OrdinalIgnoreCase))
+                seconds = Math.Min(seconds ?? double.MaxValue, Math.Max(0, SpellTemplate.Float(sub.Node, "enterdurationsec")));
+        return seconds;
+    }
 
     /// <summary>cannotreceivehealing: heals on the unit do nothing.</summary>
     public static bool CannotBeHealed(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("cannotreceivehealing", now);

@@ -64,7 +64,7 @@ public sealed partial class SqliteCharacterRepository : IMailStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             long id;
             // AUTOINCREMENT (seeded at 999999 in v22): an id is never given out twice, so the client's cached row and DeleteMail's
             // "everything up to the newest I listed" bound can never land on a mail the player has not seen.
@@ -91,7 +91,7 @@ public sealed partial class SqliteCharacterRepository : IMailStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             foreach (var id in ids.Distinct())
                 using (var update = Command($"UPDATE mails SET read = $read WHERE id = $id AND {Box(guild)} = $owner", tx,
                            ("$read", read ? 1 : 0), ("$id", id), ("$owner", owner.ToString())))
@@ -104,7 +104,7 @@ public sealed partial class SqliteCharacterRepository : IMailStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             const string NoAttachments = "NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.mail = mails.id)";
             var deleted = 0;
             if (ids is not null)
@@ -170,7 +170,7 @@ public sealed partial class SqliteCharacterRepository : IMailStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             using (var old = Command("DELETE FROM mail_sends WHERE character = $id AND at < $keep", tx, ("$id", character.ToString()), ("$keep", keepFrom.Ticks)))
                 old.ExecuteNonQuery();
             using (var add = Command("INSERT INTO mail_sends (character, at) VALUES ($id, $at)", tx, ("$id", character.ToString()), ("$at", at.Ticks)))

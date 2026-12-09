@@ -105,7 +105,7 @@ public sealed partial class WorldSession
         var inventory = player.Inventory.Bag;
         if (player.OpenBag is not { Map: not null } bag || bag.ItemsFor(player).Id != req.ro || req.rq != inventory.Id)
         {
-            if (player.OpenVaults.ContainsKey(req.ro) && req.rq == inventory.Id || req.ro == inventory.Id && player.OpenVaults.ContainsKey(req.rq))
+            if (player.OpenVaults.GetValueOrDefault(req.ro) is { Recovery: false } && req.rq == inventory.Id || req.ro == inventory.Id && player.OpenVaults.GetValueOrDefault(req.rq) is { Recovery: false })
                 return MoveGivenVaultItems(player, req);
             Log.Warn(Name, $"InventoryMoveGivenItems from {req.ro} to {req.rq}: only an open loot bag into the inventory and an open vault tab to or from it are supported, ignored");
             return null;

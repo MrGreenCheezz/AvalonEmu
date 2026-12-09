@@ -162,7 +162,7 @@ public sealed class MobArea(long id, ClusterObject spawn) : WorldObject(id, spaw
 /// attributechangeovertime, applyspell, pulsingspell, removeactivespell / removeactiveeffects, spelleffectarea and aura.
 /// Every other tag is a no-op logged once. Touched only under <see cref="World.Sync"/>.
 /// </summary>
-public static class MobCasts
+public static partial class MobCasts
 {
     // ---- the cast ----
 
@@ -473,6 +473,7 @@ public static class MobCasts
                 if (Holds(plan, c, node, c.Caster)) ChangeAggro(c, node);
                 continue;
             }
+            if (RunOwnKind(c, plan, spell, node, tag)) continue; // stageR spell-effects: turn, teleporttohome, killmob, hideharvestable, destroybuilding
             foreach (var unit in Targets(c, node))
             {
                 if (!Holds(plan, c, node, unit) || plan.Blocked.Contains((spell.Id, unit.Id))) continue;

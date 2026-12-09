@@ -81,6 +81,11 @@ public sealed class AbyssExit(long id, MistsSpot spawn, string target) : WorldOb
     public bool Upward => ExitKind == "helldungeonupwardexit";
     public bool Downward => ExitKind == "helldungeondownwardexit";
 
+    /// <summary>The soul exit's component (tiles.xml's spelling).</summary>
+    public const string SoulExitKind = "helldungeosoulexit";
+
+    public bool Soul => ExitKind == SoulExitKind;
+
     /// <summary>Key 2: the world.xml cluster the floor was entered from.</summary>
     public string Target { get; } = target;
 
@@ -114,12 +119,42 @@ public sealed class AbyssResurrectionShrine(long id, MistsSpot spawn) : WorldObj
 {
     public MistsSpot Spot { get; } = spawn;
 
+    /// <summary>ResurrectionShrineState: Active 0, Depleted 1 (after a soul raised the team [infer], Systems/AbyssalDepths).</summary>
+    public byte State { get; set; }
+
     public override string Kind => "resurrection shrine";
-    public override string TypeName => Spot.Tile;
+    public override string TypeName => $"{Spot.Tile} ({(State == 0 ? "Active" : "Depleted")})";
     public override bool LeaveOnRange => false;
 
     public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
     {
-        yield return new NewResurrectionShrineEvent { d96 = Id, d97 = Position, d98 = Direction, d99 = Spot.Tile, eaa = 0 };
+        yield return new NewResurrectionShrineEvent { d96 = Id, d97 = Position, d98 = Direction, d99 = Spot.Tile, eaa = State };
+    }
+
+    /// <summary>UpdateResurrectionShrine (628, aqb → cn1.ajv): {0 id, 1 the state}.</summary>
+    public UpdateResurrectionShrineEvent Update() => new() { ddn = Id, cik = State };
+}
+
+/// <summary>
+/// The chest exit of an Abyssal Depths floor (SPEC §2.3; NewHellDungeonChestExit 636, a2r → cnt): {0 id, 1 position, 2 the target cluster (as the other
+/// exits), 3 GameTimeStamp (until when it stands [infer]), 4 the prefab tile the client places itself (chestexitprefabtilename
+/// HIGHLAND_DEAD_DNG_HELL_EXIT_CHEST; cnt's ctor: "TunnelExitTempObject: Tile not found" without)}. Its view's EnterExit (0x181A51270) runs the local
+/// channel and sends ExitEnterStart (237) with its id; the server answers with the channel (253) and, chestexitchannelseconds later, 255 and the way out.
+/// </summary>
+public sealed class AbyssChestExit(long id, ClusterObject spawn, string target, string tile) : WorldObject(id, spawn)
+{
+    public string Target { get; } = target;
+    public string Tile { get; } = tile;
+
+    /// <summary>GameTimeStamp key 3: its close.</summary>
+    public long Until { get; init; }
+
+    public override string Kind => "abyssal depths chest exit";
+    public override string TypeName => Tile;
+    public override bool LeaveOnRange => false;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return new NewHellDungeonChestExitEvent { d9u = Id, d9v = Position, d9w = Target, d9p = Until, d9q = Tile };
     }
 }

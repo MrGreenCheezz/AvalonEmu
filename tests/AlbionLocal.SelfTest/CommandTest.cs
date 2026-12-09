@@ -20,6 +20,7 @@ public static class CommandTest
         ("commands: arguments by type, defaults, bad int, unknown item with the closest, level, bad binding", Parsing),
         ("commands: '.item add T4_ORE 5' in Say sends the item events and is saved, other lines stay chat, console", ItemAdd),
         ("log file: one writer, renamed to .1 at the size limit", LogFile),
+        ("log console: a console that takes no output holds no thread that logs; the file gets every line in order, the console the rest and a count of what it missed", StuckConsole),
         ("commands: content/kits.json mounts ride, foods and potions run; .kit fills the free slots and names the rest", Kit),
     ];
 
@@ -126,6 +127,77 @@ public static class CommandTest
               && peer.Events.Count == firstEvents, "a character joined twice: the console acts on the newest Join");
         world.Dispose();
         characters.Dispose();
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    /// <summary>A console writer that blocks until <see cref="Release"/> (a Windows console with a QuickEdit selection), then records.</summary>
+    private sealed class StuckWriter : TextWriter
+    {
+        private readonly ManualResetEventSlim _go = new();
+        public readonly List<string> Lines = [];
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+        public void Release() => _go.Set();
+
+        public override void WriteLine(string? value)
+        {
+            _go.Wait();
+            lock (Lines) Lines.Add(value ?? "");
+        }
+    }
+
+    /// <summary>
+    /// Issue #28: the console gets its lines from a writer thread through a bounded queue. With the console stuck, 15 000 lines are logged
+    /// at once all the same; the file has them all in order; the console, once free, the first ones, a note of the ones it missed, and every
+    /// line logged after it caught up.
+    /// </summary>
+    private static void StuckConsole()
+    {
+        var dir = NewDir();
+        var path = Path.Combine(dir, "server.log");
+        var console = Console.Out;
+        var stuck = new StuckWriter();
+        Console.SetOut(stuck);
+        var dropped = Log.ConsoleDropped;
+        try
+        {
+            Log.SetFile(path);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var slowest = TimeSpan.Zero;
+            for (var i = 0; i < 15000; i++)
+            {
+                var one = System.Diagnostics.Stopwatch.StartNew();
+                Log.Always("test", $"line {i}");
+                if (one.Elapsed > slowest) slowest = one.Elapsed;
+            }
+            watch.Stop();
+            Thread.Sleep(200);
+            Check(Log.ConsoleWritingFor >= TimeSpan.FromMilliseconds(100) && Log.WritingFor == TimeSpan.Zero,
+                  $"the console writer waits on its line ({Log.ConsoleWritingFor.TotalMilliseconds:0} ms), the logger itself does not ({Log.WritingFor.TotalMilliseconds:0} ms)");
+            Check(watch.Elapsed < TimeSpan.FromSeconds(5) && Log.ConsoleDropped - dropped >= 15000 - Log.ConsoleQueue - 1,
+                  $"15 000 lines logged in {watch.Elapsed.TotalMilliseconds:0} ms (slowest {slowest.TotalMilliseconds:0.0} ms) with the console stuck; {Log.ConsoleDropped - dropped} left out of the console");
+            stuck.Release();
+            Log.Flush(TimeSpan.FromSeconds(10));
+            Log.Always("test", "after");
+            Log.Flush(TimeSpan.FromSeconds(10));
+            string[] shown;
+            lock (stuck.Lines) shown = [.. stuck.Lines];
+            Check(shown.Length > 0 && shown[0].EndsWith("line 0", StringComparison.Ordinal)
+                  && shown.Any(l => l.Contains("line(s) left out here: the console did not keep up", StringComparison.Ordinal))
+                  && shown[^1].EndsWith("[test] after", StringComparison.Ordinal),
+                  $"the console, free again: the first lines in order, the note of the missed ones, then the new line ({shown.Length} lines, last '{(shown.Length > 0 ? shown[^1] : "")}')");
+        }
+        finally
+        {
+            Log.SetFile(null);
+            Console.SetOut(console);
+            stuck.Release();
+        }
+        string[] file;
+        using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            file = new StreamReader(s).ReadToEnd().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var lines = file.Where(l => l.Contains("[test] line ", StringComparison.Ordinal)).ToList();
+        Check(lines.Count == 15000 && lines.Select((l, i) => l.EndsWith($"line {i}", StringComparison.Ordinal)).All(x => x),
+              $"the file has every line in order ({lines.Count})");
         try { Directory.Delete(dir, true); } catch (IOException) { }
     }
 

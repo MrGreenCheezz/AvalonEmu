@@ -76,8 +76,15 @@ public sealed partial class WorldSession
         if (!map.Objects.TryGetValue(req.hi, out var o) || o is not Building { Template.Kind: "bankbuilding" } bank)
             return Refuse("not a bank on the player's map");
         if (player.RegisteredTo != req.hi) return Refuse("the client did not register to the bank (RegisterToObject)");
-        if (req.hk != DefaultTab) return Refuse("only the default tab exists (tab purchase is not made)");
         if (BankUnusable(player, bank) is { } unusable) return Refuse(unusable);
+        if (req.hk != DefaultTab)
+        {
+            // StageR assets: a recovery vault tab of this bank (RecoveryVaultPlayerInfo 414; the client's ck9.y1 0x180B32D50 asks for it so).
+            if (Systems.Recovery.Find(player.Character, req.hk) is not { } recovery || !Systems.Recovery.At(world, player.Character, BankLocation(player)).Contains(recovery))
+                return Refuse("only the default tab exists (tab purchase is not made) and it is no recovery tab of this bank");
+            AttachRecovery(player, bank, req.hj, recovery);
+            return answer;
+        }
         AttachVault(player, bank, req.hj, req.hk);
         return answer;
     }
@@ -107,6 +114,50 @@ public sealed partial class WorldSession
             return;
         }
         AttachVault(player, bank, 0, DefaultTab);
+        // StageR assets: the player's recovery tabs this bank holds (RecoveryVaultPlayerInfo 414 → clg.yc → clb.s 0x180B41AC0, which also drops
+        // the tabs missing from it, so an emptied tab goes too); nothing for a character that never had one.
+        Systems.Recovery.Sweep(world, player);
+        var location = BankLocation(player);
+        if (player.Character.Recoveries.Count > 0)
+            SendEvent(Systems.Recovery.Info(world, bank.Id, location, Systems.Recovery.At(world, player.Character, location)));
+    }
+
+    /// <summary>The vault location the bank of the player's map opens: the shared vault (Bank:Shared), a hideout's own, an island's home city's,
+    /// else the map's cluster.</summary>
+    private string BankLocation(Player player) =>
+        world.Config.BankShared ? Character.SharedVault : world.Hideouts.VaultLocation(player.Map!) ?? Systems.Islands.VaultLocation(player.Map!);
+
+    /// <summary>
+    /// Attaches the recovery tab <paramref name="recovery"/> into view <paramref name="view"/>, as <see cref="AttachVault"/> a tab (key 2 the
+    /// recovery tab's Guid), as a <see cref="Vault.Recovery"/> vault: the ordinary moves do not reach it, only InventoryRecoverItem /
+    /// InventoryRecoverAllItems (31/32, RecoveryHandler).
+    /// </summary>
+    private void AttachRecovery(Player player, Building bank, int view, RecoveryTab recovery)
+    {
+        var key = Systems.Recovery.Key(recovery.Tab);
+        var id = VaultContainerId(player.Character.Id, key);
+        if (!player.OpenVaults.TryGetValue(id, out var vault))
+        {
+            var saved = player.Character.Vaults.GetValueOrDefault(key) ?? [];
+            var container = new Container(id, Math.Max(world.Economy.BankSlots, saved.Count));
+            var usable = SpellUsable(player.Progression);
+            for (var slot = 0; slot < saved.Count; slot++)
+            {
+                if (saved[slot] is not { } entry) continue;
+                if (world.Items.Find(entry.Name) is { CanCreate: true } type) container.Put(slot, MakeItem(type, entry, usable));
+                else container.Unloaded[slot] = entry;
+            }
+            vault = new Vault(key, container, bank.Id, recovery.Tab, double.MaxValue) { Recovery = true };
+            player.OpenVaults[id] = vault;
+        }
+        vault.Views.Add(view);
+        foreach (var item in vault.Container.Items) SendItem(item);
+        SendEvent(new AttachItemContainerEvent
+        {
+            bst = bank.Id, bsu = vault.Container.Id, bsv = recovery.Tab, bsw = vault.Container.ObjectIds(), bsy = vault.Container.Size,
+            Extra = new() { [6] = false },
+        });
+        Log.Info(Name, $"'{player.Character.Name}' opened the recovery tab {recovery.Tab} of {recovery.Origin} in view {view} ({vault.Container.Count} item(s))");
     }
 
     /// <summary>Why <paramref name="player"/> may not use <paramref name="bank"/> now (knocked down, or farther than the stations'
@@ -126,7 +177,7 @@ public sealed partial class WorldSession
     {
         // StageH islands (SPEC §0.2): an island's bank opens its home city's vault (world.xml bankgroup). StageP hideouts (SPEC §5): a hideout's
         // bank its own vault (Hideouts:BankVault Own), never a city's.
-        var key = Character.VaultKey(world.Config.BankShared ? Character.SharedVault : world.Hideouts.VaultLocation(player.Map!) ?? Systems.Islands.VaultLocation(player.Map!), tab);
+        var key = Character.VaultKey(BankLocation(player), tab);
         var id = VaultContainerId(player.Character.Id, key);
         if (!player.OpenVaults.TryGetValue(id, out var vault))
         {

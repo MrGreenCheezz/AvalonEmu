@@ -112,6 +112,15 @@ public sealed class Character
     /// <summary>The location of the one vault every city bank opens under Bank:Shared (PVE-DESIGN step 12).</summary>
     public const string SharedVault = "shared";
 
+    /// <summary>The location of the recovery vault tabs in <see cref="Vaults"/> ("@RECOVERY@|&lt;tab Guid&gt;"; their info in <see cref="Recoveries"/>).</summary>
+    public const string RecoveryVault = "@RECOVERY@";
+
+    /// <summary>
+    /// The recovery vault tabs (analysis/work/stageR/assets/SPEC.md "Recovery", Systems.Recovery): the items of a vault that became unreachable
+    /// (a hideout gone) wait in a city bank, one tab each; schema v54 (recovery_vaults). A tab whose items are all taken is dropped.
+    /// </summary>
+    public List<RecoveryTab> Recoveries { get; set; } = [];
+
     /// <summary>Destiny board state; null = everything unlocked (<see cref="Progression.UnlockAll"/>).</summary>
     public Progression? Progression { get; set; }
 
@@ -275,6 +284,7 @@ public sealed class Character
         PreviousCluster = PreviousCluster, LastLeftAt = LastLeftAt, LastCity = LastCity, PendingTransfer = PendingTransfer, DungeonReturn = DungeonReturn, Created = Created,
         Fame = Fame, Silver = Silver, Gold = Gold, PlayedMilliseconds = PlayedMilliseconds,
         Vaults = Vaults.ToDictionary(v => v.Key, v => v.Value.Select(i => i?.Copy()).ToList(), StringComparer.Ordinal),
+        Recoveries = [.. Recoveries],
         Equipment = [.. Equipment.Select(i => i?.Copy())],
         Inventory = [.. Inventory.Select(i => i?.Copy())],
         Progression = Progression?.Clone(),
@@ -600,3 +610,10 @@ public sealed class InventoryItemConverter : JsonConverter<InventoryItem>
     public override void Write(Utf8JsonWriter writer, InventoryItem value, JsonSerializerOptions options) =>
         JsonSerializer.Serialize(writer, new Stored(value.Name, value.Count, value.Quality, value.Durability, value.Active, value.Passive, value.Fame, value.Soul), options);
 }
+
+/// <summary>
+/// One recovery vault tab of a character (<see cref="Character.Recoveries"/>): its Guid, the vault location of the bank that holds it, its
+/// a5t.RecoveryType (4 Hideout, 5 HideoutAvalonRoads), its origin (the cluster the items came from), its name and the GameTimeStamp of the
+/// recovery (RecoveryVaultPlayerInfo 414 keys 2, 3, 6-8).
+/// </summary>
+public sealed record RecoveryTab(Guid Tab, string Location, byte Type, string Origin, string Name, long Created);
