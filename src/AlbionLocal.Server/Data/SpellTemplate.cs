@@ -93,6 +93,9 @@ public sealed class SpellTemplate
 
     public bool EnergyUsageIsRelative { get; init; }
 
+    /// <summary>silvercosts: whole silver the cast takes (the noble robes' "Make it Rain" 5000 / 15000; stageR spell-effects); 0 = none.</summary>
+    public long SilverCosts { get; init; }
+
     /// <summary>castrange in metres (the 1 m tolerance of SPEC §5b.1 comes on top).</summary>
     public float CastRange { get; init; }
 
@@ -186,6 +189,7 @@ public sealed class SpellTemplate
             AdjustGroundTargetToRange = Bool(e, "adjustgroundtargettorange"),
             EnergyUsage = Float(e, "energyusage"),
             EnergyUsageIsRelative = string.Equals((string?)e.Attribute("energyusageisrelative"), "true", StringComparison.OrdinalIgnoreCase),
+            SilverCosts = Math.Max(0, (long)Float(e, "silvercosts")),
             CastRange = Float(e, "castrange"),
             MaxStack = Math.Max(1, (int)Float(e, "maxstack", 1)),
             StackLimit = Math.Max(1, (int)(e.Attribute("maxstack") is not null ? Float(e, "maxstack", 1) : Float(e, "maxcharges", 1))),

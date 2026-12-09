@@ -168,6 +168,34 @@ public abstract partial class AlbionSession : IPhotonPeerHandler
         Log.Debug(Name, $"-> {code}{(requestId is { } id ? $" #{id}" : " (no request id)")} rc {resp.ReturnCode}");
     }
 
+    /// <summary>
+    /// <paramref name="ev"/> to this client as one of many (a broadcast to a map's or a player's observers): built into <paramref name="shared"/>
+    /// at the first client and the same <see cref="EventData"/>, serialized once, to the rest (<see cref="EventData.Shared"/>); the bytes each
+    /// client gets are the same as by <see cref="SendEvent"/>. While a module watches outgoing events (Network.OnEvent may change or replace one per
+    /// client) every client gets its own, as before.
+    /// </summary>
+    public void SendShared(AlbionEvent ev, ref EventData? shared)
+    {
+        if (Peer is BotPeer) return; // stage I: a bot's session has no client (nothing is serialized for it)
+        if (ModuleGate is { } modules && modules.Hooks.OutEvent.Any)
+        {
+            SendEvent(ev);
+            return;
+        }
+        shared ??= AlbionSerializer.BuildEvent(ev, shared: true);
+        if (SharedEventCheck is { } check
+            && !Photon.PhotonPeer.PlainEventMessage(AlbionSerializer.BuildEvent(ev)).AsSpan().SequenceEqual(Photon.PhotonPeer.PlainEventMessage(shared)))
+            check($"{ev.GetType().Name} to peer {Peer.PeerId}: the shared bytes differ from its own build");
+        Peer.SendEvent(shared, false);
+        Log.Debug(Name, $"-> event {ev.GetType().Name}");
+    }
+
+    /// <summary>
+    /// The self-test's check of <see cref="SendShared"/>: every client's own build of the event serialized and compared with the shared bytes,
+    /// a difference reported here; null in the server.
+    /// </summary>
+    public static Action<string>? SharedEventCheck { get; set; }
+
     protected void SendEvent(AlbionEvent ev, bool encrypt = false)
     {
         if (Peer is BotPeer || ModuleEvent(ref ev)) return; // stage I: a bot's session has no client (nothing is serialized for it)

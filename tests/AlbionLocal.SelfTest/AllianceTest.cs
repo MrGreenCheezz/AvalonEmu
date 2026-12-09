@@ -445,9 +445,10 @@ public static class AllianceTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 55, "schema version 55 (including Journey Back state)");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 56,
+                      "schema version 56 (recovery vaults, personal statement and Journey Back state)");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 }

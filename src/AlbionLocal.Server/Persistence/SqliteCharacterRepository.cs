@@ -707,12 +707,28 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         CREATE INDEX IF NOT EXISTS kill_history_victim ON kill_history (victim, at);
         """,
         // v54: the editable personal message shown by the social window and CharacterStats.
+        // Kept at v54 because this branch released it before upstream assigned v54 to recovery vaults. Migrate treats a
+        // duplicate column from the other branch's history as already applied.
         """
         ALTER TABLE characters ADD COLUMN statement TEXT NOT NULL DEFAULT '';
         """,
-        // v55: the server-owned Journey Back block from a recent trade, marketplace fetch or storage withdrawal.
+        // v56: the server-owned Journey Back block from a recent trade, marketplace fetch or storage withdrawal.
         """
         ALTER TABLE characters ADD COLUMN townportal_block INTEGER NOT NULL DEFAULT 0;
+        """,
+        // v56 (analysis/work/stageR/assets/SPEC.md "Recovery"): a character's recovery vault tabs (Character.Recoveries;
+        // the items are bank_items rows of location '@RECOVERY@'), a row going with its character.
+        """
+        CREATE TABLE IF NOT EXISTS recovery_vaults (
+            character   TEXT NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            tab         TEXT NOT NULL,                       -- the recovery tab's Guid (RecoveryVaultPlayerInfo 414 key 2)
+            location    TEXT NOT NULL,                       -- the vault location of the bank that holds it (a city bank's cluster)
+            type        INTEGER NOT NULL,                    -- a5t.RecoveryType (4 Hideout, 5 HideoutAvalonRoads)
+            origin      TEXT NOT NULL,                       -- where the items came from (the hideout's zone cluster)
+            name        TEXT NOT NULL,                       -- the tab's name (the client appends " (Recovered)")
+            created     INTEGER NOT NULL,                    -- GameTimeStamp ticks of the recovery
+            PRIMARY KEY (character, tab)
+        );
         """,
     ];
 
@@ -729,16 +745,37 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     private readonly object _sync = new();
     private readonly SqliteConnection _db;
 
+    /// <summary>
+    /// The character saves' own connection (<see cref="Save"/>, <see cref="SaveMany"/>: the save writer's thread) under its own lock,
+    /// <see cref="_saveSync"/>, so that a save batch never holds <see cref="_sync"/>: the world thread's reads go on beside it (the write-ahead
+    /// log), and its writes wait in SQLite for at most the one save transaction under way (<see cref="BeginSave"/>), no longer for a
+    /// whole run of saves behind an unfair lock (up to 113 ms in --bench-db).
+    /// </summary>
+    private readonly SqliteConnection _saves;
+
+    private readonly object _saveSync = new();
+
     /// <param name="localLevel">The level the local account gets when this opens a new database (config Accounts:LocalAccountLevel);
     /// an existing local account keeps its stored level.</param>
     public SqliteCharacterRepository(string path, AccountLevel localLevel = AccountLevel.Admin)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        // No pooling: Dispose closes the file, so a test can delete its folder and a second server can open it.
-        _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        _db.Open();
-        using (var fk = Command("PRAGMA foreign_keys = ON", null)) fk.ExecuteNonQuery(); // per connection; items follow their character
+        _db = Open(path);
+        // Write-ahead log, synchronous NORMAL: a commit appends to albionlocal.db-wal and does not wait for the disk (the checkpoints do), and
+        // a reader (a backup's VACUUM INTO, a database browser) no longer holds the writers up. The rollback journal fsynced every commit:
+        // 2-3 ms each for the stores the systems write under the world lock, up to 100-170 ms behind the save writer or a backup. A crash of
+        // the process loses nothing; a power cut may lose the last commits but never corrupts the file. Kept by the file (an older build
+        // opens it as it is); a file system without WAL (a network share) stays in its journal mode.
+        using (var wal = Command("PRAGMA journal_mode = WAL", null))
+            if (wal.ExecuteScalar() is string mode && !string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+                Log.Info("db", $"SQLite: journal mode {mode} (no write-ahead log here)");
         Migrate(path);
+        _saves = Open(path);
+        using (var manual = _saves.CreateCommand())
+        {
+            manual.CommandText = "PRAGMA wal_autocheckpoint = 0"; // Checkpoint() after the saves instead
+            manual.ExecuteNonQuery();
+        }
         using (var add = Command("INSERT OR IGNORE INTO accounts (id, level, created) VALUES ($id, $level, $created)", null,
                    ("$id", LocalAccountId.ToString()), ("$level", (int)localLevel), ("$created", DateTime.UtcNow.Ticks)))
             add.ExecuteNonQuery();
@@ -768,7 +805,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         if (key.Length == 0) return null;
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             using (var taken = Command("SELECT count(*) FROM accounts WHERE name = $name", tx, ("$name", key)))
                 if (Convert.ToInt64(taken.ExecuteScalar()) > 0) return null;
             var id = Guid.NewGuid();
@@ -788,7 +825,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         if (key.Length == 0) return null;
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             using (var taken = Command("SELECT count(*) FROM accounts WHERE name = $name", tx, ("$name", key)))
                 if (Convert.ToInt64(taken.ExecuteScalar()) > 0) return null;
             using (var claim = Command("UPDATE accounts SET name = $name, display_name = $display WHERE id = $id AND name IS NULL", tx,
@@ -828,7 +865,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             using (var characters = Command("DELETE FROM characters WHERE account = $id", tx, ("$id", id.ToString())))
                 characters.ExecuteNonQuery(); // items and progression follow (ON DELETE CASCADE)
             using var account = id == LocalAccountId
@@ -847,6 +884,44 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     public IReadOnlyList<Character> List()
     {
         lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters ORDER BY rowid");
+    }
+
+    public IReadOnlyList<FactionRow> FactionRows()
+    {
+        lock (_sync)
+        {
+            var list = new List<FactionRow>();
+            using var select = Command("SELECT id, name, faction, faction_standing, faction_points FROM characters ORDER BY rowid", null);
+            using var r = select.ExecuteReader();
+            while (r.Read())
+                list.Add(new FactionRow(Guid.Parse(r.GetString(0)), r.GetString(1), (byte)r.GetInt32(2), Six(r, 3), Six(r, 4)));
+            return list;
+        }
+    }
+
+    public IReadOnlyDictionary<Guid, int> CharacterCounts()
+    {
+        lock (_sync)
+        {
+            var counts = new Dictionary<Guid, int>();
+            using var select = Command("SELECT account, count(*) FROM characters GROUP BY account", null);
+            using var r = select.ExecuteReader();
+            while (r.Read()) counts[Guid.Parse(r.GetString(0))] = r.GetInt32(1);
+            return counts;
+        }
+    }
+
+    public IReadOnlyList<CharacterSummary> Summaries(Guid account)
+    {
+        lock (_sync)
+        {
+            var list = new List<CharacterSummary>();
+            using var select = Command("SELECT id, name, silver, fame, cluster FROM characters WHERE account = $account ORDER BY rowid", null,
+                ("$account", account.ToString()));
+            using var r = select.ExecuteReader();
+            while (r.Read()) list.Add(new CharacterSummary(Guid.Parse(r.GetString(0)), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4)));
+            return list;
+        }
     }
 
     public IReadOnlyList<Character> List(Guid account)
@@ -870,7 +945,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             var created = 0;
             foreach (var c in characters)
             {
@@ -897,24 +972,112 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
 
     public bool Save(Character c)
     {
-        lock (_sync)
+        lock (_saveSync)
         {
-            using var tx = _db.BeginTransaction(); // disposed without Commit = rolled back
-            if (!Write(c, tx)) return false;
-            tx.Commit();
-            return true;
+            bool saved;
+            try
+            {
+                using var tx = BeginSave(); // disposed without Commit = rolled back
+                saved = Write(c, tx);
+                if (saved) tx.Commit();
+            }
+            finally { _saveIdle.Set(); }
+            Checkpoint();
+            return saved;
         }
     }
 
     public int SaveMany(IReadOnlyList<Character> cs)
     {
-        lock (_sync)
+        lock (_saveSync)
         {
-            using var tx = _db.BeginTransaction(); // one Commit for all: a crash or an exception writes none of them
-            var stored = cs.Count(c => Write(c, tx));
-            tx.Commit();
+            int stored;
+            try
+            {
+                using var tx = BeginSave(); // one Commit for all: a crash or an exception writes none of them
+                stored = cs.Count(c => Write(c, tx));
+                tx.Commit();
+            }
+            finally { _saveIdle.Set(); }
+            Checkpoint();
             return stored;
         }
+    }
+
+    /// <summary>
+    /// A save transaction on <see cref="_saves"/> (BEGIN IMMEDIATE: SQLite's write lock from the start), begun while <see cref="_sync"/> is held
+    /// for that moment only: no write of the other connection is under way then, and one that comes later waits in SQLite for this transaction
+    /// alone, because the next save begins only once <see cref="_sync"/> is free again (no run of saves can shut the world thread out).
+    /// </summary>
+    private SqliteTransaction BeginSave()
+    {
+        lock (_sync)
+        {
+            var tx = _saves.BeginTransaction(deferred: false);
+            _saveIdle.Reset();
+            return tx;
+        }
+    }
+
+    /// <summary>Set while no save transaction is under way (<see cref="BeginSave"/> to its commit or rollback).</summary>
+    private readonly ManualResetEventSlim _saveIdle = new(true);
+
+    /// <summary>
+    /// Before a write on <see cref="_db"/> (under <see cref="_sync"/>): the save transaction under way, if any, ends first, waited for here
+    /// (woken at its end) rather than in SQLite's busy wait, whose sleeps are a timer tick (up to 15.6 ms) on Windows. No new one begins
+    /// meanwhile (<see cref="BeginSave"/> needs <see cref="_sync"/>). Reads need no wait: the write-ahead log keeps them apart.
+    /// </summary>
+    private void WaitForSave()
+    {
+        if (!_saveIdle.IsSet) _saveIdle.Wait();
+    }
+
+    /// <summary>A transaction on <see cref="_db"/> (under <see cref="_sync"/>), once no save transaction is under way (<see cref="WaitForSave"/>).</summary>
+    private SqliteTransaction Begin()
+    {
+        WaitForSave();
+        return _db.BeginTransaction();
+    }
+
+    private int _savesSinceCheckpoint;
+
+    /// <summary>
+    /// The saves' connection checkpoints the write-ahead log itself, every 16 saves, after its transaction (wal_autocheckpoint is off on it):
+    /// so a commit of the world thread seldom finds 1000 pages and pays a checkpoint, and no world write ever waits for one of the saves'.
+    /// A passive checkpoint runs beside the other connection's reads and writes.
+    /// </summary>
+    private void Checkpoint()
+    {
+        if (++_savesSinceCheckpoint < 16) return;
+        _savesSinceCheckpoint = 0;
+        try
+        {
+            using var cmd = _saves.CreateCommand();
+            cmd.CommandText = "PRAGMA wal_checkpoint(PASSIVE)";
+            cmd.ExecuteNonQuery();
+        }
+        catch (SqliteException e)
+        {
+            Log.Debug("db", $"checkpoint after the saves: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// A connection as both use it: foreign keys on (items follow their character), synchronous NORMAL with the write-ahead log, and SQLite's
+    /// own busy wait (steps of 1-100 ms) for a write lock the other connection holds, up to 30 s, rather than the driver's 150 ms sleeps.
+    /// </summary>
+    private static SqliteConnection Open(string path)
+    {
+        // No pooling: Dispose closes the file, so a test can delete its folder and a second server can open it.
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        db.Open();
+        foreach (var pragma in new[] { "PRAGMA foreign_keys = ON", "PRAGMA synchronous = NORMAL", "PRAGMA busy_timeout = 30000" })
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = pragma;
+            cmd.ExecuteNonQuery();
+        }
+        return db;
     }
 
     /// <summary>The body of <see cref="Save"/> inside <paramref name="tx"/>; false (nothing written) when the character no longer exists.</summary>
@@ -956,7 +1119,24 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
 
     public void Dispose()
     {
+        lock (_saveSync)
+            if (_saves.State == System.Data.ConnectionState.Open)
+            using (var checkpoint = _saves.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                try { checkpoint.ExecuteNonQuery(); } catch (SqliteException) { }
+            }
+        lock (_saveSync) _saves.Dispose();
+        _saveIdle.Set();
+        lock (_sync)
+            if (_db.State == System.Data.ConnectionState.Open)
+            using (var checkpoint = _db.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                try { checkpoint.ExecuteNonQuery(); } catch (SqliteException) { }
+            }
         lock (_sync) _db.Dispose();
+        SqliteConnection.ClearAllPools();
     }
 
     /// <summary>Runs the schema steps the file has not had yet, each with its version bump in one transaction.</summary>
@@ -968,8 +1148,16 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
             throw new InvalidDataException($"{path}: schema version {version} is newer than this server's ({Migrations.Length})");
         for (; version < Migrations.Length; version++)
         {
-            using var tx = _db.BeginTransaction();
-            using (var step = Command(Migrations[version], tx)) step.ExecuteNonQuery();
+            using var tx = Begin();
+            using (var step = Command(Migrations[version], tx))
+            {
+                try { step.ExecuteNonQuery(); }
+                catch (SqliteException e) when (version + 1 is 54 or 55
+                                                && e.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Local cvn-play v54/v55 and upstream v54 used the same numbers for different additions.
+                }
+            }
             using (var set = Command($"PRAGMA user_version = {version + 1}", tx)) set.ExecuteNonQuery();
             tx.Commit();
             Log.Info("db", $"{path}: schema v{version + 1}");
@@ -1069,6 +1257,15 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     bank.ExecuteNonQuery();
                 }
             }
+        }
+        // StageR assets: the recovery tabs (the rows replaced at every save; a tab whose items are all gone is dropped).
+        using (var gone = Command("DELETE FROM recovery_vaults WHERE character = $id", tx, ("$id", c.Id.ToString()))) gone.ExecuteNonQuery();
+        foreach (var rv in c.Recoveries)
+        {
+            if (!c.Vaults.TryGetValue(Character.VaultKey(Character.RecoveryVault, rv.Tab), out var held) || held.All(i => i is null)) continue;
+            using var row = Command("INSERT INTO recovery_vaults (character, tab, location, type, origin, name, created) VALUES ($id, $tab, $loc, $type, $origin, $name, $created)", tx,
+                ("$id", c.Id.ToString()), ("$tab", rv.Tab.ToString()), ("$loc", rv.Location), ("$type", (int)rv.Type), ("$origin", rv.Origin), ("$name", rv.Name), ("$created", rv.Created));
+            row.ExecuteNonQuery();
         }
         // StageR smugglers: the standings of character_standings (the row replaced at every save).
         using (var standing = Command("INSERT OR REPLACE INTO character_standings (character, type, standing) VALUES ($id, 1, $standing)", tx,
@@ -1278,6 +1475,11 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                 };
             }
         }
+        using (var recoveries = Command("SELECT tab, location, type, origin, name, created FROM recovery_vaults WHERE character = $id ORDER BY created", null, ("$id", c.Id.ToString())))
+        using (var r = recoveries.ExecuteReader())
+            while (r.Read())
+                if (Guid.TryParse(r.GetString(0), out var tab) && c.Vaults.ContainsKey(Character.VaultKey(Character.RecoveryVault, tab)))
+                    c.Recoveries.Add(new RecoveryTab(tab, r.GetString(1), (byte)r.GetInt32(2), r.GetString(3), r.GetString(4), r.GetInt64(5)));
         using var progression = Command("SELECT completed, levels, progress, tracked FROM progression WHERE character = $id", null, ("$id", c.Id.ToString()));
         using var p = progression.ExecuteReader();
         if (p.Read())
@@ -1292,7 +1494,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
 
     private SqliteCommand Command(string sql, SqliteTransaction? tx, params (string Name, object? Value)[] args)
     {
-        var cmd = _db.CreateCommand();
+        if (tx is null && !sql.AsSpan().TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) WaitForSave(); // a write on its own
+        var cmd = (tx?.Connection ?? _db).CreateCommand(); // a save's commands on the saves' connection (BeginSave)
         cmd.CommandText = sql;
         cmd.Transaction = tx;
         foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);

@@ -12,6 +12,10 @@ public sealed record Vault(string Key, Container Container, long Building, Guid 
     /// (C-B2), and the tab stays open until the last of them is closed.
     /// </summary>
     public HashSet<int> Views { get; init; } = [];
+
+    /// <summary>A recovery vault tab (Systems.Recovery): its items leave only by InventoryRecoverItem / InventoryRecoverAllItems (31/32, with
+    /// the fee), so <see cref="Player.FindContainer"/> does not give it to the ordinary moves.</summary>
+    public bool Recovery { get; init; }
 }
 
 /// <summary>

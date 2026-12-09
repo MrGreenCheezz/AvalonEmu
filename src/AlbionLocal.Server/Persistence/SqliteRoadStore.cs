@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace AlbionLocal.Server.Persistence;
 
 /// <summary><see cref="IRoadStore"/> in the character database (schema v26: road_links, road_slots).</summary>
@@ -28,44 +30,62 @@ public sealed partial class SqliteCharacterRepository : IRoadStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction(); // one Commit for the batch
-            foreach (var id in droppedLinks)
+            using var tx = Begin(); // one Commit for the batch
+            // One prepared command per statement, its parameters set per row: the Roads' first flush after a start is every exit's row
+            // (about 4900), 25-45 ms on the world thread with a command made and its SQL parsed per row.
+            if (droppedLinks.Count > 0)
             {
-                using var delete = Command("DELETE FROM road_links WHERE id = $id", tx, ("$id", id));
-                delete.ExecuteNonQuery();
+                using var delete = Prepared("DELETE FROM road_links WHERE id = $id", tx, "$id");
+                foreach (var id in droppedLinks) Run(delete, id);
             }
-            foreach (var l in links)
+            if (links.Count > 0)
             {
-                using var upsert = Command("""
+                using var upsert = Prepared("""
                     INSERT INTO road_links (id, out_cluster, out_path, in_cluster, in_path, type, opened, closes, charges, next_charge, recent_until)
                     VALUES ($id, $oc, $op, $ic, $ip, $type, $opened, $closes, $charges, $next, $recent)
                     ON CONFLICT (id) DO UPDATE SET closes = $closes, charges = $charges, next_charge = $next, recent_until = $recent
-                    """, tx, ("$id", l.Id), ("$oc", l.OutCluster), ("$op", l.OutPath), ("$ic", l.InCluster), ("$ip", l.InPath), ("$type", l.Type),
-                    ("$opened", l.Opened), ("$closes", l.Closes), ("$charges", l.Charges), ("$next", l.NextCharge), ("$recent", l.RecentUntil));
-                upsert.ExecuteNonQuery();
+                    """, tx, "$id", "$oc", "$op", "$ic", "$ip", "$type", "$opened", "$closes", "$charges", "$next", "$recent");
+                foreach (var l in links)
+                    Run(upsert, l.Id, l.OutCluster, l.OutPath, l.InCluster, l.InPath, l.Type, l.Opened, l.Closes, l.Charges, l.NextCharge, l.RecentUntil);
             }
-            foreach (var (cluster, path) in droppedSlots)
+            if (droppedSlots.Count > 0)
             {
-                using var delete = Command("DELETE FROM road_slots WHERE cluster = $c AND path = $p", tx, ("$c", cluster), ("$p", path));
-                delete.ExecuteNonQuery();
+                using var delete = Prepared("DELETE FROM road_slots WHERE cluster = $c AND path = $p", tx, "$c", "$p");
+                foreach (var (cluster, path) in droppedSlots) Run(delete, cluster, path);
             }
-            foreach (var s in slots)
+            if (slots.Count > 0)
             {
-                using var upsert = Command("""
+                using var upsert = Prepared("""
                     INSERT INTO road_slots (cluster, path, state, keyword, closes) VALUES ($c, $p, $state, $keyword, $closes)
                     ON CONFLICT (cluster, path) DO UPDATE SET state = $state, keyword = $keyword, closes = $closes
-                    """, tx, ("$c", s.Cluster), ("$p", s.Path), ("$state", s.State), ("$keyword", s.Keyword), ("$closes", s.Closes));
-                upsert.ExecuteNonQuery();
+                    """, tx, "$c", "$p", "$state", "$keyword", "$closes");
+                foreach (var s in slots) Run(upsert, s.Cluster, s.Path, s.State, s.Keyword, s.Closes);
             }
             tx.Commit();
         }
+    }
+
+    /// <summary>A command of <paramref name="sql"/> in <paramref name="tx"/> with its <paramref name="names"/> parameters, prepared for many rows (<see cref="Run"/>).</summary>
+    private SqliteCommand Prepared(string sql, SqliteTransaction tx, params string[] names)
+    {
+        var cmd = Command(sql, tx);
+        foreach (var name in names) cmd.Parameters.Add(new SqliteParameter { ParameterName = name });
+        cmd.Prepare();
+        return cmd;
+    }
+
+    /// <summary>One row through a <see cref="Prepared"/> command: the values in its parameters' order (null as NULL, as Command does).</summary>
+    private static void Run(SqliteCommand cmd, params object?[] values)
+    {
+        for (var i = 0; i < values.Length; i++) cmd.Parameters[i].Value = values[i] ?? DBNull.Value;
+        cmd.ExecuteNonQuery();
     }
 
     public void ClearRoads()
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             using (var links = Command("DELETE FROM road_links", tx)) links.ExecuteNonQuery();
             using (var slots = Command("DELETE FROM road_slots", tx)) slots.ExecuteNonQuery();
             tx.Commit();

@@ -28,6 +28,7 @@ public static class HideoutTest
         ("hideouts H1: a hideout survives a restart; v39 -> v40 migration adds hideouts and hideout_homes", Persistence),
         ("hideouts H2: entry (237, 4 s, push {0 @HIDEOUT@, 1 HIDEOUT-0001a, 2 guild}), the interior (420, 425, 421, bank, repair), exit back; a stranger refused (private), allowed (public); gone hideout at login", Entry),
         ("hideouts H3: own vault (a hideout deposit is not in the Lymhurst bank and back), Make Home (205, UpdateHome, Join 67), respawn inside, Journey Back (BuyJourney kind 1), Leave Home, access preset (198)", Services),
+        ("hideouts + asset overview: a removed hideout's vault goes into recovery at the nearest city bank (v54; 414 there, ContainerOpen of the tab), 522 shows bbr 13 and the recovery info, 32 waits (RecoveryWaitHours 1), checks the fee, then takes all for the weight fee", Recover),
         ("hideouts H4: food (397) in and eaten at the prime time, a starving day costs a shield; tribute (400) to the territory owner; upgrade (394: 20 M + resources, 48 h, put out, HIDEOUT-0001b with a market); restart", Upkeep),
     ];
 
@@ -333,10 +334,10 @@ public static class HideoutTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 55, "schema version 55");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 56, "schema version 56");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     /// <summary>A built hideout of a new guild "Wolves" (founder Anna, kit placed in 2305, construction finished); Anna stands next to it.</summary>
@@ -414,6 +415,54 @@ public static class HideoutTest
         bool moved;
         lock (f.World.Sync) moved = f.World.Hideouts.ReturnIfGone(saved);
         Check(moved && saved.Cluster == "0000", $"a login saved inside the gone hideout (no row any more): its last city, Thetford without one (got {saved.Cluster})");
+    }
+
+    private static void Recover()
+    {
+        using var f = new Fixture(new ServerConfig { AssetRecoveryWaitHours = 1 });
+        var (anna, h, surface) = Built(f, ("T5_WOOD", 5));
+        Through(f, anna, surface.Id);
+        var inside = f.Rejoin(anna.Id);
+        var (_, vault) = OpenBank(f, inside);
+        Deposit(f, inside, vault, "T5_WOOD");
+        var target = f.World.Hideouts.NearestCityVault(Zone);
+        lock (f.World.Sync) f.World.Hideouts.Remove(h, "test");
+        var gone = f.Rejoin(anna.Id); // from the database: the v54 row came back
+        var c = gone.Player.Character;
+        var rt = c.Recoveries.SingleOrDefault();
+        Check(rt is { Type: Recovery.TypeHideout, Origin: Zone } && rt.Location == target && !c.Vaults.Keys.Any(k => k.StartsWith(h.Instance, StringComparison.Ordinal))
+              && c.Vaults.GetValueOrDefault(Recovery.Key(rt.Tab))?.Any(i => i?.Name == "T5_WOOD") == true,
+              $"the hideout removed: its vault is a recovery tab at {target} (type 4, origin {Zone}), saved (tabs {string.Join(", ", c.Recoveries)})");
+
+        var bankAt = Client.Clusters!.Get(target).Buildings.First(b => b.Template.Kind == "bankbuilding");
+        f.Tele(gone, target, bankAt.Position + new Vector2(2, 0));
+        var city = f.Rejoin(anna.Id);
+        var from = city.Peer.Events.Count;
+        OpenBank(f, city);
+        var info = Of(city.Peer, EventCodes.RecoveryVaultPlayerInfo, from).LastOrDefault();
+        Check(info?[6] is string[] { Length: 1 } origins && origins[0] == Zone && info[7] is byte[] { Length: 1 } types && types[0] == 4,
+              "RegisterToObject at the city bank: RecoveryVaultPlayerInfo 414 with the one tab (origin, type 4)");
+        var bank = city.Player.Map!.Objects.Values.OfType<Building>().First(b => b.Template.Kind == "bankbuilding");
+        f.Call(city, new RegisterToObjectRequest { zg = bank.Id });
+        var opened = f.Call(city, new ContainerOpenRequest { hi = bank.Id, hj = 1, hk = rt!.Tab });
+        var box = WorldSession.VaultContainerId(c.Id, Recovery.Key(rt.Tab));
+        var content = f.Call(city, new AssetOverviewTabContentRequest { ch = box });
+        Check(opened is { ReturnCode: 0 } && city.Player.OpenVaults.TryGetValue(box, out var rv) && rv.Recovery && city.Player.FindContainer(box) is null
+              && content?.Parameters[1] is 13 && content.Parameters[13] is (byte)4 && content.Parameters[14] is Zone,
+              "ContainerOpen of the recovery tab: attached as a recovery vault (no ordinary moves); AssetOverviewTabContent 522: bbr 13, type 4, origin");
+
+        var wood = Client.Items.Find("T5_WOOD")!;
+        var fee = Recovery.ItemFee(f.World, wood, 5);
+        var bag = city.Player.Character.InventoryContainer;
+        var early = f.Call(city, new InventoryRecoverAllItemsRequest { r0 = box, r1 = bag, r2 = fee });
+        f.Jump(TimeSpan.FromHours(1));
+        var wrong = f.Call(city, new InventoryRecoverAllItemsRequest { r0 = box, r1 = bag, r2 = fee + 50 * Pricing.A7m });
+        var silver = city.Player.Character.Silver;
+        var done = f.Call(city, new InventoryRecoverAllItemsRequest { r0 = box, r1 = bag, r2 = fee });
+        Check(early is { ReturnCode: Recovery.Refused } && wrong is { ReturnCode: Recovery.PriceChanged } && done is { ReturnCode: 0 } && fee > 0
+              && city.Player.Character.Silver == silver - fee && city.Player.Inventory.Bag.Items.Any(i => i.Template.Name == "T5_WOOD" && i.Count == 5)
+              && city.Player.OpenVaults.GetValueOrDefault(box)?.Container.Count == 0,
+              $"InventoryRecoverAllItems 32: refused before the wait, 0x504 for a wrong fee, then the 5 wood into the bag for {fee / Pricing.A7m} silver (RCs {early?.ReturnCode}, {wrong?.ReturnCode}, {done?.ReturnCode})");
     }
 
     /// <summary>RegisterToObject on the bank of <paramref name="m"/>'s map: the items of the vault tab it attaches (their template names) and the container.</summary>

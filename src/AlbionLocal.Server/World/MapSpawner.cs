@@ -194,6 +194,8 @@ public static class MapSpawner
         world.Dungeons.BossChecks(map); // stageH: a dungeon floor's boss chests with no boss to guard them unlock
         world.Corrupted.Filled(map); // stageL: a corrupted instance's mob fame for the points, its chests with no guard near unlock
         world.Hellgates.Filled(map); // stageL: a hellgate's minibosses (its CHEST's guards)
+        world.Abyss.Filled(map); // stageR abyss: a floor's boss chests' guards
+        world.Abyss.Filled(map); // stageR abyss: a floor's boss chests' guards
         ResourceNodes.Start(map, template, world.Clusters, world);
         var counts = objects.GroupBy(o => o.Kind).Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : "s")}");
         var later = new (int Count, string What)[]

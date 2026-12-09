@@ -488,23 +488,29 @@ public sealed class ClusterTemplate
     /// The node order: the client walks the layout's a9r dictionary, the server sorts by slot as for a .cluster file; the slot keys are
     /// instanceslot_00, _01, … in insertion order, so both orders agree [infer: the walk order of the layout path is not decompiled].
     /// Dragon Area layouts use the same layout-path placement: their medium roaming-mob nodes receive the
-    /// <c>_DRAGON_RUNESTONE_01..03</c> prefabs (the Spirit Essence statue and its camp). A random dungeon floor (a9p) is left
-    /// without: resourcedistpresets.xml has no RandomDungeon preset, so the client places nothing there either [data]; the same
-    /// holds for Knightfall Abbey (MistsDungeon), whose placement comes out invalid ("no preset"). Null without a session
-    /// (--check-content), as <see cref="Resolve"/>.
+    /// <c>_DRAGON_RUNESTONE_01..03</c> prefabs (the Spirit Essence statue and its camp). An Abyssal Depths floor (a9c) uses
+    /// its HellDungeon presets, with the layout level as the preset difficulty. A random dungeon floor (a9p) is left without:
+    /// resourcedistpresets.xml has no RandomDungeon preset, so the client places
+    /// nothing there either [data]; the same holds for Knightfall Abbey (MistsDungeon), whose placement comes out invalid ("no preset").
+    /// Null without a session (--check-content), as <see cref="Resolve"/>.
     /// </summary>
     private static ResourceLayout? LayoutResources(ClusterStore store, A80Layout layout, ClusterInfo info,
         List<(string Slot, TemplateLayout Layout, Placement Place, HashSet<string> Layers)> sources, Action<string> problem)
     {
-        if (layout is not MistsLayout && layout is not DragonAreaLayout) return null;
-        if (store.Options.Session is not { } session) return null;
+        var level = layout switch
+        {
+            MistsLayout m => m.Level,
+            HellDungeonLayout h => h.Level,
+            DragonAreaLayout => 0,
+            _ => -1,
+        };
+        if (level < 0 || store.Options.Session is not { } session) return null;
         var cni = ClusterNameInfo.Parse(info.File);
         if (cni is null) return new ResourceLayout { Session = session, Invalid = $"the cluster name {info.File} does not parse" }; // a81.p 0x180517EF0: no placement
         try
         {
             var (_, _, pvpRules) = store.Archetypes.Of(info.Type);
-            var difficulty = layout is MistsLayout mists ? mists.Level : 0;
-            return Place(store, info, cni, pvpRules, session, sources, problem, difficulty);
+            return Place(store, info, cni, pvpRules, session, sources, problem, level);
         }
         catch (Exception e) when (e is InvalidDataException or IOException)
         {
@@ -840,8 +846,9 @@ public sealed class ClusterTemplate
                         break;
                     // StageR abyss (SPEC §2): an Abyssal Depths floor's arrivals, its upward, downward and soul exits and resurrection shrines (kinds
                     // as the components are named; the soul exit's is "helldungeosoulexit" in tiles.xml and in the client's lookup alike).
-                    case "namedmarkerpoint" when A("name") is "HellDungeonPlayerSpawnpoint":
-                        MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = "HellDungeonPlayerSpawnpoint" });
+                    // StageR abyss loot: the key spawn spots (helldungeonkeyspawnMarker) and the key chest markers.
+                    case "namedmarkerpoint" when A("name") is "HellDungeonPlayerSpawnpoint" or "helldungeonkeyspawn" or "helldungeonkeychest":
+                        MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = A("name")! });
                         break;
                     case "helldungeonupwardexit" or "helldungeondownwardexit" or "helldungeosoulexit" or "resurrectionshrine" or "helldungeonsoulshrine":
                     case "mistswispspawn" or "unrestrictedpvpzone":

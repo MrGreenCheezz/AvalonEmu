@@ -570,7 +570,14 @@ public sealed class World : IDisposable
         Profile.Begin();
         try { Tick(); }
         finally { Profile.End(); }
+        AfterTick?.Invoke(this);
     }
+
+    /// <summary>
+    /// The self-test's check after every tick (<see cref="Map.CheckObserverCounts"/>: the kept observer counts against a recount); null in
+    /// the server.
+    /// </summary>
+    public static Action<World>? AfterTick { get; set; }
 
     private void Tick()
     {
@@ -684,19 +691,26 @@ public sealed class World : IDisposable
         catch (Exception e) { Log.Error("modules", $"module update failed: {e}"); }
         Profile.Mark("modules");
         if (Config.MapIdleUnload > TimeSpan.Zero)
+        {
             // A floor of a live random dungeon stays until the dungeon closes (its own empty lifetime, RandomDungeons.Close).
             // So does an expedition instance's map (Expeditions.Close), a corrupted dungeon's (CorruptedDungeons.Close), a hellgate's (Hellgates.Close)
             // and a mists zone's (Mists.Close).
             // And an open-world map holding a dungeon map's portal, until the portal goes (dungeon-maps SPEC §4).
-            foreach (var map in Maps.Maps.Where(m => m.EmptySince is { } since && now - since >= Config.MapIdleUnload && !Dungeons.IsLive(m.Cluster)
-                         && !Expeditions.IsLive(m.Cluster) && !Corrupted.IsLive(m.Cluster) && !Hellgates.IsLive(m.Cluster) && !Arenas.IsLive(m.Cluster) && !Mists.IsLive(m.Cluster)
-                         && !DragonAreas.IsLive(m.Cluster) && !Abyss.IsLive(m.Cluster) && !Dungeons.HoldsMapExit(m)).ToList())
+            // The same checks in the same order as a LINQ Where; a list only when a map is due (not one per tick).
+            List<Map>? due = null;
+            foreach (var m in Maps.Maps)
+                if (m.EmptySince is { } since && now - since >= Config.MapIdleUnload && !Dungeons.IsLive(m.Cluster)
+                    && !Expeditions.IsLive(m.Cluster) && !Corrupted.IsLive(m.Cluster) && !Hellgates.IsLive(m.Cluster) && !Arenas.IsLive(m.Cluster) && !Mists.IsLive(m.Cluster)
+                    && !DragonAreas.IsLive(m.Cluster) && !Abyss.IsLive(m.Cluster) && !Dungeons.HoldsMapExit(m))
+                    (due ??= []).Add(m);
+            foreach (var map in due ?? [])
             {
                 Bots.Unloaded(map); // stage I: its bots go first (the unload counts humans only)
                 if (Maps.Unload(map))
                     Log.Info("world", $"map {map.Cluster} unloaded: no players for {Config.MapIdleUnload.TotalMinutes:0.#} min"
                         + (map.Template is null ? "" : $" ({map.Objects.Count} world objects dropped)"));
             }
+        }
     }
 
     /// <summary>The per-player systems of the tick (a human's or a bot's).</summary>

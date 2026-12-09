@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-09 — Abyssal Depths loot, item recovery, more spell effects, a faster world tick
+
+The world server now handles 355 operations, combining this branch's Dragon Area, Mists and spell work with upstream's recovery operations. The database schema remains v56: this branch's released v54 personal statement and v55 Journey Back block keep their version numbers, while upstream's recovery vaults now run as v56. The migration accepts an already-present v54/v55 column so both branch histories upgrade to the same file. SQLite runs with a write-ahead log, so the first start creates `-wal` and `-shm` files beside `albionlocal.db`; back up `data/` before restarting.
+
+- **Abyssal Depths**: mobs drop their loot; boss and miniboss chests unlock when their guards are gone; floor coffers and chests appear on the client's schedule; souls open resurrection shrines or soul exits; key deliveries unlock the key chest and its exit; shutdown damage starts at the configured time. The branch also keeps its completed Day 7 loop and the upstream implementation's mob camps and shutdown stack details.
+- **Item recovery**: vaults from destroyed or removed hideouts move to a city-bank recovery tab, with the configured wait and weight fee. This adds schema v56 and the new recovery handlers.
+- **Spell effects**: the merged branch keeps the 123 runnable effect kinds and two intentional no-ops from Day 6, while taking upstream's second-round effects: standing/challenge rewards, Make it Rain silver, hideout spawn buffs, summon repositioning and fire-dragon effects.
+- **Performance**: upstream's cheaper mob AI scans, gatherer grid, WAL plus separate save connection, one serialization per broadcast, narrow web/API queries and asynchronous console logging are retained. Console logging no longer lets a paused Windows console block the world.
+
 ## 2026-12-08 - Morgana shoes blink VFX
 
 - `DMG_BLINK` now sends the `DMG_BLINK_BUFF` `CastHit` (4089) after the caster's active-effect list and blink
@@ -239,7 +248,6 @@
   instead of remaining cosmetic.
 - The self-test covers PANTHER, BEAR, return to human, timeout, knockdown and late-observer synchronization. This is
   built from the local client's protocol and still needs a final in-client appearance check.
-
 ## 2026-11-17 (night) — The Abyssal Depths, lore snippets, the official feature switches, gold for play
 
 Four follow-ups to the batch below. The world server now handles 348 operations; the database schema stays at v53. **None of this is checked in the game client yet.** The Abyssal Depths and the lore snippets are built from the client's code and game data alone, without a capture of the official server; each system's part of [REFERENCE.md](REFERENCE.md) says what is inferred and what is not done.

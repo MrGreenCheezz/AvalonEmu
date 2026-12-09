@@ -71,6 +71,35 @@ public static class Summons
         return mob;
     }
 
+    /// <summary>
+    /// settargetforcasterownedmobs (SUMMON_REPOSITION_FOX, the fox crop's "Dressage": "Your summons will move towards a selected location"; stageR
+    /// spell-effects): target ground: every living summon of <paramref name="summoner"/> on the map walks to <paramref name="point"/> at its
+    /// movespeed and stays there (its home moves with it, so its idle AI does not walk it back) [infer]; target enemy (TEST_PASSIVE_MOBTARGET_EFFECT,
+    /// a test spell): the summons that fight take <paramref name="target"/> as theirs when it is a player they may attack [infer]. Returns how many.
+    /// </summary>
+    public static int Reposition(World world, Map map, IUnit summoner, XElement node, IUnit? target, Vector2 point)
+    {
+        var moved = 0;
+        var ground = (string?)node.Attribute("target") is "ground" or null;
+        foreach (var mob in Of(map, summoner).ToList())
+        {
+            if (ground)
+            {
+                mob.Home = point;
+                mob.HomeDirection = AI.MotionMaster.Facing(mob.Position, point);
+                mob.Motion.MoveTo(point, Math.Max(0.1f, mob.Template.MoveSpeed), mob.HomeDirection);
+                moved++;
+            }
+            else if (target is Player victim && world.MobAi && victim.Map == map && mob.FoeOf(victim))
+            {
+                mob.AI.AddThreat(victim, 1);
+                moved++;
+            }
+        }
+        if (moved > 0) Log.Debug("combat", string.Create(CultureInfo.InvariantCulture, $"{summoner.Id} sends {moved} summon(s) to ({point.X:0.##}, {point.Y:0.##})"));
+        return moved;
+    }
+
     /// <summary>The living summons of <paramref name="summoner"/> on <paramref name="map"/>, oldest first.</summary>
     public static IEnumerable<Mob> Of(Map map, IUnit summoner) =>
         map.Objects.Values.OfType<Mob>().Where(m => m.Summoner == summoner && !m.Dead && !m.Removed).OrderBy(m => m.Id);

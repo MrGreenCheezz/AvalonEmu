@@ -21,9 +21,65 @@ public static class RepositoryContractTest
     [
         ("repository contract: SQLite accounts, snapshots and reopen", () => RoundTrip(new SqliteRepositoryFactory())),
         ("repository contract: SQLite joint saves and market batches roll back", () => AtomicWrites(new SqliteRepositoryFactory())),
+        ("repository contract: SQLite narrow reads (CharacterCounts, Summaries, FactionRows) equal what List gives", () => NarrowReads(new SqliteRepositoryFactory())),
         ("repository composition: host uses the injected backend and releases it", HostBackend),
         ("repository composition: failed legacy import releases the backend", FailedImport),
     ];
+
+    /// <summary>The admin panel's and the internal API's narrow queries against the interface's own derivations from the full characters.</summary>
+    private static void NarrowReads(IGameRepositoryFactory factory)
+    {
+        var dir = NewDir();
+        try
+        {
+            using var repository = factory.Open(new ServerConfig { SavesPath = dir });
+            var accounts = new[] { repository.Account.Id, repository.CreateAccount("one", null, AccountLevel.Player)!.Id, repository.CreateAccount("two", null, AccountLevel.Player)!.Id };
+            repository.CreateAccount("none", null, AccountLevel.Player);
+            for (var i = 0; i < 7; i++)
+            {
+                var c = StarterKit.Default.NewCharacter($"Narrow{i}");
+                (c.Account, c.Silver, c.Fame, c.Cluster, c.Faction) = (accounts[i % 3 == 2 ? 0 : i % 2 + 1], 1000 * i + 7, 50 * i, i % 2 == 0 ? "1207" : "0000", (byte)(i % 3));
+                c.FactionPoints[1] = i;
+                Check(repository.Create(c), $"character {i} created");
+            }
+            ICharacterRepository full = new ListOnly(repository);
+            Check(repository.CharacterCounts().OrderBy(x => x.Key).SequenceEqual(full.CharacterCounts().OrderBy(x => x.Key)) && repository.CharacterCounts().Count == 3,
+                  "CharacterCounts: one count per account with characters, as List grouped");
+            foreach (var a in accounts.Append(Guid.NewGuid()))
+                Check(repository.Summaries(a).SequenceEqual(full.Summaries(a)), $"Summaries({a}): as List(account), in creation order");
+            Check(repository.FactionRows().Select(r => (r.Id, r.Name, r.Faction, string.Join(",", r.FactionStanding), string.Join(",", r.FactionPoints)))
+                  .SequenceEqual(full.FactionRows().Select(r => (r.Id, r.Name, r.Faction, string.Join(",", r.FactionStanding), string.Join(",", r.FactionPoints)))),
+                  "FactionRows: as List");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>A repository that answers List and List(account) only, so the interface's default narrow reads derive from them.</summary>
+    private sealed class ListOnly(IGameRepository inner) : ICharacterRepository
+    {
+        public Account Account => inner.Account;
+        public Account? FindAccount(Guid id) => inner.FindAccount(id);
+        public Account? FindAccount(string name) => inner.FindAccount(name);
+        public IReadOnlyList<Account> Accounts() => inner.Accounts();
+        public Account? CreateAccount(string name, string? passwordHash, AccountLevel level) => throw new NotSupportedException();
+        public Account? ClaimLocalAccount(string name) => throw new NotSupportedException();
+        public bool UpdateAccount(Account account) => throw new NotSupportedException();
+        public bool SetAccountLevel(Guid id, AccountLevel level) => throw new NotSupportedException();
+        public bool DeleteAccount(Guid id) => throw new NotSupportedException();
+        public IReadOnlyList<AlbionLocal.Server.Game.Character> List() => inner.List();
+        public IReadOnlyList<AlbionLocal.Server.Game.Character> List(Guid account) => inner.List(account);
+        public AlbionLocal.Server.Game.Character? Find(Guid id) => inner.Find(id);
+        public AlbionLocal.Server.Game.Character? Find(string name) => inner.Find(name);
+        public bool Create(AlbionLocal.Server.Game.Character c) => throw new NotSupportedException();
+        public int Import(IEnumerable<AlbionLocal.Server.Game.Character> characters) => throw new NotSupportedException();
+        public bool Save(AlbionLocal.Server.Game.Character c) => throw new NotSupportedException();
+        public int SaveMany(IReadOnlyList<AlbionLocal.Server.Game.Character> cs) => throw new NotSupportedException();
+        public bool Delete(string name) => throw new NotSupportedException();
+        public void Dispose() { }
+    }
 
     private static void RoundTrip(IGameRepositoryFactory factory)
     {
@@ -60,7 +116,7 @@ public static class RepositoryContractTest
                     "deleting an account removes its character; stale saves cannot recreate it");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void AtomicWrites(IGameRepositoryFactory factory)

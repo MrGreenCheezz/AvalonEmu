@@ -488,9 +488,9 @@ A sixth file, `modules.jsonc`, is optional: it holds `Modules:*`, the server-wid
 | Area | Sections |
 |---|---|
 | World | `World`, `Visibility`, `Transfer`, `Rates`, `Tutorial`, `Progression`, `Client` |
-| Character | `Combat`, `Consumables`, `Crafting`, `Focus`, `LearningPoints`, `Premium`, `Vanity` |
+| Character | `Combat`, `Spells`, `Consumables`, `Crafting`, `Focus`, `LearningPoints`, `Premium`, `Vanity` |
 | Social | `Party`, `Guilds`, `Alliances`, `Social`, `Mail`, `Trade` |
-| Economy and loot | `Economy`, `Gold`, `Bank`, `Bm`, `Chests`, `TreasureCoffers`, `Smugglers`, `Loot` |
+| Economy and loot | `Economy`, `Gold`, `Bank`, `AssetOverview`, `Bm`, `Chests`, `TreasureCoffers`, `Smugglers`, `Loot` |
 | PvE content | `Events`, `Bounties`, `Season`, `Dungeons`, `Expeditions`, `WorldBosses`, `Corrupted`, `Hellgates`, `Roads`, `Mists`, `DragonAreas`, `AbyssalDepths`, `LoreSnippets`, `Pve` |
 | PvP content | `Pvp`, `PvpGoals`, `DeathRecap`, `Arena`, `Territories`, `Castles`, `Hideouts`, `FactionWarfare` |
 | Bots | `Bots`, `Companions` |

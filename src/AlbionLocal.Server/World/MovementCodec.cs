@@ -71,5 +71,6 @@ public static class MovementCodec
     }
 
     /// <summary>Event 3 for object <paramref name="objectId"/> with key 1 = <paramref name="payload"/> (key 0 a long, as ciy.am 0x180970aa0 reads it with Convert.ToInt64).</summary>
-    public static EventData Event(long objectId, byte[] payload) => new(PhotonEventCode, new() { [0] = objectId, [1] = payload });
+    public static EventData Event(long objectId, byte[] payload) =>
+        new(PhotonEventCode, new() { [0] = objectId, [1] = payload }) { Shared = true }; // one sample to every observer: serialized once
 }

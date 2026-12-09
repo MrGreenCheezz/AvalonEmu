@@ -49,7 +49,7 @@ public sealed partial class SqliteCharacterRepository : IMarketStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction(); // disposed without Commit = rolled back
+            using var tx = Begin(); // disposed without Commit = rolled back
             body(new MarketBatch(this, tx));
             tx.Commit();
         }
@@ -80,7 +80,7 @@ public sealed partial class SqliteCharacterRepository : IMarketStore
     {
         lock (_sync)
         {
-            using var tx = _db.BeginTransaction();
+            using var tx = Begin();
             long sum;
             using (var select = Command("SELECT coalesce(sum(silver), 0) FROM market_credits WHERE character = $id", tx, ("$id", character.ToString())))
                 sum = Convert.ToInt64(select.ExecuteScalar());

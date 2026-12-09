@@ -125,6 +125,17 @@ public sealed partial class WorldSession
             }
             return null; // accepted: the bar runs until 255 or 254
         }
+        // StageR abyss: the chest exit of an Abyssal Depths floor (636, its view's EnterExit), Systems/AbyssalDepths.Loot.
+        if (world.Abyss.IsChestExit(player, req.kq))
+        {
+            if (world.Abyss.StartExit(player, req.kq) is { } no)
+            {
+                Log.Info(Name, $"'{player.Character.Name}' abyssal depths chest exit {req.kq} refused: {no}");
+                SendEvent(new ExitEnterCancelEvent { ddn = player.Id });
+                return new GenericResponse();
+            }
+            return null; // accepted: the bar runs until 255 or 254
+        }
         if (world.Expeditions.StartExit(player, req.kq) is { } why)
         {
             Log.Info(Name, $"'{player.Character.Name}' exit object {req.kq} refused: {why}");
@@ -139,7 +150,7 @@ public sealed partial class WorldSession
     private AlbionResponse? ExitEnterCancel(ExitEnterCancelRequest req)
     {
         if (Player is { } player && !world.Dungeons.CancelExit(player, "cancelled by the client") && !world.Hideouts.CancelChannel(player, "cancelled by the client")
-            && !world.DragonAreas.CancelExit(player, "cancelled by the client"))
+            && !world.DragonAreas.CancelExit(player, "cancelled by the client") && !world.Abyss.CancelExit(player, "cancelled by the client"))
             world.Expeditions.CancelExit(player, "cancelled by the client");
         return new GenericResponse();
     }

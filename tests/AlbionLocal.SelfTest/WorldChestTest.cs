@@ -82,6 +82,7 @@ public static class WorldChestTest
     private static void Live()
     {
         var store = Day15.Value;
+        _ = store.Get("0204"); // resolved before the Join: into a cluster not read yet, its objects would come on a later tick (--only can leave Data out)
         var dir = NewDir();
         var characters = Repository(dir);
         var clock = new ManualClock();

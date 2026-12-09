@@ -682,7 +682,7 @@ public static class OpeningTutorialTest
             using var migrated = new SqliteCharacterRepository(path);
             Check(migrated.Find("PersistOpening") is { Tutorial: null, Cluster: "0000" }, "schema30 migration leaves old characters outside tutorial");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void EmptyHost()
@@ -712,6 +712,6 @@ public static class OpeningTutorialTest
             Check(peer.Responses.Last().ReturnCode == 0 && host.Characters.List() is [{ Tutorial.Stage: 0 }],
                 "first user-created character is the only character and starts the tutorial");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 }

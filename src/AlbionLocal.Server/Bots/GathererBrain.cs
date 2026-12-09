@@ -202,15 +202,76 @@ public sealed class GathererBrain(BotManager bots, GatherProfile profile, int no
         var utc = DateTime.UtcNow;
         var humans = map.Players.Values.Select(p => (p, At: p.PositionAt(utc))).ToList();
         var taken = map.Bots.Values.Where(b => b != bot).Select(b => (b.Bot!.Brain as GathererBrain)?.Node).OfType<Harvestable>().ToHashSet();
-        var mobs = map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && m.Template is { Hostility: NpcHostility.Hostile, AggroRadius: > 0 }).Select(m => m.Home).ToList();
+        var mobs = new MobHomes(map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && m.Template is { Hostility: NpcHostility.Hostile, AggroRadius: > 0 }).Select(m => m.Home),
+            options.AvoidMobRadius);
         var here = bot.PositionAt(bots.Time);
         var home = bot.Bot!.Home;
         var open = bots.NodesOf(map).Where(n => profile.Takes(n) && n.Charges > 0 && !taken.Contains(n) && !_unreachable.Contains(n)
-            && !humans.Any(h => h.p.Harvest?.Node == n || Vector2.Distance(h.At, n.Position) <= options.AvoidPlayerRadius)
-            && !mobs.Any(m => Vector2.Distance(m, n.Position) <= options.AvoidMobRadius)).ToList();
+            && !Crowded(humans, n, options.AvoidPlayerRadius) && !mobs.Near(n.Position)).ToList();
         var near = open.Where(n => Vector2.Distance(n.Position, home) <= options.GathererRadius).ToList();
         if (near.Count == 0) near = [.. open.OrderBy(n => Vector2.DistanceSquared(n.Position, here)).Take(20)];
         return near.Select(n => (n, Score: Vector2.Distance(here, n.Position) * (1 + bots.Random.NextDouble() * 0.5))).OrderBy(x => x.Score).Select(x => x.n);
+    }
+
+    /// <summary>Whether a human harvests <paramref name="n"/> or stands within <paramref name="radius"/> of it (a loop: no closure per node).</summary>
+    private static bool Crowded(List<(Player p, Vector2 At)> humans, Harvestable n, double radius)
+    {
+        foreach (var h in humans)
+            if (h.p.Harvest?.Node == n || Vector2.Distance(h.At, n.Position) <= radius) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The live hostile mobs' homes of a <see cref="Candidates"/> pass, bucketed by cells at least the radius wide, so a node asks the homes of
+    /// its own and the eight cells round it instead of every mob of the map (a thousand mobs × the map's nodes on every choice). The test
+    /// is the same: a home within the radius of the node (no cells for a radius of 0 or less: every home is asked).
+    /// </summary>
+    private sealed class MobHomes
+    {
+        private readonly Dictionary<(int X, int Y), List<Vector2>>? _cells;
+        private readonly List<Vector2>? _all;
+        private readonly double _radius;
+        private readonly float _size;
+
+        public MobHomes(IEnumerable<Vector2> homes, double radius)
+        {
+            _radius = radius;
+            if (!(radius > 0) || double.IsInfinity(radius))
+            {
+                _all = [.. homes];
+                return;
+            }
+            _size = (float)Math.Max(radius * 1.01, 1);
+            _cells = [];
+            foreach (var h in homes)
+            {
+                var key = Cell(h);
+                if (!_cells.TryGetValue(key, out var list)) _cells[key] = list = [];
+                list.Add(h);
+            }
+        }
+
+        private static bool Any(List<Vector2> homes, Vector2 p, double radius)
+        {
+            foreach (var m in homes)
+                if (Vector2.Distance(m, p) <= radius) return true;
+            return false;
+        }
+
+        private (int X, int Y) Cell(Vector2 p) => ((int)MathF.Floor(p.X / _size), (int)MathF.Floor(p.Y / _size));
+
+        /// <summary>Whether a home lies within the radius of <paramref name="p"/>.</summary>
+        public bool Near(Vector2 p)
+        {
+            if (_all is not null) return Any(_all, p, _radius);
+            var (cx, cy) = Cell(p);
+            for (var x = cx - 1; x <= cx + 1; x++)
+                for (var y = cy - 1; y <= cy + 1; y++)
+                    if (_cells!.TryGetValue((x, y), out var list))
+                        foreach (var m in list)
+                            if (Vector2.Distance(m, p) <= _radius) return true;
+            return false;
+        }
     }
 
     /// <summary>

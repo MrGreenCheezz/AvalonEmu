@@ -184,8 +184,9 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// <summary>An event about the player to its own client and to its <see cref="Observers"/>.</summary>
     public void SendAround(AlbionEvent e)
     {
-        Session.Send(e);
-        SendToObservers(e);
+        AlbionLocal.Photon.Serialization.EventData? shared = null; // built and serialized once for all of them
+        Session.SendShared(e, ref shared);
+        foreach (var o in Observers) o.Session.SendShared(e, ref shared);
     }
 
     /// <summary>The loot bag whose container its client has open (RegisterToObject, stage 5c); null when none.</summary>
@@ -201,7 +202,7 @@ public sealed class Player(WorldSession session, World world, long id, Character
     public Dictionary<Guid, Vault> OpenVaults { get; } = [];
 
     /// <summary>One of the player's containers by Guid: equipment, inventory or an open vault tab; null = none of them.</summary>
-    public Container? FindContainer(Guid id) => Inventory.GetContainer(id) ?? (OpenVaults.TryGetValue(id, out var v) ? v.Container : null);
+    public Container? FindContainer(Guid id) => Inventory.GetContainer(id) ?? (OpenVaults.TryGetValue(id, out var v) && !v.Recovery ? v.Container : null);
 
     /// <summary>The station action under way (op 55: a repair, a craft batch; stage 6a/6c); null when none.</summary>
     public BuildingAction? Action { get; internal set; }
@@ -236,7 +237,8 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// </summary>
     public void SendToObservers(AlbionEvent e)
     {
-        foreach (var o in Observers) o.Session.Send(e);
+        AlbionLocal.Photon.Serialization.EventData? shared = null; // built and serialized once for all of them
+        foreach (var o in Observers) o.Session.SendShared(e, ref shared);
     }
 
     /// <summary>

@@ -75,21 +75,24 @@ public sealed partial class Hideouts
         var at = p.PositionAt(DateTime.UtcNow);
         if (Vector2.Distance(at, target.Position) > EntryReach) return "too far from it";
         string next;
+        var now = world.GameNow;
+        var seconds = Data.EnterChannelSeconds;
         switch (target)
         {
             case HideoutObject o:
-                if (CanVisit(o.Hideout, p.Character.Id) is { } why) return why;
+                if ((CanVisit(o.Hideout, p.Character.Id) ?? Blocked(p, o, now)) is { } why) return why;
                 next = o.Hideout.Instance;
+                // StageR spell-effects: enterobjecttimeoverride type hideout (SPAWN_INVULNERABILITY_HIDEOUT, HIDEOUT_ENTER_DURATION_OVERRIDE: 0 s).
+                if (SpellEffects.EnterDurationOverride(p, "hideout", now) is { } quick) seconds = quick;
                 break;
             case HideoutExitObject e:
+                if (Blocked(p, e, now) is { } held) return held;
                 next = e.Hideout.Cluster;
                 break;
             default:
                 return "no hideout object";
         }
         world.PrefetchCluster(next);
-        var now = world.GameNow;
-        var seconds = target is HideoutObject ? SpellEffects.EnterDuration(p, "hideout", world.GameNow) ?? Data.EnterChannelSeconds : Data.EnterChannelSeconds;
         var length = TimeSpan.FromSeconds(seconds);
         _channels[p] = new Channel(target, world.Now + length, at, p.Health.At(now));
         p.SendToObservers(new ExitEnterStartEvent { ddn = p.Id, b5w = now, b5x = now + length.Ticks, b5y = target.Id });
@@ -133,9 +136,22 @@ public sealed partial class Hideouts
     /// <summary>Through <paramref name="target"/> now (the channel's end, or a ChangeCluster on it): in or out; null = on the way, else why not.</summary>
     public string? Go(Player p, WorldObject target) => target switch
     {
-        HideoutObject o => CanVisit(o.Hideout, p.Character.Id) ?? Enter(p, o.Hideout),
-        HideoutExitObject e => Leave(p, e.Hideout, "exit"),
+        HideoutObject o => CanVisit(o.Hideout, p.Character.Id) ?? Blocked(p, o, world.GameNow) ?? Enter(p, o.Hideout),
+        HideoutExitObject e => Blocked(p, e, world.GameNow) ?? Leave(p, e.Hideout, "exit"),
         _ => "no hideout object",
+    };
+
+    /// <summary>
+    /// The spell effects that hold <paramref name="p"/> back at <paramref name="target"/> (stageR spell-effects SPEC §2.4): cannotenterhideout
+    /// (CANNOT_ENTER_HIDEOUT) at a hideout's surface object, cannotuseexit (HIDEOUT_EXIT_ON_RESPAWN's, onlyinclustertype HIDEOUT) at its exit
+    /// inside. Null = none.
+    /// </summary>
+    private string? Blocked(Player p, WorldObject target, long now) => target switch
+    {
+        HideoutObject when SpellEffects.CannotEnterHideout(p, now) => "a hideout cannot be entered yet (CANNOT_ENTER_HIDEOUT)",
+        HideoutExitObject when SpellEffects.CannotUseExit(p, p.Map?.Template?.Info.Type ?? "HIDEOUT", now) is var left and > 0
+            => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the exit cannot be used for {Math.Ceiling(left):0} s more (HIDEOUT_EXIT_ON_RESPAWN)"),
+        _ => null,
     };
 
     /// <summary>

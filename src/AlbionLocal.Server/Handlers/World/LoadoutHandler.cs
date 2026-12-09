@@ -137,7 +137,7 @@ public sealed partial class WorldSession
         var equipment = player.Inventory.Equipment;
         var bag = player.Inventory.Bag;
         var sources = new List<Container> { bag };
-        sources.AddRange(player.OpenVaults.Values.Select(v => v.Container));
+        sources.AddRange(player.OpenVaults.Values.Where(v => !v.Recovery).Select(v => v.Container));
         var equipped = false;
         var mountMoved = false;
         for (var slot = 0; slot < status.Length; slot++)
@@ -184,7 +184,7 @@ public sealed partial class WorldSession
     private int FetchInventory(Player player, Loadout loadout)
     {
         var bag = player.Inventory.Bag;
-        var vaults = player.OpenVaults.Values.Select(v => v.Container).ToList();
+        var vaults = player.OpenVaults.Values.Where(v => !v.Recovery).Select(v => v.Container).ToList();
         if (vaults.Count == 0) return 0;
         var claimed = new Dictionary<string, int>(StringComparer.Ordinal);
         var moved = 0;

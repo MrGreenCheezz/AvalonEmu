@@ -33,6 +33,9 @@ public enum CastRefusal
 
     /// <summary>A spell with usableincombat="false" (OUTOFCOMBATHEAL) while the caster is in combat (stageM bots).</summary>
     InCombat,
+
+    /// <summary>A spell with silvercosts the caster cannot pay (the noble robes' "Make it Rain"; stageR spell-effects).</summary>
+    NoSilver,
 }
 
 /// <summary>
@@ -254,6 +257,7 @@ public static partial class SpellCasts
         var source = mount ?? grantedBy ?? Combat.SpellSource(p.Inventory, slot);
         var cost = Combat.EnergyCost(p, spell, source);
         if (p.Energy.At(start) < cost) return (null, CastRefusal.NoEnergy);
+        if (spell.SilverCosts > 0 && p.Character.Silver < spell.SilverCosts * 10000) return (null, CastRefusal.NoSilver); // stageR: silvercosts
         var castTime = spell.CastingTime / Math.Max(0.01, 1 + p.Effects.Sum("magiccasttimereduction", start)); // stageD SPEC §3.1 correction
         var end = start + Seconds(castTime);
         return (new PendingCast(spell, slot, counter, source, Combat.AbilityPowerOf(p, source), target, point, start, end, cost)
@@ -375,6 +379,12 @@ public static partial class SpellCasts
             return;
         }
         var spell = cast.Spell;
+        // StageR spell-effects: silvercosts is taken when the cast goes off (a cast that cannot pay any more is interrupted, as an energy shortfall is not).
+        if (spell.SilverCosts > 0 && !Wallet.TrySpend(p, spell.SilverCosts * 10000, spell.Name))
+        {
+            Cancel(p, cast, interrupted: true);
+            return;
+        }
         var energyBefore = p.Energy.At(cast.End);
         var energy = energyBefore - cast.EnergyCost;
         p.Energy.Set(energy, Math.Max(cast.End, p.Energy.Stamp));
@@ -1091,9 +1101,6 @@ public static partial class SpellCasts
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) DismountBy(c, node, q);
                     break;
-                case "dropcarriableobject" or "setcarriable" or "silverspawn":
-                    Carried(c, spell, node);
-                    break;
                 case "escapedungeon": // stageR: an escape spell run as any spell (BUFFSHRINE_ESCAPE_DUNGEON)
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
@@ -1104,11 +1111,8 @@ public static partial class SpellCasts
                 case "turn":
                     Turn(c, spell, node, i);
                     break;
-                case "awardstanding" or "triggerpvpchallenge" or "awardpremiumdays":
+                case "awardpremiumdays":
                     AwardProgress(c, node);
-                    break;
-                case "settargetforcasterownedmobs":
-                    CommandSummons(c, node);
                     break;
                 case "destroybuilding" or "killmob" or "hideharvestable":
                     AlterWorld(c, spell, node);
@@ -1123,6 +1127,35 @@ public static partial class SpellCasts
                 case "cannotenterhideout" or "enterobjecttimeoverride" or "useamplifiedzergdebuff"
                     or "marker" or "targetableonlyfrommarker" or "movefreely":
                     break; // listed from the first pass; their state is read by the systems that enforce it
+                case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
+                    foreach (var target in Targets(c, node))
+                        if (UnitOf(c, target) is Player q && !q.IsBot && !Blocked(plan, c, spell, q))
+                        {
+                            if (tag == "awardstanding")
+                            {
+                                AwardStanding(c, node, q);
+                                // The dragon offering spells encode only `type`; preserve the local Dragon standing path.
+                                if (string.IsNullOrEmpty((string?)node.Attribute("standingtype"))
+                                    && string.Equals((string?)node.Attribute("type"), "dragons", StringComparison.OrdinalIgnoreCase))
+                                    StandingAwards.Award(q, "dragons", (long)SpellTemplate.Float(node, "amount"));
+                            }
+                            else TriggerChallenge(c, node, q);
+                        }
+                    break;
+                case "silverspawn": // stageR: the noble robes' "Make it Rain"
+                    SilverSpawn(c, spell, node);
+                    break;
+                case "setcarriable" or "dropcarriableobject": // stageR: on top of Systems.Carriables
+                    foreach (var target in Targets(c, node))
+                        if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q))
+                        {
+                            if (tag == "setcarriable") SetCarriable(spell, node, q);
+                            else DropCarriable(spell, q);
+                        }
+                    break;
+                case "settargetforcasterownedmobs": // stageR: the fox crop's "Dressage"
+                    Summons.Reposition(world, c.Map, c.Caster, node, c.Target, c.Point);
+                    break;
                 case var _ when OwnSystems.Contains(tag):
                     break; // stageR: their spells are cast by their own systems (OwnSystems)
                 case "nop":

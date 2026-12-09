@@ -137,8 +137,29 @@ public sealed class PhotonPeer
     public void SendOperationResponse(OperationResponse resp, bool encrypt, byte channel = 0) =>
         Send(MessageType.OperationResponse, w => Protocol18.WriteOperationResponse(w, resp), encrypt, channel, reliable: true);
 
-    public void SendEvent(EventData ev, bool encrypt = false, bool reliable = true, byte channel = 0) =>
-        Send(MessageType.Event, w => Protocol18.WriteEventData(w, ev), encrypt, channel, reliable);
+    public void SendEvent(EventData ev, bool encrypt = false, bool reliable = true, byte channel = 0)
+    {
+        if (ev.Shared && !(encrypt && _crypto.IsReady)) _conn.Send(PlainEventMessage(ev), channel, reliable); // the broadcast's bytes, serialized once
+        else Send(MessageType.Event, w => Protocol18.WriteEventData(w, ev), encrypt, channel, reliable);
+    }
+
+    /// <summary>
+    /// The unencrypted message of <paramref name="ev"/> (signature, type, Protocol18 body), as <see cref="SendEvent"/> sends it: serialized once
+    /// and kept for a <see cref="EventData.Shared"/> event (the array is only read afterwards, by every connection it goes to), else anew.
+    /// </summary>
+    public static byte[] PlainEventMessage(EventData ev)
+    {
+        if (ev.Shared && ev.PlainMessage is { } kept) return kept;
+        var bw = new ByteWriter();
+        Protocol18.WriteEventData(bw, ev);
+        var w = new ByteWriter(bw.Length + 34);
+        w.Byte(Signature);
+        w.Byte((byte)MessageType.Event);
+        w.Bytes(bw.Span);
+        var message = w.ToArray();
+        if (ev.Shared) ev.PlainMessage = message;
+        return message;
+    }
 
     /// <summary>An unencrypted event as one unsequenced ENet command (<see cref="EnetConnection.SendUnsequenced"/>).</summary>
     public void SendEventUnsequenced(EventData ev, byte channel) =>

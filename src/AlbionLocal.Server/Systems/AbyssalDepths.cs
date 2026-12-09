@@ -54,6 +54,9 @@ public sealed class AbyssInstance(AbyssBuild build)
     public bool Closed { get; set; }
     public bool WarnedShutdown { get; set; }
 
+    /// <summary>The floor's loot, souls, keys and shutdown damage (AbyssalDepths.Loot.cs).</summary>
+    public AbyssFloor Floor { get; } = new();
+
     public override string ToString() => $"abyssal depths {Mode.Name} {Map.Id} {Id}";
 }
 
@@ -361,6 +364,9 @@ public sealed partial class AbyssalDepths(World world)
         objects.AddRange(Day7Objects(map, instance, template));
         if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
             map.Difficulty = group.GetValueOrDefault(instance.Level);
+        objects.AddRange(FillLoot(map, instance, template)); // AbyssalDepths.Loot.cs: the chests, the treasures and keys planned
+        if (_day7.GetValueOrDefault(instance) is { } day7 && instance.Floor.KeyChest is { } keyChest)
+            day7.KeyChests.Add(keyChest);
         Log.Info("world", $"{instance}: {objects.OfType<AbyssExit>().Count(e => e.Upward)} upward, {open}/{downs.Count} downward open, "
             + $"{objects.OfType<AbyssResurrectionShrine>().Count()} shrine(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
         return objects;
@@ -369,11 +375,16 @@ public sealed partial class AbyssalDepths(World world)
     /// <summary>After JoinFinished in an instance: counted inside, HellDungeonsPlayerJoinedInfo (622) and the chat line.</summary>
     public void Joined(Player p)
     {
-        if (p.Map is not { } map || Find(map.Cluster) is not { } instance) return;
+        if (p.Map is not { } map || Find(map.Cluster) is not { } instance)
+        {
+            EndShutdownSpells(p); // their persistsafterclusterchange false (AbyssalDepths.Loot.cs)
+            return;
+        }
         instance.Arriving.Remove(p.Character.Id);
         instance.Entered.Add(p.Character.Id);
         instance.EmptySince = null;
         p.Session.Send(JoinedInfo(instance));
+        ShutdownSpellsOn(p, instance); // a relog after the damage start: the fire again
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
             $"The Depths ({instance.Mode.Name}, floor {instance.Level + 1}, T{instance.Tier}): the shutdown begins in {Math.Max(0, (instance.ShutdownStartAt - world.Clock.Now).TotalMinutes):0} minutes."));
     }
@@ -495,6 +506,7 @@ public sealed partial class AbyssalDepths(World world)
             Log.Warn("world", $"abyssal depths build {key} failed: {build.Exception?.InnerException?.Message}");
             _builds.Remove(key);
         }
+        UpdateChannels(); // AbyssalDepths.Loot.cs: the deliveries and chest exit channels due
         foreach (var instance in _instances.Values.ToList())
         {
             var map = world.Maps.Find(instance.Id);
@@ -503,6 +515,7 @@ public sealed partial class AbyssalDepths(World world)
                 Close(instance, "shutdown");
                 continue;
             }
+            if (map is not null) UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
             if (!instance.WarnedShutdown && now >= instance.ShutdownStartAt)
             {
                 instance.WarnedShutdown = true;

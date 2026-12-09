@@ -45,7 +45,13 @@ public sealed partial class WorldSession
         if (world.Abyss.TryStartDelivery(player, req.jn, out var abyssWhy))
         {
             if (abyssWhy is null) return new GenericResponse();
-            Log.Info(Name, $"'{player.Character.Name}' Hell Dungeon delivery #{req.jn} refused: {abyssWhy}");
+            Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery #{req.jn} refused: {abyssWhy}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
+        if (world.Abyss.IsTarget(player, req.jn)) // upstream loot path for targets not handled by the Day 7 shrine/key loop
+        {
+            if (world.Abyss.StartDeliver(player, req.jn) is not { } no) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery to #{req.jn} refused: {no}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };
         }
         if (world.Mists.IsHurtWispDestination(player, req.jn))
@@ -65,6 +71,7 @@ public sealed partial class WorldSession
     {
         if (Player is { } player && !world.DragonAreas.CancelKeyDelivery(player, "cancelled by the client")
             && !world.Abyss.CancelDelivery(player, "cancelled by the client")
+            && !world.Abyss.CancelDeliver(player, "cancelled by the client")
             && !world.Mists.CancelHurtWispDelivery(player, "cancelled by the client"))
             world.Smugglers.Cancel(player, "cancelled by the client");
         return new GenericResponse();

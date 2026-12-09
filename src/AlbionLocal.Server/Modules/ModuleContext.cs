@@ -261,22 +261,74 @@ internal sealed class ModuleStorage(ModuleContext owner) : IModuleStorage
 
     private static TimeSpan ClockNow() => TimeSpan.FromTicks(Environment.TickCount64 * TimeSpan.TicksPerMillisecond);
 
-    /// <summary>Due for a write (a change older than <paramref name="delay"/>).</summary>
-    public bool Due(TimeSpan delay) => DirtySince is { } since && ClockNow() - since >= delay;
+    /// <summary>Due for a write (a change older than <paramref name="delay"/>, or a background write that failed: tried again).</summary>
+    public bool Due(TimeSpan delay)
+    {
+        if (_failed)
+        {
+            _failed = false;
+            DirtySince ??= ClockNow();
+        }
+        return DirtySince is { } since && ClockNow() - since >= delay;
+    }
 
-    public void Save()
+    /// <summary>The background writes in order (<see cref="SaveLater"/>), each after the one before.</summary>
+    private Task _writing = Task.CompletedTask;
+
+    /// <summary>A background write failed: the next <see cref="Due"/> or <see cref="Save"/> marks the store changed again.</summary>
+    private volatile bool _failed;
+
+    /// <summary>
+    /// The timed write of the world tick: the JSON made here (the values as they are now), the file written on a pool thread after any earlier
+    /// write, so a slow disk never holds the world thread up.
+    /// </summary>
+    public void SaveLater()
     {
         if (_values is null || DirtySince is null) return;
+        var json = Json(_values);
+        DirtySince = null;
+        _writing = _writing.ContinueWith(_ =>
+        {
+            if (Write(json) is { } error)
+            {
+                Photon.Log.Error("module:" + owner.Name, $"storage not saved: {error}; tried again");
+                _failed = true;
+            }
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>The write now (the module unloads, the server stops): after the background writes still under way, so the newest wins.</summary>
+    public void Save()
+    {
+        _writing.Wait();
+        if (_failed)
+        {
+            _failed = false;
+            DirtySince ??= ClockNow();
+        }
+        if (_values is null || DirtySince is null) return;
+        if (Write(Json(_values)) is { } error) Photon.Log.Error("module:" + owner.Name, $"storage not saved: {error}");
+        else DirtySince = null;
+    }
+
+    private static string Json(Dictionary<string, JsonNode?> values)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in values) o[k] = v?.DeepClone();
+        return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>storage.json through a temporary file; null when written, else why not.</summary>
+    private string? Write(string json)
+    {
         try
         {
             Directory.CreateDirectory(owner.DataDirectory);
-            var o = new JsonObject();
-            foreach (var (k, v) in _values) o[k] = v?.DeepClone();
             var tmp = File + ".tmp";
-            System.IO.File.WriteAllText(tmp, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            System.IO.File.WriteAllText(tmp, json);
             System.IO.File.Move(tmp, File, overwrite: true);
-            DirtySince = null;
+            return null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Photon.Log.Error("module:" + owner.Name, $"storage not saved: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return e.Message; }
     }
 }

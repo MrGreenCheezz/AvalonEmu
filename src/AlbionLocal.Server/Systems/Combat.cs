@@ -743,6 +743,7 @@ public static class Combat
         world.Dungeons.Killed(map, mob); // stageH: a dungeon boss frees the boss chests it guarded
         world.Corrupted.Killed(map, killer, mob); // stageL: a corrupted dungeon's points (451), the demon, its completion, the chest guards
         world.Hellgates.Killed(map, mob); // stageL: a hellgate's points (453), objective 2, the guardian, the minibosses' chest
+        world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
         world.Mists.Killed(map, mob, mistsLooters); // stageL: a mist boss's death line and its reward chest; phase B: a wisp's portal, a shrine room
         world.Mists.Standing(map, group, gain); // stageL mists phase B: the Brecilien standing of a mists kill's fame
 
@@ -750,7 +751,6 @@ public static class Combat
         // a world boss's for every contributor too (its looters: in an open-world fight most of them are not in the killer's party).
         IReadOnlyList<Player> credited = bossLooters is null ? group : [.. group.Union(bossLooters)];
         world.DragonAreas.Killed(map, mob, killer, credited);
-        world.Abyss.Killed(map, mob); // Day 7: the floor's soul-drop setup
         AlbionJournal.Killed(map, killer, mob, credited);
         TutorialJourney.MobKilled(killer, mob);
         world.Bounties.Killed(map, killer, mob, credited);

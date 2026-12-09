@@ -4,6 +4,7 @@ using AlbionLocal.Photon.Serialization;
 using AlbionLocal.Server;
 using AlbionLocal.Server.Data;
 using AlbionLocal.Server.Entities;
+using AlbionLocal.Server.Game;
 using AlbionLocal.Server.Network;
 using AlbionLocal.Server.Persistence;
 using AlbionLocal.Server.Protocol;
@@ -25,6 +26,7 @@ public static class AbyssTest
         ("abyss: a Hell Den's entrance (638 keys) and its Open/Closed cycle (639)", Entrance),
         ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622, exits), down to floor 2, up to the Hell Den", Enter),
         ("abyss Day 7: soul drops, the three-slot shrine and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Day7),
+        ("abyss: floor 3's loot (boss chests, treasures, mob camp nodes), a boss's soul, the soul exit, the keys and key chest, the shutdown damage, the chest exit", Loot),
     ];
 
     private const string Den = "0000-HellDen";
@@ -250,7 +252,7 @@ public static class AbyssTest
         var bosses = map.Objects.Values.OfType<Mob>().Where(m => m.Template.Category is "boss" or "miniboss").ToList();
         var soulDropsBefore = map.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == "HELL_DUNGEON_SOUL");
         if (bosses.FirstOrDefault() is { } soulBoss)
-            world.Abyss.Killed(map, soulBoss);
+            world.Abyss.Killed(map, me, soulBoss);
         Check(map.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == "HELL_DUNGEON_SOUL") > soulDropsBefore,
               "a boss kill with the client's 100% soul chance leaves a HELL_DUNGEON_SOUL");
         foreach (var boss in bosses)
@@ -291,6 +293,81 @@ public static class AbyssTest
         var (_, _, home) = MistsTest.Join(world, hero.Id);
         Check(home.a8i == Den && Vector2.Distance(home.a8j, spot) < 8,
               $"the soul exit returns to the Hell Den entrance (got {home.a8i} at {home.a8j})");
+
+        world.Dispose();
+        characters.Dispose();
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    private static void Loot()
+    {
+        var spot = EntranceSpot();
+        var (world, clock, dir, characters) = NewWorld(11);
+        var hero = MistsTest.Hero(characters, Den, spot + new Vector2(0, 3));
+        var (s, _, _) = MistsTest.Join(world, hero.Id);
+        var mode = Store.HellDungeons.ModeById(0)!;
+        var back = new Arrival(Den, spot, 0);
+        AbyssInstance floor;
+        lock (world.Sync)
+        {
+            var team = world.Abyss.TeamOf(s.Player!);
+            floor = world.Abyss.Register(world.Abyss.Build(mode, 2, team, out _)!.Result, back);
+            world.Abyss.Send(s.Player!, floor, team, back);
+        }
+        var (s2, peer, _) = MistsTest.Join(world, hero.Id);
+        var p = s2.Player!;
+        var map = p.Map!;
+        var f = floor.Floor;
+        var chests = map.Objects.Values.OfType<LootChest>().ToList();
+        var camps = floor.Template.Resources?.MobSpawnPoints.Count ?? 0;
+        Check(f.Guarded.Count > 0 && f.Guarded.All(c => c.LockState == RandomDungeons.BossLocked) && f.KeyChest is { LockState: AbyssalDepths.LockedByCarriables }
+              && f.Treasures.Count(t => t.Subtype == "COFFER") == 3 && f.Treasures.Count(t => t.Subtype == "CHEST") == 1 && f.Keys.Count == 3 && camps > 0 && floor.Template.Resources!.Invalid is null,
+              $"floor 3 ({floor.Map.Id}): {chests.Count} chests ({f.Guarded.Count} boss-locked, key chest {f.KeyChest?.Template.Name} state {f.KeyChest?.LockState}), "
+              + $"treasures {string.Join(",", f.Treasures.Select(t => t.Spawnpoint))}, {f.Keys.Count} key spawns, {camps} mob camp spawn points on its mobcamp resource nodes ({floor.Template.Resources?.Preset}{floor.Template.Resources?.Invalid})");
+
+        var guarded = f.Guarded.ToList();
+        foreach (var id in map.Objects.Values.OfType<Mob>().Where(m => m.Template.Category is "boss" or "miniboss").Select(m => m.Id).ToList())
+            if (map.Objects.GetValueOrDefault(id) is Mob { Dead: false } m) lock (world.Sync) Combat.Damage(p, m, 1e9, EffectType.Physical, HitOrigin.Direct, 0, world.GameNow);
+        var souls = map.Objects.Values.OfType<CarriableDrop>().Where(d => d.Type.Name == "HELL_DUNGEON_SOUL").ToList();
+        Check(f.Guarded.Count == 0 && guarded.All(c => c.LockState == 6) && souls.Count > 0,
+              $"the guards killed: their chests Unlocked ({string.Join(",", guarded.Select(c => c.LockState))}), {souls.Count} soul(s) on the ground (boss/miniboss chance 1)");
+
+        var types = world.Smugglers.Data!;
+        var exit = map.Objects.Values.OfType<AbyssExit>().First(e => e.Soul);
+        void Deliver(CarriableType type, WorldObject to, Vector2 offset, int rid)
+        {
+            lock (world.Sync) world.Carriables.Take(p, type, 0);
+            MistsTest.Move(world, s2, to.Position + offset);
+            lock (world.Sync) s2.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = to.Id }, rid), encrypted: false);
+            MistsTest.Tick(world, clock, 3.1);
+        }
+        Deliver(types.Carriable("HELL_DUNGEON_SOUL")!, exit, new Vector2(0, exit.Size.Y / 2 + 1), 10);
+        var opened = exit.State;
+        MistsTest.Tick(world, clock, floor.Mode.SoulExitOpenSeconds + 1);
+        Check(opened == 0 && exit.State == 1 && world.Carriables.Of(p) is null && p.Map == map,
+              $"a soul at the soul exit: Open (got {opened}) for {floor.Mode.SoulExitOpenSeconds} s, then Closed (got {exit.State}); the carrier beside it stays");
+
+        MistsTest.Tick(world, clock, (floor.Created + TimeSpan.FromSeconds(300.5) - world.Now).TotalSeconds);
+        var keys = map.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == "HELL_DUNGEON_KEY");
+        var vault = f.KeyChest!;
+        for (var i = 0; i < vault.Template.RequiredCarriableAmount; i++) Deliver(types.Carriable("HELL_DUNGEON_KEY")!, vault, new Vector2(0, 2), 20 + i);
+        Check(keys == 3 && vault.CarriablesDelivered == 3 && vault.LockState == 6,
+              $"300 s: {keys} keys on helldungeonkeyspawn markers; 3 delivered at the key chest: {vault.CarriablesDelivered}, state {vault.LockState} (Unlocked)");
+
+        MistsTest.Tick(world, clock, (floor.Created + TimeSpan.FromSeconds(floor.Map.ShutdownDamageSeconds + 0.5) - world.Now).TotalSeconds);
+        MistsTest.Tick(world, clock, 60);
+        var spells = p.Effects.Spells.Select(a => a.Spell.Name).ToList();
+        Check(spells.Contains("HELLDUNGEON_DAMAGE") && spells.Contains("HELLDUNGEON_STACK") && f.Stacks == 2,
+              $"from clustershutdowndamagestart: HELLDUNGEON_DAMAGE and a HELLDUNGEON_STACK each 60 s up to 2 (got {string.Join(",", spells)}; {f.Stacks} stacks)");
+
+        lock (world.Sync) world.Abyss.Opened(vault);
+        var chestExit = map.Objects.Values.OfType<AbyssChestExit>().SingleOrDefault();
+        MistsTest.Move(world, s2, chestExit?.Position ?? Vector2.Zero);
+        lock (world.Sync) s2.OnRequest(Request(new ExitEnterStartRequest { wf = world.GameNow, kq = chestExit?.Id ?? 0 }, 30), encrypted: false);
+        MistsTest.Tick(world, clock, 2.1);
+        var (s3, _, home) = MistsTest.Join(world, hero.Id);
+        Check(chestExit is not null && home.a8i == Den && !s3.Player!.Effects.Spells.Any(a => a.Spell.Name.StartsWith("HELLDUNGEON_", StringComparison.Ordinal)),
+              $"the key chest opened: the chest exit (636), 2 s of 237 on it lead to {home.a8i}; the shutdown spells end there");
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }

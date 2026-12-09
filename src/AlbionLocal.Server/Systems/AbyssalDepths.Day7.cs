@@ -44,35 +44,13 @@ public sealed partial class AbyssalDepths
         world.Smugglers.Data?.Carriable(SmugglerData.Key) is { } key ? world.Carriables.Drop(map, key, 0, at) : null;
 
     /// <summary>
-    /// The Day 7 objects of a floor, after the exits and shrines: the mob-layer chests (boss chests locked, key vaults
-    /// interactable) and the soul-shrine objects. Timers for treasures and final-floor keys start here.
+    /// The local soul-shrine objects of a floor. Upstream's AbyssalDepths.Loot owns chests, treasures, keys and soul drops.
     /// </summary>
     private List<WorldObject> Day7Objects(Map map, AbyssInstance instance, ClusterTemplate template)
     {
         var made = new List<WorldObject>();
         var state = new Day7Map(instance);
         _day7[instance] = state;
-        LootChestData? chests;
-        try { chests = world.Clusters?.LootChests; }
-        catch (Exception e) when (e is InvalidDataException or IOException)
-        {
-            Combat.LogOnce("abyss-chests:data", $"lootchests.xml cannot be read ({e.Message}); no key, boss or soul chests");
-            chests = null;
-        }
-        if (chests is not null)
-        {
-            foreach (var point in template.LootChests)
-            {
-                if (point.Behaviour is not { } behaviour) continue;
-                var names = behaviour.Chests.Select(x => x.Chest).Where(chests.Chests.ContainsKey).ToList();
-                var keyChest = names.Any(n => chests.Chests[n].RequiredCarriable == SmugglerData.Key);
-                var bossChest = RandomDungeons.IsBossChest(point.SpawnBehaviour);
-                var chest = world.Dungeons.MakeChest(map, point, chests, bossChest ? RandomDungeons.BossLocked : null);
-                if (chest is null) continue;
-                made.Add(chest);
-                if (keyChest) state.KeyChests.Add(chest);
-            }
-        }
         var shrineSpots = template.MistsSpots.Where(s => s.Kind == "helldungeonsoulshrine").ToList();
         if (shrineSpots.Count == 0 && template.MistsSpots.FirstOrDefault(s => s.Kind.StartsWith("treasure:", StringComparison.Ordinal)) is { } source)
         {
@@ -93,70 +71,8 @@ public sealed partial class AbyssalDepths
             state.Shrines.Add(shrine);
             made.Add(shrine);
         }
-        ScheduleTreasures(map, instance, template);
-        ScheduleKeys(map, instance, template);
-        Log.Info("world", $"{instance}: Day 7 {state.Shrines.Count} soul shrine(s), {state.KeyChests.Count} key vault(s), "
-            + $"{template.LootChests.Count} chest point(s)");
+        Log.Info("world", $"{instance}: {state.Shrines.Count} local soul shrine(s)");
         return made;
-    }
-
-    private void ScheduleTreasures(Map map, AbyssInstance instance, ClusterTemplate template)
-    {
-        if (world.Clusters?.Treasures is not { } data) return;
-        var matched = 0;
-        foreach (var rule in instance.Mode.Treasures.Where(r => instance.Level >= r.MinDifficulty))
-        {
-            var draw = data.HellDungeonDrawFor(rule.Subtype, instance.Mode.ClusterType, instance.Tier);
-            if (draw is null || draw.Entries.Count == 0) continue;
-            var state = _day7.GetValueOrDefault(instance);
-            var spots = template.MistsSpots.Where(s => s.Kind == "treasure:" + rule.Subtype
-                && state?.ReservedTreasureSpots.Contains(s.Key) != true).ToList();
-            foreach (var spot in spots.OrderBy(_ => map.Random.Next()).Take(Math.Min(rule.Rolls, draw.Slots)))
-            {
-                if (map.Random.NextDouble() >= rule.Chance) continue;
-                var name = DungeonGenerator.Pick(map.Random, [.. draw.Entries.Select(e => (e.Name, e.Weight))]);
-                if (data.Lootchests.GetValueOrDefault(name) is not { } definition) continue;
-                var delay = rule.InitialBlockSeconds + Math.Max(0, rule.FinalBlockSeconds - rule.InitialBlockSeconds) * map.Random.NextDouble();
-                var due = world.Now + TimeSpan.FromSeconds(delay / Math.Max(0.01, world.Rates.ChestRespawn));
-                map.Timers.At(due, () =>
-                {
-                    if (map.Unloaded || Find(instance.Id) is null) return;
-                    try
-                    {
-                        var chest = world.Dungeons.SpawnChest(map, definition.Spawnpoint, spot.Position, spot.Direction);
-                        Log.Info("world", $"{instance}: {rule.Subtype} treasure {definition.Name} appeared at ({spot.Position.X:0.#}, {spot.Position.Y:0.#})");
-                    }
-                    catch (Exception e)
-                    {
-                        Combat.LogOnce("abyss-treasure:" + definition.Spawnpoint, $"abyss treasure {definition.Spawnpoint} cannot spawn: {e.Message}");
-                    }
-                });
-                matched++;
-            }
-        }
-        if (matched > 0) Log.Info("world", $"{instance}: {matched} treasure(s) scheduled");
-    }
-
-    private void ScheduleKeys(Map map, AbyssInstance instance, ClusterTemplate template)
-    {
-        if (instance.Level != 2 || world.Smugglers.Data?.Carriable(SmugglerData.Key) is not { } key) return;
-        var anchors = template.MobSpawnPoints.Select(s => s.Position).Distinct().ToList();
-        if (anchors.Count == 0) return;
-        foreach (var entry in instance.Mode.KeySpawns.Where(k => k.Level == instance.Level))
-        {
-            map.Timers.At(world.Now + TimeSpan.FromSeconds(entry.DelaySeconds), () =>
-            {
-                if (map.Unloaded || Find(instance.Id) is null) return;
-                for (var i = 0; i < entry.Amount; i++)
-                {
-                    var chosen = anchors.Where(a => map.Players.Values.All(p => Vector2.Distance(a, p.PositionAt(DateTime.UtcNow)) >= entry.MinimumDistance)).ToList();
-                    if (chosen.Count == 0) chosen = anchors;
-                    var at = chosen[map.Random.Next(chosen.Count)];
-                    world.Carriables.Drop(map, key, 0, at);
-                }
-                Log.Info("world", $"{instance}: {entry.Amount} key(s) appeared after {entry.DelaySeconds:0} s");
-            });
-        }
     }
 
     /// <summary>
@@ -361,34 +277,6 @@ public sealed partial class AbyssalDepths
     {
         if (!RequiresKey(chest) || chest.DeliveredCarriables >= chest.Template.RequiredCarriableAmount) return null;
         return $"the key vault needs {chest.Template.RequiredCarriableAmount - chest.DeliveredCarriables} more {chest.Template.RequiredCarriable}";
-    }
-
-    /// <summary>Called after a key vault is opened: its chest exit stands for 60 seconds and returns through the way back.</summary>
-    public void ChestOpened(Player p, LootChest chest)
-    {
-        if (!RequiresKey(chest) || chest.Map is not { } map || Find(map.Cluster) is not { } instance
-            || world.Clusters?.HellDungeonsIfLoaded is not { } data) return;
-        if (_day7.GetValueOrDefault(instance) is not { } state) return;
-        var exit = new AbyssChestExit(world.ObjectIds.Next(), chest.Spawn,
-            instance.Back.Cluster, world.GameNow, data.ChestExitTile);
-        map.AddObject(exit);
-        state.ChestExits.Add(exit);
-        map.Timers.At(world.Now + TimeSpan.FromSeconds(Math.Max(1, data.ChestExitCloseSeconds)), () =>
-        {
-            if (exit.Map == map) map.RemoveObject(exit);
-        });
-        Expeditions.Tell(p, "The key vault opened the exit chest.");
-    }
-
-    /// <summary>Combat.Kill: a mob category's soul chance drops one HELL_DUNGEON_SOUL where it died.</summary>
-    public void Killed(Map map, Mob mob)
-    {
-        if (Find(map.Cluster) is not { } instance || world.Clusters?.HellDungeonsIfLoaded is not { } data
-            || data.SoulDropSetups.GetValueOrDefault(instance.Map.SoulDropSetup) is not { } setup) return;
-        var chance = setup.Chance(mob.Template.Category);
-        if (chance <= 0 || map.Random.NextDouble() >= chance || world.Smugglers.Data?.Carriable(data.SoulCarriable) is not { } soul) return;
-        world.Carriables.Drop(map, soul, data.SoulCarriableRarity, mob.Position);
-        Log.Info("world", $"{instance}: {mob.Template.Category} dropped a Hell Dungeon soul");
     }
 
     /// <summary>The live, grouped ally nearest to the player that a resurrection shrine may raise.</summary>

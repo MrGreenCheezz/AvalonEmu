@@ -85,7 +85,7 @@ public static class Day6EffectsTest
         var events = Since(peer, mark);
         Check(arena.Characters.Save(me.Character), "the progress character saves");
         var saved = arena.Characters.Find(me.Character.Id);
-        Check(me.Character.SmugglerStanding == 1_000_000 && me.Character.DragonStanding == 1_000_000 && Premium.Is(me)
+        Check(me.Character.SmugglerStanding == 750 * 10000 && me.Character.DragonStanding == 1_000_000 && Premium.Is(me)
               && me.Character.Goals?.PremiumUntil > world.GameNow + TimeSpan.FromDays(2).Ticks
               && saved is { DragonStanding: 1_000_000 } && saved.Goals?.PremiumUntil == me.Character.Goals?.PremiumUntil
               && events.Count(e => e.Code == EventCodes.UpdateStanding) >= 2 && events.Any(e => e.Code == EventCodes.PremiumChanged),
@@ -152,6 +152,7 @@ public static class Day6EffectsTest
         lock (world.Sync)
             MobCasts.Execute(new MobCasts.MobHit(dragon, dragon.Map!, T("MOB_DRAGON_GENERAL_TURN90R"), 1, 100, dragon, dragon.Position, world.GameNow),
                 T("MOB_DRAGON_GENERAL_TURN90R"));
+        arena.Run(1.2);
         var delta = (dragon.Direction - before) % 360;
         if (delta < 0) delta += 360;
         Check(Math.Abs(delta - 90) < 0.1f, $"the dragon turn changed facing {before:0.#} -> {dragon.Direction:0.#}");

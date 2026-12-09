@@ -51,9 +51,15 @@ public sealed class SilverPile(long id, ClusterObject spawn, Vector2 position, l
     /// </summary>
     public Guid GuildId { get; init; }
 
-    /// <summary>Whether <paramref name="p"/> may take it: the owner, or a member of the owner's party (or sharing guild) at the kill (checked at take time).</summary>
+    /// <summary>
+    /// Silver for everyone (silverspawn, the noble robes' "Make it Rain": "for the common folk to collect"; stageR spell-effects): anyone may take
+    /// it, key 6 is sent empty [assume: the client reads an empty owner list as nobody's protection].
+    /// </summary>
+    public bool Public { get; init; }
+
+    /// <summary>Whether <paramref name="p"/> may take it: the owner, or a member of the owner's party (or sharing guild) at the kill (checked at take time); anyone for a <see cref="Public"/> pile.</summary>
     public bool MayTake(Player p) =>
-        p.Character.Id == Owner || PartyId != 0 && p.World.Parties.Of(p.Character.Id)?.Id == PartyId
+        Public || p.Character.Id == Owner || PartyId != 0 && p.World.Parties.Of(p.Character.Id)?.Id == PartyId
         || GuildId != Guid.Empty && p.World.Guilds.Of(p.Character.Id)?.Id == GuildId;
 
     /// <summary>Key 5: when the pile was made (Int64 ticks).</summary>
@@ -86,7 +92,7 @@ public sealed class SilverPile(long id, ClusterObject spawn, Vector2 position, l
             c97 = SourceId,                            // [3]
             c98 = true,                                // [4]
             c99 = CreatedTicks,                        // [5]
-            daa = [Owner],                             // [6]
+            daa = Public ? [] : [Owner],               // [6]
             dag = MayTake(viewer) && Systems.Premium.Is(viewer), // [12] premium graphics; ownership is carried separately
             Extra = new() { [17] = (byte)0, [18] = SourceKind },
         };
