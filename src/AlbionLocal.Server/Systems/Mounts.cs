@@ -202,6 +202,7 @@ public static class Mounts
         {
             p.Mount.State = MountState.None; // the item is gone meanwhile (a GM command): nothing to ride
             p.SendAround(new MountCancelEvent { ddn = p.Id });
+            TownPortals.Dismounted(p);
             return;
         }
         p.Mount.State = MountState.Mounted;
@@ -237,6 +238,7 @@ public static class Mounts
                     : new MountSpeedBuff(faster, 5, SpellCasts.Seconds(4), SpellCasts.Seconds(4), SpellCasts.Seconds(2),
                         DamageResetsMoveTime: true, DamageBreaks: true);
         }
+        TownPortals.Mounted(p);
     }
 
     /// <summary>
@@ -314,6 +316,7 @@ public static class Mounts
         if (dismounted is not null && item is not null) Apply(p, dismounted, item, now);
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
+        TownPortals.Dismounted(p);
         Log.Info("mount", $"'{p.Character.Name}' dismounts");
         world.Modules.MountEvent(world.Modules.Hooks.Dismount, p, item?.Template, "dismount"); // Mounts.OnDismount
     }

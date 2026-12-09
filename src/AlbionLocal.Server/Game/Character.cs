@@ -169,6 +169,12 @@ public sealed class Character
     /// <summary>Whether the character is mounted (<see cref="MountedSince"/> set).</summary>
     public bool Mounted => MountedSince != 0;
 
+    /// <summary>
+    /// The server-owned Journey Back block: 0 none, 2 moved items between containers, 3 player trade, 4 marketplace fetch.
+    /// Persisted so reconnecting outside a city does not clear it; entering a PLAYERCITY_* or hideout instance clears it.
+    /// </summary>
+    public byte TownPortalBlock { get; set; }
+
     /// <summary>GameTimeStamp from which it may mount again after its mount died (MountCooldownUpdate key 1, SPEC §4.6); 0 = none.</summary>
     public long MountCooldownUntil { get; set; }
 

@@ -255,6 +255,7 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
         }
         SendEvent(new JoinFinishedEvent { ddn = jr.a8a });
         if (Player is not { } player) return;
+        Systems.TownPortals.Joined(player);
         Systems.OpeningTutorial.Entered(player);
         player.Visibility.SendAccessStatus();
         player.Visibility.FlushLists();

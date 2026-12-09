@@ -21,7 +21,10 @@ public static class EffectsBatch3Test
 {
     public static IEnumerable<(string, Action)> All =>
     [
-        ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
+        ("effects batch 3: ARCANE_CHAIN_MISSILE sends NewChainSpell/UpdateChainSpell while marking 3 mobs 0.25 s apart (unique, 7 m); formula and area removals", ChainsAndAreas),
+        ("equipment damage policies: PUNCHCOMBO_EFFECT bypasses armor, SACRIFICE_HEAL pays true self damage despite damage bonuses and heals its ally first", DamagePolicies),
+        ("equipment carrier auras: ARCANE_METEOR_EFFECT and DYNAMIC_CURSE_PLATE follow an enemy carrier while preserving the original caster", CarrierAuras),
+        ("equipment lifesteal cap: DUALAXE_CRAWLER_LIFESTEAL is limited to 25% maximum health per one-second update interval", LifestealCap),
         ("effects batch 3: PANTHER and BEAR send 547/548, a late observer gets the active form, explicit end and timeout; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: bear W blocks its holder during the multispell window, times out to a 7 s cooldown, and carries W2's recast back to W", BearMultiCooldown),
         ("effects batch 3: shapeshifter Q/W on-hit events add SHAPE_FEROCITY_STACK; the E-slot passive carries the stacks into the transformation health bonus", ShapeshifterFerocity),
@@ -377,11 +380,23 @@ public static class EffectsBatch3Test
         var chain = T("ARCANE_CHAIN_MISSILE_EFFECT");
         var mark = T("ARCANE_CHAIN_MISSILE_MARK");
         var t0 = world.GameNow;
+        var chainMark = peer.Events.Count;
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, chain, a, world), chain);
         arena.Run(1);
         ActiveSpell? On(Mob m) => m.Effects.Find(mark.Id, me.Id);
+        var chainEvents = Since(peer, chainMark);
+        var created = chainEvents.FirstOrDefault(e => e.Code == EventCodes.NewChainSpell).P;
+        var updates = chainEvents.Where(e => e.Code == EventCodes.UpdateChainSpell).Select(e => e.P).ToList();
+        var chainIndex = chain.Effects.ToList().FindIndex(n => n.Name.LocalName == "chainspell");
+        var chainSpell = T((string?)chain.Effects[chainIndex].Attribute("spell"));
         Check(On(a)?.Start == t0 && On(b)?.Start == t0 + SpellCasts.Seconds(0.25) && On(c)?.Start == t0 + SpellCasts.Seconds(0.5) && On(far) is null,
               $"maxcount 3, 7 m, 0.25 s: the mark on the target, then the next two, none 14 m on (got {On(a)?.Start - t0}, {On(b)?.Start - t0}, {On(c)?.Start - t0}, {On(far)})");
+        Check(created is not null && Convert.ToInt16(created[2]) == chainSpell.Id && Convert.ToByte(created[3]) == chainIndex
+              && L(created, 5) == me.Id && L(created, 6) == t0 && created[7] is long[] firstTargets && firstTargets.SequenceEqual([a.Id])
+              && updates.Count == 2 && updates.Select(p => L(p, 0)).Distinct().Single() == L(created, 0)
+              && updates.Select(p => L(p, 1)).SequenceEqual([b.Id, c.Id]),
+              $"NewChainSpell names chained spell {chainSpell.Id}, effect index {chainIndex}, caster {me.Id}, first target {a.Id}; "
+              + $"two updates add {b.Id}, {c.Id} ({Show(chainEvents.Where(e => e.Code is EventCodes.NewChainSpell or EventCodes.UpdateChainSpell))})");
 
         // removespelleffectareasoftarget: the owner's FIREWALL by its holding spell, an areatag filter that fits none keeps it.
         var wall = T("FIREWALL");
@@ -410,6 +425,112 @@ public static class EffectsBatch3Test
             near = SpellAreas.RemoveAffecting(me, far, Node("FIREWALL", 60));
         }
         Check(away == 0 && near == 1 && second.Gone, "a target 1 m off the wall keeps it; within 60 m of it the wall goes");
+    }
+
+    private static void DamagePolicies()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, peer, me) = arena.Join("Sacrifice", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, ally) = arena.Join("SacrificeAlly", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var bonus = SpellTemplate.From(T("TEST_REFLECTACTIVE1").Id, "TEST_MAGIC_DAMAGE_BONUS", "activespell",
+            new XElement("activespell", new XAttribute("target", "self"),
+                new XElement("buffovertime", new XAttribute("target", "self"), new XAttribute("type", "magicspelldamagebonus"),
+                    new XAttribute("value", "1"), new XAttribute("time", "60"))));
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bonus, 1, 100, null, SpellMovement.PositionOf(me, world.GameNow), world.GameNow), bonus);
+        Check(SpellEffects.DealtFactor(me, spell: true, EffectType.Magic, vsPlayer: false, world.GameNow) > 1.9
+              && SpellEffects.DealtFactor(me, spell: true, EffectType.Magic, vsPlayer: false, world.GameNow, bonusDamageScaling: false) == 1,
+              "the synthetic bonus doubles ordinary magic damage and is ignored with bonusDamageScaling false");
+
+        lock (world.Sync) ally.Health.Set(ally.Health.Max * 0.2f, world.GameNow);
+        var sacrifice = T("SACRIFICE_HEAL");
+        var casterBefore = me.Health.At(world.GameNow);
+        var allyBefore = ally.Health.At(world.GameNow);
+        var mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, sacrifice, 1, 100, ally, ally.PositionAt(DateTime.UtcNow), world.GameNow), sacrifice);
+        var events = Since(peer, mark);
+        var casterHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == me.Id);
+        var allyHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == ally.Id);
+        var casterLoss = casterBefore - me.Health.At(world.GameNow);
+        var allyGain = ally.Health.At(world.GameNow) - allyBefore;
+        var expectedLoss = Combat.Rounded(me.Health.Max * 0.15f);
+        var expectedGain = Combat.Rounded(ally.Health.Max * 0.25f) * Combat.HealBonusFactor(me, world.GameNow) * SpellEffects.HealFactor(ally, world.GameNow);
+        Check(Math.Abs(casterLoss - expectedLoss) <= 2
+              && Math.Abs(allyGain - expectedGain) <= 2
+              && casterHit >= 0 && allyHit > casterHit
+              && events.Take(casterHit).Any(e => e.Code == EventCodes.CastHit && L(e.P, 0) == me.Id),
+              $"SACRIFICE_HEAL: caster true damage {casterLoss:0.#} (want {expectedLoss:0.#}), ally heal {allyGain:0.#} (want {expectedGain:0.#}); "
+              + $"caster HealthUpdate before ally ({Show(events.Where(e => e.Code is EventCodes.CastHit or EventCodes.HealthUpdate))})");
+
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(4, 0));
+        var punch = T("PUNCHCOMBO_EFFECT");
+        var armor = Combat.ResistanceOf(ghoul, EffectType.Physical);
+        var health = ghoul.Health.At(world.GameNow);
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, punch, ghoul, world), punch);
+        var lost = health - ghoul.Health.At(world.GameNow);
+        Check(armor < 0.99 && Math.Abs(lost - 150) <= 1,
+              $"PUNCHCOMBO_EFFECT's ignorearmor damage is 150 on a {armor:0.###} resistance target (got {lost:0.#})");
+    }
+
+    private static void CarrierAuras()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("CarrierCaster", new InventoryItem("T4_MAIN_ARCANESTAFF"));
+        var map = world.Maps.Find("0204")!;
+
+        var meteorCarrier = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+        var meteorVictim = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(8, 0));
+        var meteor = T("ARCANE_METEOR_EFFECT");
+        var meteorAura = T("ARCANE_METEOR_AURA");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, meteor, meteorCarrier, world), meteor);
+        arena.Run(0.1);
+        Check(meteorCarrier.Effects.Find(meteor.Id, me.Id) is not null
+              && meteorVictim.Effects.Find(meteorAura.Id, me.Id) is { Subs.Length: > 0 },
+              $"ARCANE_METEOR_EFFECT stays on its enemy carrier and applies ARCANE_METEOR_AURA to the nearby victim "
+              + $"(carrier {meteorCarrier.Effects.Find(meteor.Id, me.Id) is not null}, victim {meteorVictim.Effects.Find(meteorAura.Id, me.Id) is not null})");
+        meteorVictim.Motion.MoveTo(meteorCarrier.Position + new Vector2(20, 0), speed: 1000);
+        arena.Run(0.1);
+        Check(meteorVictim.Effects.Find(meteorAura.Id, me.Id) is null,
+              "ARCANE_METEOR_AURA's removeonleave takes the aura off a target that leaves its carrier radius");
+
+        var curseCarrier = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(-5, 0));
+        var curseVictim = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(-8, 0));
+        var curse = T("DYNAMIC_CURSE_PLATE");
+        var slow = T("DYNAMIC_CURSE_PLATE_SLOW");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, curse, curseCarrier, world), curse);
+        arena.Run(0.1);
+        Check(curseCarrier.Effects.Find(curse.Id, me.Id) is not null && curseVictim.Effects.Find(slow.Id, me.Id) is not null,
+              "DYNAMIC_CURSE_PLATE's all-target aura follows its enemy carrier and reaches the nearby hostile unit");
+    }
+
+    private static void LifestealCap()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Crawler", new InventoryItem("T4_2H_DUALAXE_KEEPER"));
+        var passive = Client.Spells!.Template("DUALAXE_CRAWLER_LIFESTEAL")!;
+        var node = passive.Effects.Single();
+        Check(Math.Abs(SpellTemplate.Float(node, "updateinterval") - 1) < 0.001
+              && Math.Abs(SpellTemplate.Float(node, "maxhealpercentageperinterval") - 0.25) < 0.001,
+              "DUALAXE_CRAWLER_LIFESTEAL declares a one-second 25% maximum-health window");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, passive, 1, 100, null, SpellMovement.PositionOf(me, world.GameNow), world.GameNow), passive);
+        lock (world.Sync) me.Health.Set(me.Health.Max * 0.1f, world.GameNow);
+        var before = me.Health.At(world.GameNow);
+        for (var i = 0; i < 10; i++) lock (world.Sync) Passives.OnHit(me, me.Health.Max * 10, HitOrigin.MeleeAutoAttack, world.GameNow);
+        var healed = me.Health.At(world.GameNow) - before;
+        var cap = Combat.Rounded(me.Health.Max * 0.25f);
+        Check(Math.Abs(healed - cap) <= 1,
+              $"ten hits in one interval heal {healed:0.#}, capped at {cap:0.#} rather than the full 150% share");
+        arena.Run(1.1);
+        before = me.Health.At(world.GameNow);
+        lock (world.Sync) Passives.OnHit(me, me.Health.Max * 10, HitOrigin.MeleeAutoAttack, world.GameNow);
+        var next = me.Health.At(world.GameNow) - before;
+        Check(next > 0 && Math.Abs(next - cap) <= 1, $"the next interval starts a fresh window and heals {next:0.#}");
     }
 
     private static void FormsSlotsCleanse()

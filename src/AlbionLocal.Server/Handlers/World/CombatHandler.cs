@@ -207,6 +207,15 @@ public sealed partial class WorldSession
                 ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
             };
         }
+        if (townPortal && Systems.TownPortals.Refusal(player, start) is { } portalWhy)
+        {
+            player.Session.Send(new SystemMessageEvent { d0p = $"Journey Back unavailable: {portalWhy}", d0q = 1 });
+            Log.Info(Name, $"'{player.Character.Name}' Journey Back refused: {portalWhy}");
+            return new CastStartResponse
+            {
+                ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
+            };
+        }
         var grantedBy = SpellEffects.TransformationSpellForSlot(player, req.dx, start) is not null
             ? Combat.SpellSource(player.Inventory, 0)
             : null;

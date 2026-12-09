@@ -669,22 +669,24 @@ public static class SpellEffects
 
     /// <summary>
     /// The damage <paramref name="attacker"/> deals × (1 + Σ physical|magic attack|spell damagebonus) × (1 + bonusdamagevsmobs
-    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json). A player's spells add its worn items'
+    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json); <paramref name="bonusDamageScaling"/>
+    /// false keeps only the mob modifier and world-boss factor for an effect node with ignorebonusdamagescaling. A player's spells add its worn items'
     /// physical|magic spelldamagebonus to the sum (<see cref="Combat.Worn"/>, Combat:GearDamageBonus; stageM pvp-damage NOTES §3: T4 cloth
     /// set 2's 0.45 with two passives' 0.095 gives the captured FIRESTAFFBOLT2 109, not 77). Its auto-attacks do not (the captured
     /// fire-staff autos need about a third of the robe's attackdamagebonus; that share is open, NOTES §6 Q2). A bot's spells add it only
     /// with Bots:Gear:DamageBonus (true; the pve preset false, so cloth and leather bots do not hit harder than before).
     /// </summary>
-    public static double DealtFactor(IUnit attacker, bool spell, EffectType type, bool vsPlayer, long now)
+    public static double DealtFactor(IUnit attacker, bool spell, EffectType type, bool vsPlayer, long now, bool bonusDamageScaling = true)
     {
         var e = attacker.Effects;
         var boss = attacker is Mob { DamageFactor: var f } ? f : 1;
+        var mob = attacker is Mob ? MobModifier(attacker, "mobdamagemodifier", now) : 1;
+        if (!bonusDamageScaling) return Math.Max(0, mob) * boss;
         var name = $"{(type == EffectType.Magic ? "magic" : "physical")}{(spell ? "spell" : "attack")}damagebonus";
         var worn = spell && attacker is Player { World.Config.GearDamageBonus: true } p && (p.Bot is null || (p.IsCompanion ? p.World.Config.Companions.GearDamageBonus : p.World.Config.Bots.GearDamageBonus))
             ? Combat.Worn(p, name) : 0;
         if (e.Idle) return Math.Max(0, 1 + worn) * boss;
         var bonus = worn + e.Sum(name, now);
-        var mob = attacker is Mob ? MobModifier(attacker, "mobdamagemodifier", now) : 1;
         return Math.Max(0, 1 + bonus) * Math.Max(0, 1 + e.Sum(vsPlayer ? "bonusdamagevsplayers" : "bonusdamagevsmobs", now)) * mob * boss;
     }
 

@@ -38,6 +38,12 @@ public sealed class PlayerCombat
     /// <summary>The channel under way after a cast (stageD effects SPEC §7 step 9, <see cref="Systems.SpellCasts.EndChannel"/>); null when none.</summary>
     public Systems.SpellCasts.ChannelState? Channel { get; internal set; }
 
+    /// <summary>
+    /// The server-maintained Journey Back block from a recent player trade, marketplace fetch or storage withdrawal. It is not a
+    /// timer: a city or hideout arrival clears it, as the client's TownPortalState values 2-4 describe.
+    /// </summary>
+    public Systems.TownPortals.BlockState TownPortalBlock { get; internal set; }
+
     /// <summary>The toggles on, by CharacterSpellSlot (<see cref="Systems.SpellCasts.EndToggle"/>).</summary>
     public Dictionary<byte, Systems.SpellCasts.ToggleState> Toggles { get; } = [];
 

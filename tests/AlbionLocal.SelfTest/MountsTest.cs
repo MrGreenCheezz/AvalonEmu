@@ -36,6 +36,7 @@ public static class MountsTest
         ("mounts: a selected skin is sent as ChangeMountSkin after the first Mounted, on a mounted rejoin, and to a new observer", MountSkinRestored),
         ("mounts: a dismounted mount object sends the mount and mount-skin item indices in NewMountObject", MountSkinAfterDismount),
         ("mounts: moving continuously grants the gallop buff after its move time and standing removes it; mounted Journey Back accepts fixed slot 23 without dismounting", SpeedAndJourneyBack),
+        ("town portal: 15 s damage-cancelling channel; server blocks silver, load, Outlaw and the owned client states", TownPortalRules),
         ("mounts: damage removes ordinary gallop and resets its timer, while the fire drake keeps its damage-proof gallop", GallopDamageRules),
     ];
 
@@ -290,6 +291,9 @@ public static class MountsTest
         Ride(session, me);
         arena.Run(3.1);
         var speed = me.Mount.Speed?.Spell ?? throw new InvalidOperationException("the mounted buff has no speed spell");
+        var available = Since(peer, 0).LastOrDefault(e => e.Code == EventCodes.TownPortalUpdateState);
+        Check(available.P is { } state && L(state, 0) == me.Id && Convert.ToByte(state[1]) == 1,
+              "the completed mount publishes TownPortalUpdateState {0 me, 1 Available} so the client offers Journey Back");
         var mark = peer.Events.Count;
 
         // Real clients send many short Move samples. Wait past each sample's arrival before ticking so a
@@ -323,11 +327,89 @@ public static class MountsTest
               "standing for its stand time removes the gallop buff");
 
         lock (world.Sync) me.Character.LastCity = "0204";
+        me.Character.Silver = Math.Max(me.Character.Silver, TownPortals.Cost(me));
         var townPortal = Id("TOWN_PORTAL_SHORT");
         mark = peer.Responses.Count;
         Send(session, new CastStartRequest { wf = world.GameNow, dx = 23, d0 = townPortal, d1 = me.Id, d4 = 1 });
         Check(peer.Responses.Count == mark && me.IsMounted && me.Combat.Channel is { Parent.Name: "TOWN_PORTAL_SHORT" },
               "mounted Journey Back slot 23 starts its channel and keeps the rider mounted");
+    }
+
+    private static void TownPortalRules()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = Join(arena, "PortalRules");
+        Ride(session, me);
+        arena.Run(3.1);
+        var portal = Id("TOWN_PORTAL_SHORT");
+        var channel = world.Spells!.Template(portal + 1)!.Channel!;
+        Check(channel is { Seconds: 15, DamageCancels: true, InterruptPreventsEnd: true },
+              "Journey Back channels for 15 s and an interruption prevents its teleport end effect");
+        void Cast() => Send(session, new CastStartRequest { wf = world.GameNow, dx = 23, d0 = portal, d1 = me.Id, d4 = 1 });
+        int CastRefused = 960;
+
+        me.Character.Silver = TownPortals.Cost(me);
+        var paidBefore = me.Character.Silver;
+        var price = TownPortals.Cost(me);
+        Check(TownPortals.Charge(me) && paidBefore - me.Character.Silver == price,
+              $"a completed Journey Back charge deducts exactly {price / 10000.0:0.####} silver");
+        me.Character.Silver = paidBefore;
+        var mark = peer.Events.Count;
+        TownPortals.Block(me, TownPortals.BlockState.PlayerToPlayerTrade, "test");
+        Cast();
+        Check(peer.Responses[^1].ReturnCode == CastRefused
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TownPortalUpdateState
+                  && Convert.ToByte(e.P[1]) == (byte)TownPortals.BlockState.PlayerToPlayerTrade),
+              $"a player trade marks TownPortalState 3 and the server refuses a forged CastStart (state {me.Combat.TownPortalBlock}, "
+              + $"responses {string.Join(",", peer.Responses.Select(r => r.ReturnCode))}, events {Show(Since(peer, mark))})");
+
+        TownPortals.Clear(me);
+        me.Character.Silver = 0;
+        var responses = peer.Responses.Count;
+        Cast();
+        Check(peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == CastRefused,
+              "insufficient silver refuses Journey Back before the channel");
+
+        me.Character.Silver = TownPortals.Cost(me);
+        var wood = world.Items.Find("T8_WOOD")!;
+        var burden = new Item(world.ObjectIds.Next(), wood, 10_000, 1, 0, [], []);
+        var slot = me.Inventory.Bag.FreeSlot();
+        me.Inventory.Bag.Put(slot, burden);
+        responses = peer.Responses.Count;
+        Cast();
+        Check(Passives.LoadPercent(me) > 100 && peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == CastRefused,
+              $"load above 100% refuses Journey Back ({Passives.LoadPercent(me):0.#}%)");
+        me.Inventory.Bag.Take(slot);
+
+        mark = peer.Events.Count;
+        Cast();
+        Check(me.Combat.Channel is { Parent.Name: "TOWN_PORTAL_SHORT" },
+              "with the restrictions clear, slot 23 starts the mounted Journey Back channel");
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        Combat.DamagePlayer(mob, me, 1, EffectType.Physical, HitOrigin.MeleeAutoAttack, -1, world.GameNow);
+        Check(me.Combat.Channel is null && Since(peer, mark).Any(e => e.Code == EventCodes.ChannelingEnded
+                  && Convert.ToByte(e.P[1]) == 2),
+              "damage interrupts the 15 s channel and sends ChannelingEnded kind 2");
+
+        Pvp.Implicate(me, world.GameNow);
+        responses = peer.Responses.Count;
+        Cast();
+        Check(me.PvpState.Implicated(world.GameNow) && peer.Responses.Count == responses + 1
+              && peer.Responses[^1].ReturnCode == CastRefused,
+              "OUTLAW implication refuses the next Journey Back");
+
+        using var city = new Arena();
+        var (citySession, cityPeer, cityPlayer) = Join(city, "PortalCity", cluster: "0000", at: new Vector2(180, 56));
+        Ride(citySession, cityPlayer);
+        city.Run(3.1);
+        TownPortals.Block(cityPlayer, TownPortals.BlockState.ItemFetchedFromMarketplace, "test");
+        var cityMark = cityPeer.Events.Count;
+        TownPortals.Joined(cityPlayer);
+        Check(cityPlayer.Combat.TownPortalBlock == TownPortals.BlockState.None
+              && Since(cityPeer, cityMark).Any(e => e.Code == EventCodes.TownPortalUpdateState
+                  && Convert.ToByte(e.P[1]) == 1),
+              "entering a PLAYERCITY_* cluster clears the trade/market/container block and republishes Available");
     }
 
     private static void GallopDamageRules()

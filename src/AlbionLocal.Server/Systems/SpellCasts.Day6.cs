@@ -163,7 +163,14 @@ public static partial class SpellCasts
         {
             var cluster = Death.RespawnCluster(p.World, p.Character);
             if (Death.RespawnPoint(p.World, cluster, p.Character.Name) is { } point)
+            {
+                if (!TownPortals.Charge(p))
+                {
+                    p.Session.Send(new SystemMessageEvent { d0p = "Journey Back unavailable: not enough silver", d0q = 1 });
+                    return;
+                }
                 p.Session.Teleport(new Arrival(point.Cluster, point.At, p.Facing), $"spell:{spell.Name}");
+            }
             return;
         }
         Combat.LogOnce("smartqueue", "JOIN_SMART_CLUSTER_QUEUE: this server has no cross-cluster matchmaking queue; the cast succeeds without a queue");

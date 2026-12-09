@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup Condition="'$(AvalonServerAssemblyName)' != ''">
+    <AssemblyName>$(AvalonServerAssemblyName)</AssemblyName>
+  </PropertyGroup>
+</Project>

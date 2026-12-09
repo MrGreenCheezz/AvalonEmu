@@ -401,12 +401,11 @@ public static partial class SpellCasts
     /// else the unit nearest the caster within maxdistance that does), then every interval on the next, the matching unit nearest the last
     /// within maxdistance (not the last one; with onlyuniquetargets none hit before), maxcount times in all while one is found. chaintarget
     /// is a class (<see cref="SpellTargets.Effect"/>; absent = enemy; stageJ pvp-spells SPEC §2.6): enemy and all hop over the mobs, friendall
-    /// (CELESTIAL_SPHERE) over the caster and its Friends; the chained spell's own class narrows by kind. Server-side only: TODO
-    /// NewChainSpell (115) / UpdateChainSpell (116), the client's beam, are not captured, so the hops show as their spell's CastHit and
-    /// damage or heal alone. <paramref name="allowed"/>: whether the parent spell reaches the first target (its spellimmunity, as
+    /// (CELESTIAL_SPHERE) over the caster and its Friends; the chained spell's own class narrows by kind. NewChainSpell (115) creates
+    /// the visual chain and UpdateChainSpell (116) adds each later target before its hit. <paramref name="allowed"/>: whether the parent spell reaches the first target (its spellimmunity, as
     /// <see cref="Blocked"/>); the hops after it check only their own spell.
     /// </summary>
-    private static void Chain(SpellContext c, XElement node, Func<IUnit, bool> allowed)
+    private static void Chain(SpellContext c, XElement node, int index, Func<IUnit, bool> allowed)
     {
         if (Sub(c, node) is not { } spell) return;
         var cls = SpellTargets.Parse((string?)node.Attribute("chaintarget"));
@@ -419,11 +418,25 @@ public static partial class SpellCasts
         var first = Fits(c.Unit, c.Ticks) ? c.Unit : Nearest(c, SpellMovement.PositionOf(c.Caster, c.Ticks), reach, null, [], Fits);
         if (first is null || !allowed(first)) return;
         var hit = new HashSet<long>();
+        var chainId = c.Caster.World.ObjectIds.Next();
+        var origin = SpellMovement.PositionOf(c.Caster, c.Ticks);
+        c.Caster.SendAround(new NewChainSpellEvent
+        {
+            cvp = chainId,
+            cvq = origin,
+            cvr = spell.Id,
+            cvs = (byte)index,
+            cvt = 0,
+            cvu = c.Caster.Id,
+            cvv = c.Ticks,
+            cvw = [first.Id],
+        });
         void Hop(int k, IUnit target, long ticks)
         {
             if (c.Caster.Map != c.Map || c.Caster.Combat.Down is not null || target.Map != c.Map || !Fits(target, ticks)) return;
             hit.Add(target.Id);
             var at = SpellMovement.PositionOf(target, ticks);
+            if (k > 0) c.Caster.SendAround(new UpdateChainSpellEvent { d2m = chainId, d2n = target.Id });
             Execute(c with { Target = target == c.Caster ? null : target, Point = at, Ticks = ticks, Depth = c.Depth + 1 }, spell);
             if (k + 1 >= max || Nearest(c, at, reach, target, unique ? hit : [], Fits) is not { } next) return;
             var later = ticks + Seconds(interval);

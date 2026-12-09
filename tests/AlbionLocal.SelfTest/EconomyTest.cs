@@ -928,7 +928,9 @@ public static class EconomyTest
         mark = peer2.Events.Count;
         Move(again, vault2, 5, me2.Inventory.Bag, 3);
         Check(vault2.Count == 0 && me2.Inventory.Bag[3] is { Count: 10 } withdrawn && withdrawn.Template.Name == "T4_ORE"
-              && Since(peer2, mark) is [{ Code: EventCodes.InventoryPutItem } put] && L(put.P, 1) == 3, "withdraw: vault slot 5 → inventory slot 3 (InventoryPutItem)");
+              && Since(peer2, mark) is [{ Code: EventCodes.InventoryPutItem } put, { Code: EventCodes.TownPortalUpdateState } state]
+              && L(put.P, 1) == 3 && Convert.ToByte(state.P[1]) == (byte)TownPortals.BlockState.MovedItemsBetweenContainers,
+              "withdraw: vault slot 5 → inventory slot 3, then TownPortalState 2 blocks Journey Back");
 
         var stack = me2.Inventory.Bag[3]!;
         // Shift+click: InventoryMoveGivenItems 4 of the 10 into the vault (a new object there), then those 4 back onto the stack.

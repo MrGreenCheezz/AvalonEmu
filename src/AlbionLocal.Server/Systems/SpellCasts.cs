@@ -1056,7 +1056,7 @@ public static partial class SpellCasts
                         SpellAreas.RemoveAffecting(c.Caster, UnitOf(c, target), node);
                     break;
                 case "chainspell": // the first target as the other per-unit tags: a spellimmunity for this spell skips it
-                    Chain(c, node, unit => !Blocked(plan, c, spell, unit));
+                    Chain(c, node, i, unit => !Blocked(plan, c, spell, unit));
                     break;
                 case "applyrandomspell":
                     foreach (var target in Targets(c, node))
@@ -1319,17 +1319,21 @@ public static partial class SpellCasts
             return;
         }
         var type = (string?)node.Attribute("effecttype") == "magic" ? EffectType.Magic : EffectType.Physical;
+        var ignoreArmor = SpellTemplate.Bool(node, "ignorearmor");
+        var bonusDamageScaling = !SpellTemplate.Bool(node, "ignorebonusdamagescaling");
         if (target is Player q && q != c.Caster)
         {
             // A Hostile player or bot (the node's class chose it; stageJ pvp-spells SPEC §2.5, phase 2): through Pvp.Damage, which checks the
             // PvP rules again at the hit, × bonusdamagevsplayers, its armour or magic resistance and bonusdefensevsplayers.
-            var dealt = Relative(Combat.SpellChange(change, c.AbilityPower) * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: true, c.Ticks),
+            var dealt = Relative(Combat.SpellChange(change, c.AbilityPower)
+                * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: true, c.Ticks, bonusDamageScaling),
                 q.Health.At(c.Ticks), q.Health.Max);
             var cast = firstHit ? Combat.CastHit(q.Id, c.Caster.Id, spell.Id, c.CounterOf(spell)) : null;
             var lands = Pvp.Refusal(c.Caster, q, c.Ticks) is null;
             var pvpModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
             var area = origin == HitOrigin.Area || c.FromArea;
-            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * Combat.ResistanceOf(q, type), heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage) { if (cast is not null) q.SendAround(cast); return; } // the CastHit still goes out: the client shows the hit, no damage
+            var resistance = ignoreArmor ? 1 : Combat.ResistanceOf(q, type);
+            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * resistance, heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage) { if (cast is not null) q.SendAround(cast); return; } // the CastHit still goes out: the client shows the hit, no damage
             var pvpLate = pvpModules.WantsDamageLate(spell);
             var pvpBefore = pvpLate ? Modules.ModuleHost.HealthOf(q, c.Caster.World.GameNow) : 0;
             Pvp.Damage(c.Caster, q, pvpDamage, type, origin, spell.Id, c.Ticks, cast,
@@ -1338,14 +1342,35 @@ public static partial class SpellCasts
             if (lands && SpellTemplate.Bool(node, "interruptscasting")) InterruptPlayer(q, c.Ticks, "interruptscasting"); // after the hit, as on a mob
             return;
         }
-        // Damage on the caster itself: not modelled.
+        if ((target ?? c.Caster) is Player self && self == c.Caster)
+        {
+            var amount = Relative(Combat.SpellChange(change, c.AbilityPower)
+                * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks, bonusDamageScaling),
+                self.Health.At(c.Ticks), self.Health.Max);
+            if (!ignoreArmor) amount *= Combat.ResistanceOf(self, type);
+            var cast = firstHit ? Combat.CastHit(self.Id, self.Id, spell.Id, c.CounterOf(spell)) : null;
+            var modules = c.Caster.World.Modules;
+            var area = origin == HitOrigin.Area || c.FromArea;
+            if (modules.DamageEarly(c.Caster, spell, self, -amount, heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } selfDamage)
+            {
+                if (cast is not null) self.SendAround(cast);
+                return;
+            }
+            var late = modules.WantsDamageLate(spell);
+            var before = late ? Modules.ModuleHost.HealthOf(self, c.Caster.World.GameNow) : 0;
+            Combat.DamageSelf(self, selfDamage, type, origin, spell.Id, c.Ticks, cast);
+            if (late) modules.DamageLate(c.Caster, spell, self, before, heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic);
+            return;
+        }
         if (target is not Mob mob) return;
-        var value = Relative(Combat.SpellChange(change, c.AbilityPower) * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks),
+        var value = Relative(Combat.SpellChange(change, c.AbilityPower)
+            * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks, bonusDamageScaling),
             mob.Health.At(c.Ticks), mob.Health.Max);
         var hit = firstHit ? Combat.CastHit(mob.Id, c.Caster.Id, spell.Id, c.CounterOf(spell)) : null;
         var mobModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
         var inArea = origin == HitOrigin.Area || c.FromArea;
-        if (mobModules.DamageEarly(c.Caster, spell, mob, -value * Combat.ResistanceOf(mob, type), heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic) is not { } mobDamage)
+        var mobResistance = ignoreArmor ? 1 : Combat.ResistanceOf(mob, type);
+        if (mobModules.DamageEarly(c.Caster, spell, mob, -value * mobResistance, heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic) is not { } mobDamage)
         {
             if (hit is not null) mob.Map?.SendToObservers(mob, hit); // the CastHit still goes out: the client shows the hit, no damage
             return;

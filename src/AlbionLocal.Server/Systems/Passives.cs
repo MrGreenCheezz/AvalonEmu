@@ -45,6 +45,9 @@ public sealed class PassiveSet
     /// <summary>pulsingspellpassive: the GameTimeStamp of its next pulse and how many are left (−1 = count 0, endless).</summary>
     internal Dictionary<XElement, (long Next, int Left)> Pulses { get; } = [];
 
+    /// <summary>healonhit / healonhitpassive updateinterval windows: start, end and the amount already healed or gained.</summary>
+    internal Dictionary<XElement, (long Start, long End, double Total)> HealWindows { get; } = [];
+
     /// <summary>The spells its pulses applied (PASSIVE_BAG_FAME_T4_EFFECT, bindtoitem): they come off with the item.</summary>
     internal HashSet<short> Applied { get; } = [];
 }
@@ -61,7 +64,7 @@ public sealed class PassiveSet
 /// <item><b>pulsingspellpassive</b> spell count interval initialinterval: the spell on the owner every interval (count 0 = while worn;
 /// <see cref="Update"/>: PASSIVE_BAG_FAME_T4 a destiny board bonus stack every 30 s).</item>
 /// <item><b>healonhitpassive</b> damagetype percentage chance attribute (and the timed healonhit of the list): a share of the damage
-/// dealt comes back as a heal (<see cref="OnHit"/>, HealthUpdate origin 4); updateinterval / maxhealpercentageperinterval are not modelled.</item>
+/// dealt comes back as a heal (<see cref="OnHit"/>, HealthUpdate origin 4); updateinterval / maxhealpercentageperinterval cap each window.</item>
 /// <item><b>weightbonus</b> item value: that item weighs (1 − value) of its weight in the bag (<see cref="Load"/>). The client sums the
 /// weights itself (NOTES-protocol: no load event); the server needs the load only for IfOwnLoadPercent (dashes and blinks need
 /// &lt; 150 %), with the client's formula (<see cref="Load"/>, <see cref="MaxLoad"/>; stageJ carry-load SPEC).</item>
@@ -302,6 +305,18 @@ public static class Passives
             if (node.Attribute("chance") is not null && map.Random.NextDouble() >= SpellTemplate.Float(node, "chance", 1)) continue;
             var amount = damage * SpellTemplate.Float(node, "percentage") * factor;
             if (SpellTemplate.Bool(node, "usehealingmodifiers", true)) amount *= SpellEffects.HealFactor(p, ticks);
+            var interval = SpellTemplate.Float(node, "updateinterval");
+            var maxShare = SpellTemplate.Float(node, "maxhealpercentageperinterval");
+            if (interval > 0 && maxShare > 0)
+            {
+                var set = Of(p);
+                if (!set.HealWindows.TryGetValue(node, out var window) || ticks < window.Start || ticks >= window.End)
+                    window = (ticks, ticks + SpellCasts.Seconds(interval), 0);
+                var maximum = ((string?)node.Attribute("attribute") == "energy" ? p.Energy.Max : p.Health.Max) * maxShare;
+                amount = Math.Min(amount, Math.Max(0, maximum - window.Total));
+                if (amount <= 0) continue;
+                set.HealWindows[node] = (window.Start, window.End, window.Total + amount);
+            }
             if (amount <= 0) continue;
             if ((string?)node.Attribute("attribute") == "energy") SpellCasts.GainEnergy(p, amount, spell, ticks, HitOrigin.OnHitPassive);
             else Combat.HealPlayer(p, p, amount, HitOrigin.OnHitPassive, spell.Id, ticks);

@@ -270,7 +270,7 @@ public static class CastleTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 53, "schema version 53 (including Destiny Board tracking)");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 55, "schema version 55 (including Journey Back state)");
             }
         }
         finally { Directory.Delete(dir, true); }
