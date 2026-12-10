@@ -59,10 +59,20 @@ public static class Mounts
     {
         p.Mount.Ridden = item;
         var node = mounted.Effects.FirstOrDefault(e => e.Name.LocalName == "castspellaftermoving");
-        p.Mount.Speed = node is not null && Spell(p, (string?)node.Attribute("spell")) is { } speed
-            ? new MountSpeedBuff(speed, SpellTemplate.Float(node, "minmovespeed"), SpellCasts.Seconds(SpellTemplate.Float(node, "movetimetocast")),
-                SpellCasts.Seconds(SpellTemplate.Float(node, "cooldownafterdamage")), SpellCasts.Seconds(SpellTemplate.Float(node, "standtimetoendspell")))
-            : null;
+        if (node is not null && Spell(p, (string?)node.Attribute("spell")) is { } speed)
+        {
+            var speedNode = speed.Effects.FirstOrDefault(e =>
+                e.Name.LocalName == "buffovertime" && (string?)e.Attribute("type") == "movespeedbonus");
+            p.Mount.Speed = new MountSpeedBuff(speed,
+                SpellTemplate.Float(node, "minmovespeed"),
+                SpellCasts.Seconds(SpellTemplate.Float(node, "movetimetocast")),
+                SpellCasts.Seconds(SpellTemplate.Float(node, "cooldownafterdamage")),
+                SpellCasts.Seconds(SpellTemplate.Float(node, "standtimetoendspell")),
+                !string.Equals((string?)node.Attribute("damageresetstimetocast"), "false", StringComparison.OrdinalIgnoreCase),
+                string.Equals((string?)speedNode?.Attribute("damagebreakseffect"), "true", StringComparison.OrdinalIgnoreCase));
+        }
+        else
+            p.Mount.Speed = null;
     }
 
     /// <summary>
@@ -218,7 +228,8 @@ public static class Mounts
             if (chosen != gallop)
                 p.Mount.Speed = chosen is null ? null : Spell(p, chosen) is not { } faster ? p.Mount.Speed
                     : p.Mount.Speed is { } old ? old with { Spell = faster }
-                    : new MountSpeedBuff(faster, 5, SpellCasts.Seconds(4), SpellCasts.Seconds(4), SpellCasts.Seconds(2));
+                    : new MountSpeedBuff(faster, 5, SpellCasts.Seconds(4), SpellCasts.Seconds(4), SpellCasts.Seconds(2),
+                        DamageResetsMoveTime: true, DamageBreaks: true);
         }
     }
 
@@ -415,8 +426,11 @@ public static class Mounts
             ddn = p.Id, ch5 = ticks, ch6 = -damage, ch7 = left, ch8 = (byte)type, cia = attacker, cib = spell, Extra = new() { [5] = (byte)origin },
         });
         p.Mount.LastDamage = ticks;
-        if (p.Mount.MovingSince is not null) p.Mount.MovingSince = ticks; // damageresetstimetocast
-        if (p.Mount.SpeedBuff) EndSpeedBuff(p);
+        if (p.Mount.Speed is { } speed)
+        {
+            if (speed.DamageResetsMoveTime && p.Mount.MovingSince is not null) p.Mount.MovingSince = ticks;
+            if (speed.DamageBreaks && p.Mount.SpeedBuff) EndSpeedBuff(p);
+        }
         if (left <= 0) Died(p, ticks, hostile);
     }
 

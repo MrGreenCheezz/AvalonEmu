@@ -35,6 +35,7 @@ public static class MountsTest
         ("mounts: the speed emblems' zone spells: on Caerleon's SPELLZONE_CITY_SPEEDBUFF emblem a player gets its effect each second, 10 m away not", SpeedEmblems),
         ("mounts: a selected skin is sent as ChangeMountSkin after the first Mounted, on a mounted rejoin, and to a new observer", MountSkinRestored),
         ("mounts: a dismounted mount object sends the mount and mount-skin item indices in NewMountObject", MountSkinAfterDismount),
+        ("mounts: damage removes ordinary gallop and resets its timer, while the fire drake keeps its damage-proof gallop", GallopDamageRules),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -312,6 +313,49 @@ public static class MountsTest
               && skinItemIndex != skin.Number
               && !changed && !observed && mounted > objectAt,
             $"dismount: NewMountObject item 3040 skin item {skinItemIndex} (selection {skin.Number}); ChangeMountSkin is not used while unmounted (got {Show(mine)} / {Show(seen)})");
+    }
+
+    private static void GallopDamageRules()
+    {
+        static void Move(Player p)
+        {
+            var from = p.PositionAt(DateTime.UtcNow);
+            p.Movement = new MovementState(from, from + new Vector2(100, 0), 6, DateTime.UtcNow);
+        }
+
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (session, _, me) = Join(arena, "OrdinaryGallop", mount: "T6_MOUNT_GIANTSTAG_MOOSE");
+            Ride(session, me);
+            arena.Run(3.1);
+            Move(me);
+            arena.Run(2.1);
+            var speed = me.Mount.Speed ?? throw new InvalidOperationException("the moose has no gallop trigger");
+            Check(speed is { DamageResetsMoveTime: true, DamageBreaks: true }
+                  && me.Effects.Find(speed.Spell.Id, me.Id) is not null,
+                  "ordinary mounts read damage reset/break from client data and acquire gallop");
+            Mounts.Damage(me, 1, 1, EffectType.Physical, HitOrigin.Area, -1, world.GameNow);
+            Check(me.IsMounted && me.Effects.Find(speed.Spell.Id, me.Id) is null,
+                  "damage removes ordinary gallop and resets its move timer");
+        }
+
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (session, _, me) = Join(arena, "FireDrakeGallop", mount: "T8_MOUNT_DRAKE_FIRE");
+            Ride(session, me);
+            arena.Run(3.1);
+            Move(me);
+            arena.Run(2.6);
+            var speed = me.Mount.Speed ?? throw new InvalidOperationException("the fire drake has no gallop trigger");
+            Check(speed is { DamageResetsMoveTime: false, DamageBreaks: false }
+                  && me.Effects.Find(speed.Spell.Id, me.Id) is not null,
+                  "the fire drake reads damageresetstimetocast false and acquires gallop");
+            Mounts.Damage(me, 1, 1, EffectType.Physical, HitOrigin.Area, -1, world.GameNow);
+            Check(me.IsMounted && me.Effects.Find(speed.Spell.Id, me.Id) is not null,
+                  "damage neither removes nor resets the fire drake's gallop");
+        }
     }
 
     private static void CancelsAndRefusals()
