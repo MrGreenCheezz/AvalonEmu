@@ -22,6 +22,7 @@ public static class EffectsBatch3Test
     public static IEnumerable<(string, Action)> All =>
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
+        ("equipment follow-ups: KNUCKLE_COUNTER stores its attacker, ends the channel, and unlocks the W2 dash", KnuckleCounter),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -54,6 +55,51 @@ public static class EffectsBatch3Test
         Check(check is { Why: CastRefusal.None, Cast.Aim: var aim } && Vector2.Distance(aim, home) < 0.1f && Vector2.Distance(me.PositionAt(DateTime.UtcNow), home) < 0.5f
               && me.Combat.Stored.Count == 0 && away > 4,
               $"AFTER_IMAGE_RETURN at the stored point: back home from {away:0.#} m ({Vector2.Distance(me.PositionAt(DateTime.UtcNow), home):0.##} m off), removestoredtargets ({me.Combat.Stored.Count} left)");
+    }
+
+    private static void KnuckleCounter()
+    {
+        using var arena = new Arena(config: new ServerConfig
+        {
+            JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None,
+        });
+        var world = arena.World;
+        var weapon = new InventoryItem("T8_2H_KNUCKLES_SET1")
+        {
+            Active = ["CREATE_OPENING", "KNUCKLE_COUNTER", "BLAZING_GEYSER"],
+        };
+        var (session, peer, me) = arena.Join("Counter", weapon);
+        var attacker = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(8, 0));
+        var mark = peer.Events.Count;
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 1, d0 = T("KNUCKLE_COUNTER").Id, d4 = 1 });
+        lock (world.Sync)
+            Combat.DamagePlayer(attacker, me, 20, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        var events = Since(peer, mark);
+        var storedUpdate = events.FirstOrDefault(e => e.Code == EventCodes.StoredTargetsUpdate).P;
+        StoredTarget? stored;
+        MultiSlot? multi;
+        bool channelEnded;
+        lock (world.Sync)
+        {
+            stored = me.Combat.Stored.LastOrDefault(s => s.Tag == "CNTR");
+            multi = me.Combat.Multi.GetValueOrDefault((byte)1);
+            channelEnded = me.Combat.Channel is null;
+        }
+        Check(storedUpdate is not null && Convert.ToInt64(storedUpdate[0]) == me.Id
+              && storedUpdate[1] is long[] ids && ids.Contains(attacker.Id)
+              && storedUpdate[3] is byte[] classes && classes.Contains((byte)SpellTargets.Cls.Enemy)
+              && storedUpdate[4] is byte[] kinds && kinds.Contains((byte)0)
+              && storedUpdate[5] is string[] tags && tags.Contains("CNTR")
+              && stored?.Unit == attacker && multi?.Spell == T("KNUCKLE_COUNTER_DASH") && channelEnded,
+              "KNUCKLE_COUNTER's hit stores the attacker, ends the channel and swaps W2 for the dash");
+
+        var from = me.PositionAt(DateTime.UtcNow);
+        var health = attacker.Health.At(world.GameNow);
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 1, d0 = T("KNUCKLE_COUNTER_DASH").Id, d4 = 2 });
+        arena.Run(0.5);
+        var damage = health - attacker.Health.At(world.GameNow);
+        Check(Vector2.Distance(from, me.PositionAt(DateTime.UtcNow)) > 5 && damage > 0 && !me.Combat.Multi.ContainsKey(1),
+              $"the stored-target dash reaches the marked attacker and lands KNUCKLE_COUNTER_HIT (damage {damage:0.#})");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
