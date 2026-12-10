@@ -496,6 +496,7 @@ public sealed partial class WorldSession
             {
                 Systems.Wallet.TrySpend(p, silver, $"placing {template.Name}");
                 foreach (var (item, count) in cost) TakeItems(p, item, count);
+                p.SaveItems();
                 world.Saves.SaveNow(p.Character); // the building's row went at once: so do the silver and the resources
                 var id = map.Objects.Values.OfType<PlayerBuilding>().FirstOrDefault(b => b.Building.Id == built.Id)?.Id ?? 0;
                 Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
@@ -520,6 +521,7 @@ public sealed partial class WorldSession
         {
             Systems.Wallet.TrySpend(p, silver, $"placing {template.Name}");
             foreach (var (item, count) in cost) TakeItems(p, item, count);
+            p.SaveItems();
             world.Saves.SaveNow(p.Character);
             Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
                 $"'{p.Character.Name}' built {template.Name} on plot {plot.Guid} at ({centre.X:0.#}, {centre.Y:0.#}) for {silver / Game.Pricing.A7m} silver and {string.Join(", ", cost.Select(c => $"{c.Count} x {c.Item.Name}"))}"));
