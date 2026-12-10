@@ -22,6 +22,7 @@ public static class EffectsBatch3Test
     public static IEnumerable<(string, Action)> All =>
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
+        ("effects batch 3: ARMORCHAIN pulls the enemy carrying its dummy to enddistance 2 two seconds after the hit", ArmorChainPull),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -54,6 +55,26 @@ public static class EffectsBatch3Test
         Check(check is { Why: CastRefusal.None, Cast.Aim: var aim } && Vector2.Distance(aim, home) < 0.1f && Vector2.Distance(me.PositionAt(DateTime.UtcNow), home) < 0.5f
               && me.Combat.Stored.Count == 0 && away > 4,
               $"AFTER_IMAGE_RETURN at the stored point: back home from {away:0.#} m ({Vector2.Distance(me.PositionAt(DateTime.UtcNow), home):0.##} m off), removestoredtargets ({me.Combat.Stored.Count} left)");
+    }
+
+    private static void ArmorChainPull()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, peer, me) = arena.Join("Chain", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(8, 0));
+        var chain = T("ARMORCHAIN");
+        var at = me.PositionAt(DateTime.UtcNow);
+        var mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, chain, 1, 100, ghoul, ghoul.Position, world.GameNow), chain);
+        Check(ghoul.Effects.Find(chain.Id, me.Id) is not null && Vector2.Distance(ghoul.Position, at) > 7,
+              "ARMORCHAIN's dummy is active on the enemy before its pulsing effect");
+        arena.Run(2.65);
+        Check(Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)) <= 2.2f
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ForcedMovement && L(e.P, 0) == ghoul.Id),
+              $"ARMORCHAIN_EFFECT pulls the tagged enemy to 2 m after 2 s ({Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)):0.##} m)");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
