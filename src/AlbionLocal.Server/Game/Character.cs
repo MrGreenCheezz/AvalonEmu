@@ -13,6 +13,9 @@ public sealed class Character
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
 
+    /// <summary>The character's editable personal message (UpdateCharacterStatement 290, CharacterStats key 5).</summary>
+    public string Statement { get; set; } = "";
+
     /// <summary>
     /// Stage I bots (analysis/work/stageI/bots/SPEC.md §1.2): a bot's character, never saved (<see cref="Persistence.SaveScheduler"/>
     /// drops every mark and save of it) and never in the repository; not a column, not cloned.
@@ -278,7 +281,7 @@ public sealed class Character
     /// <summary>A deep copy: what the repository hands out and what a save snapshot holds share nothing with the original.</summary>
     public Character Clone() => new()
     {
-        Id = Id, Name = Name, Account = Account, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
+        Id = Id, Name = Name, Statement = Statement, Account = Account, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
         Customization = [.. Customization], Clothes = [.. Clothes],
         Cluster = Cluster, PositionX = PositionX, PositionY = PositionY, Direction = Direction,
         PreviousCluster = PreviousCluster, LastLeftAt = LastLeftAt, LastCity = LastCity, PendingTransfer = PendingTransfer, DungeonReturn = DungeonReturn, Created = Created,

@@ -159,11 +159,22 @@ public sealed partial class Guilds
         world.Social.Updated(character);
     }
 
+    /// <summary>The visible guild portrait and the character body type (characters.xml: HUMAN_MALE = 0, HUMAN_FEMALE = 1).</summary>
+    private (int Avatar, int Ring, int Body) Portrait(Character? character)
+    {
+        if (character is null) return (0, 0, 0);
+        var catalog = world.Vanity.Catalog;
+        var avatar = character.Template >= 0 && character.Template < catalog.Avatars.Count ? character.Template : 0;
+        var ring = character.AvatarRing >= 0 && character.AvatarRing < catalog.Rings.Count ? character.AvatarRing : 0;
+        return (avatar, ring, character.Appearance);
+    }
+
     // ---- events (SPEC §2) ----
 
     /// <summary>
     /// GuildUpdate kind 0 (103, ap1; SPEC §2.2, §3.6): 0 id, 1-9 one entry per member, online members first (all nine present and of
-    /// one length: the client indexes them by key 1), 4 last seen (now for an online member), 5 roles, 6-8 zeros, 9 the flags
+    /// one length: the client indexes them by key 1), 4 last seen (now for an online member), 5 roles, 6-8 avatar, avatar ring and
+    /// character body, 9 the flags
     /// (PackedEnum byte[]), 10 kind 0 (a zero byte is left out, read as 0), 11/14 the accounts, 15 the name, 16/17 the alliance's text and Guid
     /// ("" and left out without one, <see cref="Alliances.PlateOf"/>),
     /// 18 the tutorial popup, 19 {} and 28/32/34/36 "" as official (never null), 20-26 the crest.
@@ -171,7 +182,11 @@ public sealed partial class Guilds
     public GuildUpdateEvent FullUpdate(Guild g, bool tutorial)
     {
         var now = world.GameNow;
-        var rows = g.Members.Select(m => (m, p: Online(m.Id))).OrderBy(x => x.p is null).ToList();
+        var rows = g.Members.Select(m =>
+        {
+            var p = Online(m.Id);
+            return (m, p, c: p?.Character ?? world.Characters.Find(m.Id));
+        }).OrderBy(x => x.p is null).ToList();
         var n = rows.Count;
         var logo = g.Logo;
         var alliance = world.Alliances.OfGuild(g.Id);
@@ -183,7 +198,9 @@ public sealed partial class Guilds
             cf4 = [.. rows.Select(x => x.p is not null)],                          // [3]
             cf5 = [.. rows.Select(x => x.p is not null ? now : x.m.LastSeen.Ticks)], // [4] GameTimeStamp[]
             cf6 = [.. rows.Select(x => (byte)x.m.Role)],                           // [5] GuildRole[]
-            cf7 = new int[n], cf8 = new int[n], cf9 = new int[n],                  // [6-8] (official [0,1,0] / [0,14,0] / [0,0,0]: unknown)
+            cf7 = [.. rows.Select(x => Portrait(x.c).Body)],                         // [6] the character body
+            cf8 = [.. rows.Select(x => Portrait(x.c).Avatar)],                       // [7] the avatar
+            cf9 = [.. rows.Select(x => Portrait(x.c).Ring)],                         // [8] the avatar ring
             cga = [.. rows.Select(x => x.p?.Flag ?? (byte)0)],                       // [9] FlaggingStatus[]
             cgc = g.SilverA7m, cgf = TaxOf(g),                                      // [11] [14]
             cgg = g.Name, cgh = world.Alliances.PlateOf(alliance), cgi = alliance?.Id ?? Guid.Empty, // [15] [16] [17]
@@ -217,14 +234,17 @@ public sealed partial class Guilds
         ces = [.. g.Members.Select(m => GuildRoles.HeldTag(m.Role) is >= 0 and var t ? new[] { (byte)t } : new byte[] { 0xFF })],
     };
 
-    /// <summary>GuildPlayerUpdated (104, ap0; SPEC §2.1) of <paramref name="m"/>: 0 Guid, 1 name, 2 online, 3 last seen (now when online), 4 role, 7 flag, 9 kind.</summary>
+    /// <summary>GuildPlayerUpdated (104, ap0; SPEC §2.1) of <paramref name="m"/>: 0 Guid, 1 name, 2 online, 3 last seen (now when online), 4 role, 5 avatar,
+    /// 6 avatar ring, 7 flag, 8 body, 9 kind.</summary>
     public GuildPlayerUpdatedEvent PlayerUpdate(GuildMember m, byte kind, bool? online = null)
     {
         var p = Online(m.Id);
         var on = online ?? p is not null;
+        var portrait = Portrait(p?.Character ?? world.Characters.Find(m.Id));
         return new GuildPlayerUpdatedEvent
         {
-            cfr = m.Id, cfs = m.Name, cft = on, cfu = on ? world.GameNow : m.LastSeen.Ticks, cfv = (byte)m.Role, cfy = on && p is not null ? p.Flag : (byte)0, cf0 = kind,
+            cfr = m.Id, cfs = m.Name, cft = on, cfu = on ? world.GameNow : m.LastSeen.Ticks, cfv = (byte)m.Role,
+            cfw = portrait.Avatar, cfx = portrait.Ring, cfy = on && p is not null ? p.Flag : (byte)0, cfz = portrait.Body, cf0 = kind,
         };
     }
 

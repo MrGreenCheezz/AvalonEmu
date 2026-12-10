@@ -14,7 +14,7 @@ namespace AlbionLocal.Server.Systems;
 /// names, the killer's fame, both sides' item power and the details JSON of the client's Albion.Common.GameData.KillHistoryDetails (both
 /// loadouts, guilds, avatars, the cluster).
 /// <list type="bullet">
-/// <item>GetCharacterStats (145 {0 a name, 1 RankingEntityTypes}) for a player: the rc-0 answer and the four lists the client's ctw keeps per
+/// <item>GetCharacterStats (145 {0 a name, 1 RankingEntityTypes}) for a player: the rc-0 answer, CharacterStats (142), and the four lists the client's ctw keeps per
 /// name (ctw.aho 0x1809b98f0): CharacterStatsKillHistory (143), DeathHistory (144), KnockDownHistory (145), KnockedDownHistory (146), each
 /// {0 the asker's object, 1 the name, 2 the other side's names, (3 the fame, 143/144 only), the kill Guids as bytes, the other side's item
 /// power [assume], the GameTimeStamps}, the newest first, at most <see cref="MaxRows"/> each [assume].</item>
@@ -126,13 +126,65 @@ public sealed class KillHistory(World world)
     public IEnumerable<AlbionEvent> StatsEvents(Player asker, string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) yield break;
-        var character = world.Characters.Find(name);
+        var online = world.Maps.Maps.SelectMany(m => m.Players.Values)
+            .FirstOrDefault(p => p.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var character = online?.Character ?? world.Characters.Find(name);
         if (character is null) yield break;
         var id = character.Id;
         var kills = Of(id, true, false);
         var deaths = Of(id, false, false);
         var downs = Of(id, true, true);
         var downed = Of(id, false, true);
+        var guild = world.Guilds.Of(id);
+        var member = guild?.Find(id);
+        var memberLog = guild?.Progress.Logs.GetValueOrDefault(id);
+        long MemberStat(int stat) => memberLog is not null && stat >= 0 && stat < memberLog.All.Length ? memberLog.All[stat] : 0;
+        var pvpFame = MemberStat(AlbionLocal.Server.Game.GuildMemberLog.PvpFame);
+        if (pvpFame == 0) pvpFame = kills.Sum(r => r.Fame);
+        var gatheringFame = MemberStat(AlbionLocal.Server.Game.GuildMemberLog.GatheringFame);
+        var craftingFame = MemberStat(AlbionLocal.Server.Game.GuildMemberLog.CraftingFame);
+        var pveFame = MemberStat(AlbionLocal.Server.Game.GuildMemberLog.PveFame);
+        if (pveFame == 0)
+            pveFame = Math.Max(0, character.Fame - pvpFame - gatheringFame - craftingFame);
+        var avatar = world.Vanity.Catalog.Avatars.ElementAtOrDefault(character.Template)?.Name ?? "";
+
+        yield return new CharacterStatsEvent
+        {
+            ddn = asker.Id,
+            dnz = character.Name,
+            dn0 = avatar,
+            dn1 = (byte)(member?.Role ?? Game.GuildRole.None),
+            dn2 = guild?.Name ?? "",
+            dn3 = character.Statement,
+            dn4 = character.Silver,
+            dn5 = character.Fame,
+            dn6 = (float)character.Reputation,
+            dn7 = new Dictionary<int, long>
+            {
+                [0] = character.MistStanding,
+                [1] = character.SmugglerStanding,
+                [2] = 0,
+                [3] = 0,
+            },
+            dn8 = kills.Count,
+            dn9 = pvpFame,
+            dob = pveFame,
+            doc = gatheringFame,
+            doe = craftingFame,
+            // ctw.z(axo) copies these into the model read by CharacterStatsGui.UpdateStats:
+            // the avatar index, the faction used to choose its colour, and the body type used to compose the portrait.
+            don = character.Template,
+            dop = character.Faction,
+            doq = character.Appearance,
+            // Zero is a valid avatar/ring/faction selection. The generic serializer omits zeroes,
+            // so send these three explicitly to replace any stale value in the own-character window.
+            Extra = new()
+            {
+                [25] = character.Template,
+                [27] = character.Faction,
+                [28] = character.Appearance,
+            },
+        };
         yield return new CharacterStatsKillHistoryEvent
         {
             ddn = asker.Id, dpv = character.Name, dpw = [.. kills.Select(r => r.VictimName)], dpx = [.. kills.Select(r => r.Fame)],

@@ -1,7 +1,7 @@
 namespace AlbionLocal.Server.Persistence;
 
 /// <summary>What the friends list, the friend requests and the mute lists of one character name of another (stageJ chat SPEC §2.7).</summary>
-public sealed record SocialProfile(string Name, int Template, byte Faction, long LastLeftAt);
+public sealed record SocialProfile(string Name, string Statement, int Avatar, int AvatarRing, byte Appearance, byte Faction, long LastLeftAt);
 
 /// <summary>Every row of the social tables, with a profile of each character they name (names from the character table).</summary>
 public sealed record SocialData(

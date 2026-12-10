@@ -22,6 +22,7 @@ public static class SocialTest
         ("social: a login's first Join sends 403, 294 (true), 294, 295 after JoinFinished, every array present; a cluster change's arrival none", LoginLists),
         ("social: a cluster change that never arrives: 297 {false} after Parties.OfflineGrace, whisper 7720; a late arrival 297 {true}", LostTransfer),
         ("social: mute 403 mode 1, again 3/5, self 3/4, unknown 3/2; muted lines and whispers not delivered; saved over a restart; unmute mode 2", Mutes),
+        ("social: UpdateCharacterStatement saves the personal message, refreshes FriendUpdated and CharacterStats, and survives a restart", Statement),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -42,16 +43,28 @@ public static class SocialTest
         using var town = new ChatTown();
         var a = town.Login("Anna");
         var b = town.Login("Boris");
+        (a.P.Character.Template, a.P.Character.AvatarRing, a.P.Character.Appearance) = (4, 2, 1);
+        (b.P.Character.Template, b.P.Character.AvatarRing, b.P.Character.Appearance) = (5, 0, 1);
+        town.Characters.Save(a.P.Character.Clone());
+        town.Characters.Save(b.P.Character.Clone());
         var mb = b.GamePeer.Events.Count;
         var r = Send(a, new FriendInviteRequest { l0 = "boris" });
         Check(r is { ReturnCode: 0 } && G(r.Parameters[0]) == b.Id && (string)r.Parameters[1]! == "Boris" && r.Parameters[ReservedKeys.RequestId] is 5
-              && Of(b.GamePeer, EventCodes.FriendRequest, mb) is [var req] && G(req[0]) == a.Id && (string)req[1]! == "Anna",
-              "A invites B: RC 0 with B's entry, 293 {A} to B");
+              && Convert.ToInt16(r.Parameters.GetValueOrDefault((byte)2)) == 5 && Convert.ToInt16(r.Parameters.GetValueOrDefault((byte)3)) == 0
+              && Convert.ToByte(r.Parameters.GetValueOrDefault((byte)5)) == 1
+              && Of(b.GamePeer, EventCodes.FriendRequest, mb) is [var req] && G(req[0]) == a.Id && (string)req[1]! == "Anna"
+              && Convert.ToInt16(req.GetValueOrDefault((byte)3)) == 4 && Convert.ToInt16(req.GetValueOrDefault((byte)4)) == 2
+              && Convert.ToByte(req.GetValueOrDefault((byte)6)) == 1,
+              "A invites B: RC 0 with B's avatar 5 / ring 0 / body 1; 293 carries A's avatar 4 / ring 2 / body 1");
         var ma = a.GamePeer.Events.Count;
         var ans = Send(b, new FriendAnswerInvitationRequest { lx = a.Id, ly = true });
         Check(ans is { ReturnCode: 0 } && ans.Parameters[10] is true && G(ans.Parameters[0]) == a.Id
-              && Of(a.GamePeer, EventCodes.FriendRequestAnswered, ma) is [var done] && G(done[0]) == b.Id && done[10] is true && done[2] is true,
-              "B accepts: key 10 true with A's entry; A gets 296 {B, online, 10 true}");
+              && Convert.ToInt16(ans.Parameters.GetValueOrDefault((byte)3)) == 4 && Convert.ToInt16(ans.Parameters.GetValueOrDefault((byte)4)) == 2
+              && Convert.ToByte(ans.Parameters.GetValueOrDefault((byte)6)) == 1
+              && Of(a.GamePeer, EventCodes.FriendRequestAnswered, ma) is [var done] && G(done[0]) == b.Id && done[10] is true && done[2] is true
+              && Convert.ToInt16(done.GetValueOrDefault((byte)3)) == 5 && Convert.ToInt16(done.GetValueOrDefault((byte)4)) == 0
+              && Convert.ToByte(done.GetValueOrDefault((byte)6)) == 1,
+              "B accepts: A's avatar 4 / ring 2 / body 1; A gets 296 with B's avatar 5 / ring 0 / body 1");
 
         b.GamePeer.Disconnect();
         a.GamePeer.Disconnect();
@@ -60,6 +73,9 @@ public static class SocialTest
         var list = Of(a.GamePeer, EventCodes.FriendInfos, 0);
         Check(list is [var fa] && Gs(fa[0]) is [var f] && f == b.Id && (bool[])fa[2]! is [false] && (long[])fa[9]! is [> 0],
               "after a restart A's 295 holds B, offline, with its last seen");
+        var friendRow = list.Single();
+        Check((short[])friendRow[3]! is [5] && (short[])friendRow[4]! is [0] && (byte[])friendRow[6]! is [1],
+              "the offline 295 entry keeps B's avatar 5, ring 0 and body 1 instead of zeroed avatar fields");
         ma = a.GamePeer.Events.Count;
         b = town.Login(b.C);
         Check(Of(b.GamePeer, EventCodes.FriendInfos, 0) is [var fb] && Gs(fb[0]) is [var g] && g == a.Id && (bool[])fb[2]! is [true]
@@ -186,5 +202,33 @@ public static class SocialTest
         ma = a.ChatPeer.Events.Count;
         Line(b, area, "hello again");
         Check(Lines(a, ma) is [(_, "Boris", "hello again")], "B's lines reach A again");
+    }
+
+    private static void Statement()
+    {
+        using var town = new ChatTown();
+        var a = town.Login("Anna");
+        var b = town.Login("Boris");
+        Check(town.World.Social.Invite(a.P, "Boris").ReturnCode == 0 && town.World.Social.Answer(b.P, a.Id, true).arm,
+              "Anna and Boris are friends");
+        var (am, bm) = (a.GamePeer.Events.Count, b.GamePeer.Events.Count);
+        var text = "Keep calm and gather more ore.";
+        var response = Send(a, new UpdateCharacterStatementRequest { ahd = text }, null);
+        bool Updated(FakePeer peer, int mark) => Of(peer, EventCodes.FriendUpdated, mark) is [var e]
+            && e.GetValueOrDefault((byte)0) is byte[] id && new Guid(id) == a.Id
+            && (string?)e.GetValueOrDefault((byte)7) == text;
+        var stats = town.World.KillHistory.StatsEvents(a.P, a.C.Name).OfType<CharacterStatsEvent>().Single();
+        Check(response is { ReturnCode: 0 } && a.P.Character.Statement == text
+              && Updated(a.GamePeer, am) && Updated(b.GamePeer, bm) && stats.dn3 == text,
+              "UpdateCharacterStatement: RC 0, FriendUpdated to Anna and Boris with the message, CharacterStats key 5 has it");
+
+        a.GamePeer.Disconnect();
+        b.GamePeer.Disconnect();
+        town.Restart();
+        a = town.Login(a.C);
+        b = town.Login(b.C);
+        var friends = Of(b.GamePeer, EventCodes.FriendInfos, 0).Single();
+        Check((string[])friends[7]! is [var statement] && statement == text,
+              "after a restart Boris's FriendInfos key 7 still carries Anna's personal message");
     }
 }

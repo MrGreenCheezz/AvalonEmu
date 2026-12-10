@@ -16,15 +16,20 @@ public sealed partial class WorldSession
     // ---- the kill history (SPEC §1)
 
     /// <summary>
-    /// GetCharacterStats (145 {0 a name, 1 RankingEntityTypes}; no response class): the bare rc-0 answer as captured (it was an "ack" stub) and, for a
-    /// player (entity type 0), the four kill history lists (143-146). The stats event itself (142) is not made (SPEC Not done); a guild (type 1)
-    /// gets GuildStats officially, not made either.
+    /// GetCharacterStats (145 {0 a name, 1 RankingEntityTypes}; no response class): the bare rc-0 answer, and, for a
+    /// player (entity type 0), CharacterStats (142) plus the four kill history lists (143-146). A guild (type 1) gets
+    /// GuildStats officially, not made here.
     /// </summary>
     [Handles(OperationCodes.GetCharacterStats, Status = SessionStatus.InWorld)]
     private GenericResponse GetCharacterStats(GetCharacterStatsRequest req)
     {
         if (Player is { } player && req.mg == 0)
-            foreach (var e in world.KillHistory.StatsEvents(player, req.mf)) SendEvent(e);
+        {
+            // The own-character window uses an empty name for "me"; a named lookup is another character.
+            var name = string.IsNullOrWhiteSpace(req.mf) ? player.Character.Name : req.mf;
+            Log.Info(Name, $"GetCharacterStats '{name}', entity type {req.mg}");
+            foreach (var e in world.KillHistory.StatsEvents(player, name)) SendEvent(e);
+        }
         return new GenericResponse();
     }
 
