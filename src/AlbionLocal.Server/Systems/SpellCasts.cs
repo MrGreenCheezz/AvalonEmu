@@ -408,7 +408,10 @@ public static partial class SpellCasts
         Log.Debug("combat", string.Create(CultureInfo.InvariantCulture,
             $"'{p.Character.Name}' cast {spell} ({cast.EnergyCost} energy, AP {cast.AbilityPower:0.#}){(cast.Target is { } t ? $" on {t}" : "")}"));
         var context = new SpellContext(p, map, spell, cast.Counter, cast.AbilityPower, cast.Target, point, hit)
-            { CcAbilityPower = cast.CcAbilityPower, Item = consumable ? cast.Source?.Template : null, Toggle = toggle };
+        {
+            CcAbilityPower = cast.CcAbilityPower, Item = consumable ? cast.Source?.Template : null, Toggle = toggle,
+            CastEnd = cast.End,
+        };
         SpellEffects.Trigger(p, "CastFinished", cast.Target, cast.End, cast.Slot);
         SpellEffects.Break(world, p, "casting", cast.End);
         At(world, map, hit, () =>
@@ -696,6 +699,9 @@ public static partial class SpellCasts
 
         /// <summary>Where a knockback or fear pushes away from: an area's centre; null = the caster.</summary>
         public Vector2? Source { get; init; }
+
+        /// <summary>The cast end that placed a ground area's origin and direction; 0 for a context without a player cast.</summary>
+        public long CastEnd { get; init; }
 
         /// <summary>
         /// Applied by an area (stageD SPEC §4): the hit goes out as CastHits {2 [the effect, the spells it applies…]} after the list,

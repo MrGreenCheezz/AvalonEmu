@@ -50,6 +50,9 @@ public sealed class SpellArea(long id, ClusterObject spawn) : WorldObject(id, sp
 
     public required long End { get; init; }
 
+    /// <summary>The first tick the effect applies at, after its visual projectile's OnSpellHit timeoffset when the data has one.</summary>
+    public required long FirstHit { get; init; }
+
     /// <summary>Key 8: the root cast's counter.</summary>
     public required byte Counter { get; init; }
 
@@ -68,6 +71,9 @@ public sealed class SpellArea(long id, ClusterObject spawn) : WorldObject(id, sp
 
     /// <summary>Targets hit so far (maxeffectareatargets).</summary>
     internal int Hits { get; set; }
+
+    /// <summary>Whether the client auto-aims this skillshot at a target circle rather than at raw ground coordinates.</summary>
+    public required bool UsesTargetCircle { get; init; }
 
     /// <summary>Taken off its map (its end, deletewhenmaxtargetshit, its channel, its owner's knockdown).</summary>
     public bool Gone { get; internal set; }
@@ -98,7 +104,8 @@ public sealed class SpellArea(long id, ClusterObject spawn) : WorldObject(id, sp
 
 /// <summary>
 /// spelleffectarea (stageD effects SPEC §4, batch 1 part B): <see cref="Create"/> puts the area on the map in the cast's hit
-/// (NewSpellEffectArea right after CastSpell, to everyone who sees it, the caster included) and runs its first tick at once;
+/// (NewSpellEffectArea right after CastSpell, to everyone who sees it, the caster included) and runs its first tick at once, unless
+/// its effect has a delayed OnSpellHit VFX: then its first tick waits for that VFX's timeoffset (MULTISHOT2's arrows, 0.22 s);
 /// every world tick after, a valid target (the area's class, stageJ pvp-spells SPEC §2.6: enemy the attackable mobs, friendall the owner and
 /// its Friends, all and ground everyone but players protected from the owner, self the owner) that is inside and was not inside at the
 /// last tick gets the effect spell applied (when its own class takes the unit's kind and one of its nodes acts on it, <see cref="SpellCasts.Reaches"/>)
@@ -125,8 +132,11 @@ public static class SpellAreas
         var world = c.Caster.World;
         var map = c.Map;
         if (map.Grid is null || c.Caster.Map != map) return null;
-        var caster = SpellMovement.PositionOf(c.Caster, c.Ticks);
-        var aim = c.Target is { } target ? SpellMovement.PositionOf(target, c.Ticks) : c.Point;
+        var castEnd = c.CastEnd > 0 ? c.CastEnd : c.Ticks;
+        var caster = c.Caster.IsBot
+            ? SpellMovement.PositionOf(c.Caster, castEnd)
+            : c.Caster.PositionAt(DateTime.UtcNow + TimeSpan.FromTicks(castEnd - world.GameNow));
+        var aim = c.Point;
         var atCaster = (string?)node.Attribute("position") == "atcaster";
         var origin = atCaster ? caster : aim;
         var line = aim - caster;
@@ -144,6 +154,7 @@ public static class SpellAreas
             Combat.LogOnce("spell:" + effectName, $"spell {effectName} of {spell.Name}'s area is not in spells.xml: the area applies nothing");
         var shapes = Nodes(node).ToList();
         var seconds = SpellTemplate.Float(node, "time");
+        var firstHitDelay = FirstHitDelay(effect, node);
         var area = new SpellArea(world.ObjectIds.Next(), new AreaSpawn
         {
             Key = new SpawnKey(map.Cluster, "area", _spawns++), Tile = "", Position = origin, Component = new XElement("spelleffectarea"),
@@ -153,13 +164,29 @@ public static class SpellAreas
             Reach = shapes.Count == 0 ? SpellTemplate.Float(node, "effectarearadius") : shapes.Max(n => n.Reach),
             Yaw = (float)Math.Round(yaw, 3), Start = c.Ticks, End = c.Ticks + SpellCasts.Seconds(seconds), Counter = c.Counter, Ap = c.AbilityPower,
             CcAp = c.CcAbilityPower, Channel = SpellTemplate.Bool(node, "linktochanneling") ? c.Channel : null,
+            FirstHit = c.Ticks + SpellCasts.Seconds(firstHitDelay),
+            UsesTargetCircle = node.Attribute("skillshotindicatormin") is not null || node.Attribute("skillshotindicatormax") is not null,
         };
         map.AddObject(area);
         world.Modules.AreaCreated(area); // the modules' Spells.OnAreaCreate
         Log.Debug("combat", string.Create(CultureInfo.InvariantCulture,
             $"'{c.Caster.Character.Name}' {spell}: area #{area.Id} [{index}] at ({origin.X:0.##}, {origin.Y:0.##}) facing {area.Yaw:0.#} for {seconds:0.##} s"));
-        Tick(world, area);
+        if (area.FirstHit <= c.Ticks) Tick(world, area);
+        else map.Timers.At(world.ClockAt(area.FirstHit), () => Tick(world, area));
         return area;
+    }
+
+    /// <summary>
+    /// The delay before an area effect acts when the area starts a visible projectile: the client's effect spell has an
+    /// OnSpellHit spellvfx timeoffset (MULTISHOT2_EFFECT 0.22 s). Areas without their own SpellEffectAreaInit visual keep the
+    /// immediate first tick.
+    /// </summary>
+    private static double FirstHitDelay(SpellTemplate? effect, XElement area)
+    {
+        if (effect is null || !area.DescendantsAndSelf().Any(e =>
+                e.Name.LocalName == "spellvfx" && (string?)e.Attribute("event") == "SpellEffectAreaInit"))
+            return 0;
+        return effect.OnSpellHitTimeOffset;
     }
 
     /// <summary>One tick of <paramref name="area"/>: its end, else the next tick, then the targets that entered and left.</summary>
@@ -184,7 +211,7 @@ public static class SpellAreas
         foreach (var unit in Candidates(area, map, now).ToList())
         {
             if (unit.Map != map || unit is Mob { Attackable: false }) continue;
-            if (!Inside(area, SpellMovement.PositionOf(unit, now), unit is Mob m ? m.Template.CollisionRadius : world.CollisionRadius, now)) continue;
+            if (!Inside(area, SpellMovement.PositionOf(unit, now), HitRadius(area, unit, world), now)) continue;
             inside.Add(unit.Id);
             if (area.InsideLast.Contains(unit.Id) || (once && area.Applied.Contains(unit.Id)) || (max > 0 && area.Hits >= max)) continue;
             // Nothing of the effect acts on this unit (its kind; for a unit but the owner, its nodes' classes, SpellCasts.Reaches): no hit, no
@@ -228,7 +255,7 @@ public static class SpellAreas
         if (cls == SpellTargets.Cls.Ground) cls = SpellTargets.Cls.All;
         var owner = area.Owner;
         foreach (var m in map.Objects.Values.OfType<Mob>())
-            if (Vector2.Distance(m.Position, area.Origin) <= area.Reach + m.Template.CollisionRadius + 1 // + 1: one on its way
+            if (Vector2.Distance(m.Position, area.Origin) <= area.Reach + HitRadius(area, m, owner.World) + 1 // + 1: one on its way
                 && SpellTargets.Effect(cls, SpellTargets.Of(owner, m, now))) yield return m;
         var reach = area.Reach + owner.World.CollisionRadius + 1;
         foreach (var q in map.Characters)
@@ -458,6 +485,9 @@ public static class SpellAreas
     /// </summary>
     public static bool Inside(SpellArea area, Vector2 at, float radius, long now) =>
         Inside(area.Shapes, area.Reach, area.Origin, area.Yaw, area.Start, at, radius, now);
+
+    private static float HitRadius(SpellArea area, IUnit unit, World world) =>
+        unit is Mob mob ? area.UsesTargetCircle ? mob.Template.TargetRadius : mob.Template.CollisionRadius : world.CollisionRadius;
 
     /// <summary>
     /// <see cref="Inside(SpellArea, Vector2, float, long)"/> for any area: its shapes, reach, origin, direction and start.
