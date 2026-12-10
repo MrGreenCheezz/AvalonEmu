@@ -76,11 +76,23 @@ public static class EffectsBatch3Test
         var chain = T("ARCANE_CHAIN_MISSILE_EFFECT");
         var mark = T("ARCANE_CHAIN_MISSILE_MARK");
         var t0 = world.GameNow;
+        var chainMark = peer.Events.Count;
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, chain, a, world), chain);
         arena.Run(1);
         ActiveSpell? On(Mob m) => m.Effects.Find(mark.Id, me.Id);
+        var chainEvents = Since(peer, chainMark);
+        var created = chainEvents.FirstOrDefault(e => e.Code == EventCodes.NewChainSpell).P;
+        var updates = chainEvents.Where(e => e.Code == EventCodes.UpdateChainSpell).Select(e => e.P).ToList();
+        var chainIndex = chain.Effects.ToList().FindIndex(n => n.Name.LocalName == "chainspell");
+        var chainSpell = T((string?)chain.Effects[chainIndex].Attribute("spell"));
         Check(On(a)?.Start == t0 && On(b)?.Start == t0 + SpellCasts.Seconds(0.25) && On(c)?.Start == t0 + SpellCasts.Seconds(0.5) && On(far) is null,
               $"maxcount 3, 7 m, 0.25 s: the mark on the target, then the next two, none 14 m on (got {On(a)?.Start - t0}, {On(b)?.Start - t0}, {On(c)?.Start - t0}, {On(far)})");
+        Check(created is not null && Convert.ToInt16(created[2]) == chainSpell.Id && Convert.ToByte(created[3]) == chainIndex
+              && L(created, 5) == me.Id && L(created, 6) == t0 && created[7] is long[] firstTargets && firstTargets.SequenceEqual([a.Id])
+              && updates.Count == 2 && updates.Select(p => L(p, 0)).Distinct().Single() == L(created, 0)
+              && updates.Select(p => L(p, 1)).SequenceEqual([b.Id, c.Id]),
+              $"NewChainSpell names chained spell {chainSpell.Id}, effect index {chainIndex}, caster {me.Id}, first target {a.Id}; "
+              + $"two updates add {b.Id}, {c.Id}");
 
         // removespelleffectareasoftarget: the owner's FIREWALL by its holding spell, an areatag filter that fits none keeps it.
         var wall = T("FIREWALL");
