@@ -22,6 +22,7 @@ public static class EffectsBatch3Test
     public static IEnumerable<(string, Action)> All =>
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
+        ("equipment motion: BACKHAND_KNOCKBACK runs its collision spell when terrain stops the victim", BackhandCollision),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -54,6 +55,34 @@ public static class EffectsBatch3Test
         Check(check is { Why: CastRefusal.None, Cast.Aim: var aim } && Vector2.Distance(aim, home) < 0.1f && Vector2.Distance(me.PositionAt(DateTime.UtcNow), home) < 0.5f
               && me.Combat.Stored.Count == 0 && away > 4,
               $"AFTER_IMAGE_RETURN at the stored point: back home from {away:0.#} m ({Vector2.Distance(me.PositionAt(DateTime.UtcNow), home):0.##} m off), removestoredtargets ({me.Combat.Stored.Count} left)");
+    }
+
+    private static void BackhandCollision()
+    {
+        using var arena = new Arena(config: new ServerConfig
+        {
+            JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None,
+        });
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Backhand", new InventoryItem("T8_2H_KNUCKLES_SET1"));
+        var map = me.Map!;
+        var p = me.PositionAt(DateTime.UtcNow);
+        var (sx, sz) = ((int)Math.Floor(p.X), (int)Math.Floor(p.Y));
+        var wall = Enumerable.Range(sz - 10, 21).Select(z => (sx + 3, z));
+        var grid = WalkGrid.FromCells(sx - 10, sz - 10, sx + 10, sz + 10, wall, [p]);
+        AlbionLocal.Server.AI.MobNav.Use(map, grid);
+        var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(1, 0));
+        var collision = T("BACKHAND_KNOCKBACK_COLLISION");
+        var before = target.Health.At(world.GameNow);
+        var hit = T("BACKHAND_KNOCKBACK");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, hit, 1, 100, target, target.Position, world.GameNow), hit);
+        arena.Run(0.4);
+        var after = target.Health.At(world.GameNow);
+        Check(after < before && target.Position.X < sx + 3 - WalkGrid.UnitRadius + 0.01f
+              && target.Effects.Find(collision.Id, me.Id) is { } collisionEffect
+              && collisionEffect.Subs.Any(s => s is { Tag: "buffovertime", Active: true }),
+              $"BACKHAND_KNOCKBACK stops at the wall and applies collision damage ({before:0.#} -> {after:0.#})");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);

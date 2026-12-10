@@ -789,7 +789,7 @@ public static partial class SpellCasts
             foreach (var sub in a.Subs)
                 if (sub is { Tag: "knockback" or "pull" or "forcedmovement" })
                     SpellMovement.Push(world, a.Context.Caster, a.Spell, sub, a.Unit, a.Context.Source ?? SpellMovement.PositionOf(a.Context.Caster, a.Context.Ticks),
-                        a.Context.Ticks, a.Context.FromArea);
+                        a.Context.Ticks, a.Context.FromArea, sourceContext: a.Context);
         // The caster's own dash or blink goes out before its list (stageM movement NOTES §1 E: the official own dashes, 8 of 8, send
         // CastSpell, ForcedMovement and the ActiveSpellEffectsUpdate after them): its list waits for Run.
         var ownMove = !c.FromArea && c.Depth == 0 && spell.Effects.Any(n => n.Name.LocalName is "dash" or "teleport" && Holds(plan, c, n)) && changed.Contains(c.Caster);

@@ -98,8 +98,10 @@ public static class SpellMovement
     /// area centre or the caster; FromCollisionPoint is read as that too) for a knockback (distance at movespeed), toward the caster to
     /// enddistance for a pull, away from the source for a fear (initialdirection awayfromsource; random: any way) at movespeed, else
     /// the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the listed time. <paramref name="fromArea"/>: no key 9.
+    /// A path stopped by terrain runs its node's collisioneffect on collisioneffecttarget.
     /// </summary>
-    public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start, bool fromArea)
+    public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start,
+        bool fromArea, SpellCasts.SpellContext? sourceContext = null)
     {
         if (unit.Map is not { } map || sub.DurationMs <= 0) return;
         var node = sub.Node;
@@ -131,9 +133,39 @@ public static class SpellMovement
                 to = here + dir * (float)(speed * seconds);
                 break;
         }
+        var intended = to;
         to = Stopped(world, map, here, to); // stageN spells-bosses: a wall ends the push (a mob's knockback no longer throws a player into rock)
-        Start(world, unit, new ForcedMove(KindOf(tag), start, start + sub.DurationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index),
-            fromArea ? 0 : caster.Id, null);
+        var collided = Vector2.DistanceSquared(to, intended) > 0.0001f;
+        var durationMs = collided && speed > 0
+            ? Math.Max(1, (long)Math.Round(Vector2.Distance(here, to) / speed * 1000))
+            : sub.DurationMs;
+        var move = new ForcedMove(KindOf(tag), start, start + durationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index);
+        Action? onCollision = null;
+        if (collided
+            && (string?)node.Attribute("collisioneffect") is { Length: > 0 } collisionName
+            && world.Spells?.Template(collisionName) is { } collisionSpell
+            && sourceContext is { } context)
+        {
+            var target = (string?)node.Attribute("collisioneffecttarget") switch
+            {
+                "moving" => unit,
+                "caster" => caster,
+                _ => unit,
+            };
+            onCollision = () =>
+            {
+                if (unit.Map != map) return;
+                SpellCasts.Execute(context with
+                {
+                    Map = map,
+                    Target = target,
+                    Point = to,
+                    Ticks = move.End,
+                    Depth = context.Depth + 1,
+                }, collisionSpell);
+            };
+        }
+        Start(world, unit, move, fromArea ? 0 : caster.Id, onCollision);
     }
 
     /// <summary>
