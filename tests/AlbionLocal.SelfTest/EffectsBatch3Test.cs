@@ -28,7 +28,42 @@ public static class EffectsBatch3Test
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
         ("equipment fixes: PUNCHCOMBO_EFFECT bypasses target armour", PunchComboIgnoresArmor),
+        ("equipment fixes: SACRIFICE_HEAL pays unscaled true self damage before healing its ally", SacrificeHeal),
     ];
+
+    private static void SacrificeHeal()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, peer, me) = arena.Join("Sacrifice", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, ally) = arena.Join("SacrificeAlly", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var bonus = SpellTemplate.From(T("TEST_REFLECTACTIVE1").Id, "TEST_MAGIC_DAMAGE_BONUS", "activespell",
+            new XElement("activespell", new XAttribute("target", "self"),
+                new XElement("buffovertime", new XAttribute("target", "self"), new XAttribute("type", "magicspelldamagebonus"),
+                    new XAttribute("value", "1"), new XAttribute("time", "60"))));
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bonus, 1, 100, null,
+                SpellMovement.PositionOf(me, world.GameNow), world.GameNow), bonus);
+
+        lock (world.Sync) ally.Health.Set(ally.Health.Max * 0.2f, world.GameNow);
+        var sacrifice = T("SACRIFICE_HEAL");
+        var casterBefore = me.Health.At(world.GameNow);
+        var allyBefore = ally.Health.At(world.GameNow);
+        var mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, sacrifice, 1, 100, ally,
+                ally.PositionAt(DateTime.UtcNow), world.GameNow), sacrifice);
+        var events = Since(peer, mark);
+        var casterHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == me.Id);
+        var allyHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == ally.Id);
+        var casterLoss = casterBefore - me.Health.At(world.GameNow);
+        var allyGain = ally.Health.At(world.GameNow) - allyBefore;
+        Check(Combat.Rounded(me.Health.Max * 0.15f) is var expectedLoss && Math.Abs(casterLoss - expectedLoss) <= 2
+              && allyGain > 0 && casterHit >= 0 && allyHit > casterHit,
+            $"SACRIFICE_HEAL pays {casterLoss:0.#} self damage (want {expectedLoss:0.#}) and heals the ally "
+            + $"{allyGain:0.#} afterward");
+    }
 
     private static void PunchComboIgnoresArmor()
     {

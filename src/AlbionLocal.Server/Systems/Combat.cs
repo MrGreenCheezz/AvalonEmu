@@ -481,6 +481,53 @@ public static class Combat
     }
 
     /// <summary>
+    /// Damage or health cost a player applies to itself: shields and the health floor still apply, then the
+    /// normal HealthUpdate and lethal handling. There is no PvP relation, crime, resilience or reflect.
+    /// </summary>
+    public static void DamageSelf(Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks, AlbionEvent? hit = null)
+    {
+        if (target.Map is not { } map || target.Combat.Down is not null || target.Combat.Untouchable
+            || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks)) return;
+        var world = target.World;
+        var health = target.Health.At(ticks);
+        if (health <= 0) return;
+        double damage = Math.Max(0, amount);
+        if (world.Modules.BeforeDamage(target, target, ref damage, ticks, type, origin, spell, hit)) return;
+        damage = Rounded(damage);
+        if (hit is not null) target.SendAround(hit);
+        if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
+            SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
+        Flagging.Interrupt(target, "damage");
+        var raw = damage;
+        damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, target, origin, spell));
+        var left = (float)SpellEffects.Clamp(world, target, health, Math.Max(0, health - damage), ticks);
+        if (left > Math.Max(0, health - damage)) damage = health - left;
+        if (damage > 0) Mounts.Cancel(target, "damage");
+        if (damage > 0 || raw <= 0)
+        {
+            target.Health.Set(left, Math.Max(ticks, target.Health.Stamp));
+            if (damage > 0) SpellEffects.Damaged(target, type, ticks);
+            var e = HealthUpdate(target.Id, ticks, -(float)damage, left, type, origin, target.Id, spell);
+            target.Session.Send(e);
+            target.SendToObservers(e);
+            world.Modules.HealthChanged(target, health, left, target.Id, spell, origin);
+            DeathRecaps.Hit(target, target, spell, origin, -(float)damage, ticks);
+        }
+        if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
+        SpellEffects.Break(world, target, "damage", ticks);
+        if (left > 0)
+        {
+            SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
+            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
+            return;
+        }
+        if (Pvp.Lethal(world, map))
+            Death.Kill(target, target, target.Id, target.Character.Name, Death.Cause.AliveToDead, false, ticks);
+        else
+            Knockdown.Start(target, target.Id, target.Character.Name, ticks, KnockdownKind.Pve);
+    }
+
+    /// <summary>
     /// <paramref name="mob"/> stops fighting (its reset, SPEC §5d.3): it leaves the enemies of every player on its map, and
     /// the players whose last enemy it was leave combat at once (5e.1 step 6: "combat is over at once"), but for one that fights a
     /// player (<see cref="FightsPlayer"/>, stageE).
