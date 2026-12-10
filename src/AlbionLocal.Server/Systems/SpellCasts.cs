@@ -1348,7 +1348,12 @@ public static partial class SpellCasts
     /// </summary>
     private static bool DamageLanded(SpellContext c, SpellTemplate spell, XElement node, IUnit? target, double before, double after, HitOrigin origin)
     {
-        return before > after;
+        var lost = Math.Max(0, before - after);
+        if (lost <= 0) return false;
+        var factor = SpellTemplate.Float(node, "attributestealfactor");
+        if (factor > 0 && UnitOf(c, target) != c.Caster)
+            Combat.HealPlayer(c.Caster, c.Caster, lost * factor, origin, spell.Id, c.Ticks);
+        return true;
     }
 
     /// <summary>

@@ -27,7 +27,50 @@ public static class EffectsBatch3Test
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
+        ("equipment fixes: BLOODTHIRSTYBLADE heals from actual player and mob health loss, victim update first", BloodthirstyBladeSteal),
     ];
+
+    private static void BloodthirstyBladeSteal()
+    {
+        var config = new ServerConfig { JoinByCharacterId = true, PvpMode = PvpMode.Official };
+        using var arena = new Arena(config: config, pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false));
+        var world = arena.World;
+        arena.Setup = c => c.Flag = Pvp.Red;
+        var (_, _, me) = arena.Join("Stealer", new InventoryItem("T4_MAIN_SWORD"));
+        arena.Setup = null;
+        var (_, victimPeer, victim) = arena.Join("BloodTarget", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var blood = T("BLOODTHIRSTYBLADE_EFFECT");
+
+        lock (world.Sync)
+        {
+            me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+            victim.Health.Set(victim.Health.Max * 0.8f, world.GameNow);
+        }
+        var casterBefore = me.Health.At(world.GameNow);
+        var victimBefore = victim.Health.At(world.GameNow);
+        var mark = victimPeer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blood, 1, 100, victim, victim.PositionAt(DateTime.UtcNow), world.GameNow), blood);
+        var events = Since(victimPeer, mark);
+        var victimHit = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == victim.Id && F(e.P, 2) < 0);
+        var casterHeal = events.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == me.Id && F(e.P, 2) > 0);
+        var victimLost = victimBefore - victim.Health.At(world.GameNow);
+        var casterGained = me.Health.At(world.GameNow) - casterBefore;
+        Check(victimLost > 0 && Math.Abs(casterGained - victimLost) <= 1 && victimHit >= 0 && casterHeal > victimHit,
+            $"BLOODTHIRSTYBLADE on a player steals the actual PvP loss ({victimLost:0.#} -> {casterGained:0.#}), victim HealthUpdate first");
+
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+        lock (world.Sync) me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+        casterBefore = me.Health.At(world.GameNow);
+        var mobBefore = ghoul.Health.At(world.GameNow);
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blood, 2, 100, ghoul, ghoul.Position, world.GameNow), blood);
+        var mobLost = mobBefore - ghoul.Health.At(world.GameNow);
+        casterGained = me.Health.At(world.GameNow) - casterBefore;
+        Check(mobLost > 0 && Math.Abs(casterGained - mobLost) <= 1,
+            $"BLOODTHIRSTYBLADE on a mob steals its resisted health loss ({mobLost:0.#} -> {casterGained:0.#})");
+    }
 
     private static void EnigmaBlinkUnlock()
     {
