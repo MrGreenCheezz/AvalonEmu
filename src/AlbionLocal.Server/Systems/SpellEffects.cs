@@ -323,6 +323,7 @@ public static class SpellEffects
         // StageR spell-effects, second round (SPEC §2.4): the carry buffs' tracking and storage (the client's; Systems.Carriables lists them
         // itself), the hideout debuffs Systems.Hideouts checks (CannotUseExit, CannotEnterHideout, EnterDurationOverride), the zerg debuff's flag.
         "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff",
+        "marker", "targetableonlyfrommarker", "movefreely",
     };
 
     private static EffectSettings Settings(World world) => world.GameData?.Effects ?? EffectSettings.Default;
@@ -983,7 +984,21 @@ public static class SpellEffects
     }
 
     /// <summary>notselectable / nothittable: not a valid target (the target scans of areas and auras skip it).</summary>
-    public static bool NotTargetable(IUnit unit, long now) => unit.Effects.Count > 0 && (unit.Effects.Has("notselectable", now) || NotHittable(unit, now));
+    public static bool NotTargetable(IUnit unit, long now, IUnit? viewer = null)
+    {
+        if (unit.Effects.Count == 0) return false;
+        if (unit.Effects.Has("notselectable", now) || NotHittable(unit, now)) return true;
+        foreach (var (_, sub) in unit.Effects.On(now).Where(x => x.Sub.Tag == "targetableonlyfrommarker"))
+        {
+            var marker = (string?)sub.Node.Attribute("marker");
+            if (marker is { Length: > 0 } && viewer is not null
+                && viewer.Effects.On(now).Any(x => x.Sub.Tag == "marker"
+                    && string.Equals((string?)x.Sub.Node.Attribute("id"), marker, StringComparison.Ordinal)))
+                return false;
+            return true;
+        }
+        return false;
+    }
 
     // ---- damage shields (SPEC §3.4) ----
 

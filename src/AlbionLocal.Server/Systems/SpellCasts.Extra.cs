@@ -27,6 +27,21 @@ public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long 
 /// </summary>
 public static partial class SpellCasts
 {
+    /// <summary>leaveisland teleports to the island's home point; the smart queue is intentionally local-only.</summary>
+    private static void Journey(SpellContext c, SpellTemplate spell)
+    {
+        var p = c.Caster;
+        if (p.Map is null) return;
+        if (spell.Name == "LEAVE_ISLAND")
+        {
+            if (p.World.Islands.Find(p.Map.Cluster) is { } island)
+                p.Session.Teleport(p.World.Islands.HomeOf(island, p.Character), $"spell:{spell.Name}");
+            return;
+        }
+        Combat.LogOnce("smartqueue", "JOIN_SMART_CLUSTER_QUEUE: this server has no cross-cluster queue");
+        Expeditions.Tell(p, "Smart cluster queue is not used on this server.");
+    }
+
     /// <summary>The passivespell tags: they act through the worn items (<see cref="Passives"/>), never in an effect tree.</summary>
     public static readonly IReadOnlySet<string> PassiveTags = new HashSet<string>(StringComparer.Ordinal)
     {

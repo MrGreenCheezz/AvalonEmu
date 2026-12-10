@@ -129,6 +129,7 @@ public static partial class SpellCasts
         "addvanityconsumablecharges", "claimloresnippet", "awardstanding", "triggerpvpchallenge", "silverspawn", "setcarriable",
         "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
         "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
+        "awardpremiumdays", "marker", "targetableonlyfrommarker", "movefreely", "leaveisland", "smartclusterqueuejoin",
     };
 
     /// <summary>
@@ -1063,13 +1064,17 @@ public static partial class SpellCasts
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
                     break;
-                case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
+                case "awardstanding" or "triggerpvpchallenge" or "awardpremiumdays": // stageR item spells and Day 6 premium buys
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !q.IsBot && !Blocked(plan, c, spell, q))
                         {
                             if (tag == "awardstanding") AwardStanding(c, node, q);
-                            else TriggerChallenge(c, node, q);
+                            else if (tag == "triggerpvpchallenge") TriggerChallenge(c, node, q);
+                            else Premium.GrantDays(q, Math.Max(1, (int)SpellTemplate.Float(node, "amount", 1)), c.Ticks);
                         }
+                    break;
+                case "leaveisland" or "smartclusterqueuejoin":
+                    Journey(c, spell);
                     break;
                 case "silverspawn": // stageR: the noble robes' "Make it Rain"
                     SilverSpawn(c, spell, node);
