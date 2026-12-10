@@ -141,6 +141,9 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// <summary>Its active spells (stageD effects SPEC §1): buffs, crowd control, heals over time. Not saved (lives with the connection).</summary>
     public Systems.EffectList Effects => _effects ??= new() { Owner = this, PassiveBuffs = () => Systems.Passives.Of(this).Buffs };
 
+    /// <summary>Its active-spell list only when something has already used it; link scans avoid allocating lists for every player.</summary>
+    internal Systems.EffectList? ExistingEffects => _effects;
+
     /// <summary>The main-hand item's object id at the last stats change (the modules' OnWeaponSwap); -1 before the first.</summary>
     internal long ModuleMainHand { get; set; } = -1;
 

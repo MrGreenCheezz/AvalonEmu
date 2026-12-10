@@ -118,6 +118,9 @@ public sealed class Mob(long id, MobSpawnPoint spawn, MobTemplate template, byte
     /// <summary>Its active spells (stageD effects SPEC §1): the players' damage over time and debuffs, its return-home buff.</summary>
     public Systems.EffectList Effects => _effects ??= new() { Owner = this };
 
+    /// <summary>Its active-spell list only when something has already used it; link scans avoid allocating lists for every mob.</summary>
+    internal Systems.EffectList? ExistingEffects => _effects;
+
     private Systems.EffectList? _effects;
 
     /// <summary>StageH bosses SPEC §4.1: the world boss slot it stands for (<see cref="Systems.WorldBosses"/>); null for every other mob.</summary>
@@ -229,6 +232,7 @@ public sealed class Mob(long id, MobSpawnPoint spawn, MobTemplate template, byte
         };
         if (RareState != 0) yield return BuildChangeState();
         if (Systems.SpellEffects.ForNewObserver(this, now) is { } effects) yield return effects;
+        foreach (var link in Systems.SoulLinks.ForNewObserver(this, now)) yield return link;
     }
 
     /// <summary>MobChangeState (47, asq) {0 id, 1 byte rare state}.</summary>
