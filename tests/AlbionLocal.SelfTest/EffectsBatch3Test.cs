@@ -27,7 +27,24 @@ public static class EffectsBatch3Test
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
+        ("equipment fixes: PUNCHCOMBO_EFFECT bypasses target armour", PunchComboIgnoresArmor),
     ];
+
+    private static void PunchComboIgnoresArmor()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Puncher", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(4, 0));
+        var punch = T("PUNCHCOMBO_EFFECT");
+        var armor = Combat.ResistanceOf(ghoul, EffectType.Physical);
+        var health = ghoul.Health.At(world.GameNow);
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, punch, ghoul, world), punch);
+        var lost = health - ghoul.Health.At(world.GameNow);
+        Check(armor < 0.99 && Math.Abs(lost - 150) <= 1,
+            $"PUNCHCOMBO_EFFECT's ignorearmor damage is 150 on a {armor:0.###} resistance target (got {lost:0.#})");
+    }
 
     private static void EnigmaBlinkUnlock()
     {

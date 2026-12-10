@@ -1295,6 +1295,7 @@ public static partial class SpellCasts
             return true;
         }
         var type = (string?)node.Attribute("effecttype") == "magic" ? EffectType.Magic : EffectType.Physical;
+        var ignoreArmor = SpellTemplate.Bool(node, "ignorearmor");
         if (target is Player q && q != c.Caster)
         {
             // A Hostile player or bot (the node's class chose it; stageJ pvp-spells SPEC §2.5, phase 2): through Pvp.Damage, which checks the
@@ -1305,7 +1306,8 @@ public static partial class SpellCasts
             var lands = Pvp.Refusal(c.Caster, q, c.Ticks) is null;
             var pvpModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
             var area = origin == HitOrigin.Area || c.FromArea;
-            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * Combat.ResistanceOf(q, type), heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage)
+            var resistance = ignoreArmor ? 1 : Combat.ResistanceOf(q, type);
+            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * resistance, heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage)
             {
                 if (cast is not null) q.SendAround(cast);
                 return false; // the CastHit still goes out: the client shows the hit, no damage
@@ -1326,7 +1328,8 @@ public static partial class SpellCasts
         var hit = firstHit ? Combat.CastHit(mob.Id, c.Caster.Id, spell.Id, c.CounterOf(spell)) : null;
         var mobModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
         var inArea = origin == HitOrigin.Area || c.FromArea;
-        if (mobModules.DamageEarly(c.Caster, spell, mob, -value * Combat.ResistanceOf(mob, type), heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic) is not { } mobDamage)
+        var mobResistance = ignoreArmor ? 1 : Combat.ResistanceOf(mob, type);
+        if (mobModules.DamageEarly(c.Caster, spell, mob, -value * mobResistance, heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic) is not { } mobDamage)
         {
             if (hit is not null) mob.Map?.SendToObservers(mob, hit); // the CastHit still goes out: the client shows the hit, no damage
             return false;
