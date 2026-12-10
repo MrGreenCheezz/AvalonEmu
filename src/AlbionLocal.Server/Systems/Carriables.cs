@@ -9,9 +9,8 @@ namespace AlbionLocal.Server.Systems;
 
 /// <summary>
 /// Carried objects (analysis/work/stageR/smugglers/SPEC.md §4, "SPEC" here): what a player carries, as the carriables.xml type and rarity, and
-/// its carry buff. The client knows the carried object by that buff alone (carriables.xml: "carrybuff needs to be unique, because a specific
-/// crystal is also identified by it when coming from the carrybuff"), so carrying is: the buff on (all its effects Active, until removed),
-/// and this record. The mechanics are the type's and work for every carriable type (hideout power cores, faction battle standards, …);
+/// its carry buff. Carrying is the buff on (all its effects Active, until removed), this record, and the client's CarriedObjectUpdate (488)
+/// active/inactive state. The mechanics are the type's and work for every carriable type (hideout power cores, faction battle standards, …);
 /// only the smugglers' crate has a source and a destination on this server (<see cref="Smugglers"/>).
 /// <list type="bullet">
 /// <item>Losing (SPEC §4.3): the carrier dies (the death clears its spells, the buff with them: persistsafterknockdown keeps it while knocked
@@ -68,6 +67,14 @@ public sealed class Carriables(World world)
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
         _carried[p] = new Carried(type, rarity, map, p.PositionAt(DateTime.UtcNow));
+        p.SendAround(new CarriedObjectUpdateEvent
+        {
+            bui = p.Id,
+            buj = type.Index,
+            buk = rarity,
+            bul = true,
+            bum = now,
+        });
         Log.Info("world", $"'{p.Character.Name}' carries {type.Name} rarity {rarity} ({info.CarryBuff})");
         return true;
     }
@@ -82,6 +89,14 @@ public sealed class Carriables(World world)
             SpellEffects.Send(world, p);
             SpellEffects.Refresh(world, p);
         }
+        p.SendAround(new CarriedObjectUpdateEvent
+        {
+            bui = p.Id,
+            buj = -1, // the client resolves the carried rarity from this type; -1 is the explicit "none"
+            buk = 0,
+            bul = false,
+            bum = world.GameNow,
+        });
         return c;
     }
 
@@ -137,17 +152,19 @@ public sealed class Carriables(World world)
     }
 
     /// <summary>A <paramref name="type"/> of <paramref name="rarity"/> on the ground of <paramref name="map"/> at <paramref name="at"/>, gone after the type's decay time.</summary>
-    public CarriableDrop Drop(Map map, CarriableType type, byte rarity, Vector2 at)
+    public CarriableDrop Drop(Map map, CarriableType type, byte rarity, Vector2 at, Mob? parent = null)
     {
         var drop = new CarriableDrop(world.ObjectIds.Next(), SmugglerSpawn.At(map.Cluster, map.CustomSpawns++, type.Rarities.GetValueOrDefault(rarity)?.Tile ?? "", at, 0, "carriable"),
-            type, rarity, world.GameNow);
+            type, rarity, world.GameNow, parent);
         map.AddObject(drop);
         var seconds = type.DroppedDecaySeconds > 0 ? type.DroppedDecaySeconds : world.Smugglers.Data?.DroppedDecaySeconds ?? 1800;
         map.Timers.At(world.Now + TimeSpan.FromSeconds(seconds), () =>
         {
             if (drop.Map != map || !map.Objects.ContainsKey(drop.Id)) return;
             if (drop.TakenBy is { } taker) CancelPickup(taker, "the object decayed");
+            world.DragonAreas.KeyRemoved(drop);
             map.RemoveObject(drop);
+            if (drop.Parent is { } owner && owner.Map == map && !owner.Removed) SpawnManager.Despawn(owner, world, respawn: false);
             Log.Info("world", $"{drop} decayed");
         });
         Log.Info("world", $"{drop} dropped on {map.Cluster}");
@@ -164,7 +181,7 @@ public sealed class Carriables(World world)
         if (p.Map is not { } map || !map.Objects.TryGetValue(objectId, out var o) || o is not CarriableDrop drop) return $"no carriable #{objectId} here";
         if (p.Combat.Down is { } down) return $"knocked down ({down.Kind})";
         if (_carried.ContainsKey(p)) return "carries already";
-        if (_pickups.ContainsKey(p) || world.Smugglers.Busy(p)) return "a pickup or delivery is under way";
+        if (_pickups.ContainsKey(p) || world.Smugglers.Busy(p) || world.Abyss.Busy(p)) return "a pickup or delivery is under way";
         if (drop.TakenBy is not null) return "someone else is taking it";
         var at = p.PositionAt(DateTime.UtcNow);
         var reach = (world.Smugglers.Data?.DeliverRange ?? 5) + SpellCasts.RangeTolerance + 1;
@@ -198,6 +215,9 @@ public sealed class Carriables(World world)
             return;
         }
         p.SendAround(new PickupCarriableObjectFinishedEvent { ddn = p.Id, dl0 = world.GameNow, dl1 = drop.Id });
+        if (drop.Parent is { } parent && parent.Map == pick.Map && !parent.Removed)
+            SpawnManager.Despawn(parent, world, respawn: false);
+        world.DragonAreas.KeyRemoved(drop);
         pick.Map.RemoveObject(drop);
     }
 

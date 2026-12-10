@@ -13,11 +13,20 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
+    /// <summary>CharacterSpellSlot.TownPortal: the mounted Journey Back ability.</summary>
+    private const byte TownPortalSlot = 23;
+
     /// <summary>AttackStart refused for a dead, unknown or invisible target: RcGeneric.InvalidState (seen officially).</summary>
     public const short AttackInvalidTarget = -501;
 
     /// <summary>AttackStart refused out of range (922, seen officially; its meaning is not confirmed, SPEC §5b.6, §9 Q5).</summary>
     public const short AttackOutOfRange = 922;
+
+    /// <summary>
+    /// Extra auto-attack distance allowed for network interpolation beyond the normal one-metre range tolerance. The check uses
+    /// the request's timestamp, but this margin covers residual movement and position quantization at the client's range edge.
+    /// </summary>
+    public const float AttackRangeTolerance = 0.5f;
 
     /// <summary>
     /// The ReturnCode of a refused CastStart: the first value of the client's cast error range 960-984 (SPEC §5b.6). Which
@@ -61,14 +70,16 @@ public sealed partial class WorldSession
             return new GenericResponse { ReturnCode = AttackInvalidTarget };
         }
         var weapon = Combat.WeaponOf(player);
-        var distance = Combat.EdgeDistance(player, player.PositionAt(DateTime.UtcNow), mob);
-        if (distance > weapon.Range + SpellCasts.RangeTolerance)
+        var start = SpellCasts.StartOf(world, req.wf);
+        var at = player.PositionAt(new DateTime(start, DateTimeKind.Utc));
+        var distance = Combat.EdgeDistance(player, at, mob, start);
+        if (distance > weapon.Range + SpellCasts.RangeTolerance + AttackRangeTolerance)
         {
             Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
-                $"'{player.Character.Name}' AttackStart on {mob}: {distance:0.0} m, attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
+                $"'{player.Character.Name}' AttackStart on {mob}: {distance:0.0} m at request time, attackrange {weapon.Range}, "
+                + $"refused ({AttackOutOfRange})"));
             return new GenericResponse { ReturnCode = AttackOutOfRange };
         }
-        var start = SpellCasts.StartOf(world, req.wf);
         var last = player.Combat.LastSwing;
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks)
         {
@@ -91,14 +102,16 @@ public sealed partial class WorldSession
             return new GenericResponse { ReturnCode = AttackInvalidTarget };
         }
         var weapon = Combat.WeaponOf(player);
-        var distance = Pvp.EdgeDistance(player, player.PositionAt(DateTime.UtcNow), victim);
-        if (distance > weapon.Range + SpellCasts.RangeTolerance)
+        var start = SpellCasts.StartOf(world, req.wf);
+        var at = player.PositionAt(new DateTime(start, DateTimeKind.Utc));
+        var distance = Pvp.EdgeDistance(player, at, victim, start);
+        if (distance > weapon.Range + SpellCasts.RangeTolerance + AttackRangeTolerance)
         {
             Log.Info(Name, string.Create(CultureInfo.InvariantCulture,
-                $"'{player.Character.Name}' AttackStart on '{victim.Character.Name}': {distance:0.0} m, attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
+                $"'{player.Character.Name}' AttackStart on '{victim.Character.Name}': {distance:0.0} m at request time, "
+                + $"attackrange {weapon.Range}, refused ({AttackOutOfRange})"));
             return new GenericResponse { ReturnCode = AttackOutOfRange };
         }
-        var start = SpellCasts.StartOf(world, req.wf);
         var last = player.Combat.LastSwing;
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks) return null; // too early: dropped
         Knockdown.Acted(player, "attacks");
@@ -126,6 +139,14 @@ public sealed partial class WorldSession
     {
         if (Player is not { Map: not null } player) return null;
         Emotes.Stop(player, "casts"); // stageN qol
+        if (world.Carriables.Of(player) is not null
+            && world.Spells?.Template(req.d0) is { Name: "DROP_POWER_CRYSTAL" } drop)
+        {
+            var dropStart = SpellCasts.StartOf(world, req.wf);
+            SpellCasts.Execute(new SpellCasts.SpellContext(player, player.Map, drop, req.d4, 100, null, req.d2, dropStart), drop);
+            Log.Info(Name, $"'{player.Character.Name}' drops its carried object (slot {req.dx})");
+            return null;
+        }
         if (req.dx == Flagging.Slot)
         {
             // The flag spell's cast is op 354's (Flagging.Prepare, which also ends the client's own cast on a refusal): a 960 here
@@ -147,14 +168,22 @@ public sealed partial class WorldSession
             return new CastStartResponse { ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx } };
         }
         if (req.dx == FakeSlotCasts.Slot) return FakeSlotCast(player, req);
-        if (req.dx == FakeSlotCasts.EscapeSlot && world.FakeCasts.MayEscape(player))
+        if (req.dx == FakeSlotCasts.EscapeSlot)
         {
-            // StageN corrupted-exit (SPEC): the escape inside an instance (a dungeon, an expedition, a corrupted dungeon, a hellgate) is a server
-            // cast whose end is DungonEscapeReady (467); only then does the client send ChangeCluster {0: 0, 3: true}. Unanswered it hangs.
-            Death.Interrupt(player, "the player casts", interrupted: false);
-            if (world.FakeCasts.StartEscape(player, req.d0, req.d4, SpellCasts.StartOf(world, req.wf)) is not { } refused) return null;
-            Log.Info(Name, $"'{player.Character.Name}' escape cast of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} refused: {refused}");
-            return new CastStartResponse { ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx } };
+            // Slot 21 is also sent from shared static dungeons, where MayEscape is false. If another action is under way, a
+            // refusal would abort the client's predicted current action even though this escape request changed nothing.
+            if (player.Combat.Cast is not null || player.Combat.Channel is not null || player.PvpState.Execute is not null
+                || player.PvpState.FlagCast is not null || player.PvpState.Revive is not null || world.FakeCasts.Of(player) is not null)
+                return null;
+            if (world.FakeCasts.MayEscape(player))
+            {
+                // StageN corrupted-exit (SPEC): the escape inside an instance is a server cast whose end is DungonEscapeReady
+                // (467); only then does the client send ChangeCluster {0: 0, 3: true}.
+                Death.Interrupt(player, "the player casts", interrupted: false);
+                if (world.FakeCasts.StartEscape(player, req.d0, req.d4, SpellCasts.StartOf(world, req.wf)) is not { } refused) return null;
+                Log.Info(Name, $"'{player.Character.Name}' escape cast of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} refused: {refused}");
+                return new CastStartResponse { ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx } };
+            }
         }
         Death.Interrupt(player, "the player casts", interrupted: false); // the client has left its execute for this cast [infer]
         world.FakeCasts.Interrupt(player, "the player casts", interrupted: false); // and its fake-slot cast (a corrupted or mists entrance, a chest)
@@ -167,9 +196,33 @@ public sealed partial class WorldSession
         }
         var start = SpellCasts.StartOf(world, req.wf);
         var mountSpell = Mounts.IsMountSpell(player, req.dx, req.d0);
+        var townPortal = req.dx == TownPortalSlot;
+        if (townPortal
+            && (!player.IsMounted
+                || world.Spells?.Template(req.d0) is not { Name: "TOWN_PORTAL_SHORT" or "TOWN_PORTAL_LONG" }))
+        {
+            Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: Journey Back needs a mounted player and TOWN_PORTAL_SHORT/LONG");
+            return new CastStartResponse
+            {
+                ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
+            };
+        }
+        if (townPortal && Systems.TownPortals.Refusal(player, start) is { } portalWhy)
+        {
+            player.Session.Send(new SystemMessageEvent { d0p = $"Journey Back unavailable: {portalWhy}", d0q = 1 });
+            Log.Info(Name, $"'{player.Character.Name}' Journey Back refused: {portalWhy}");
+            return new CastStartResponse
+            {
+                ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
+            };
+        }
+        var grantedBy = SpellEffects.TransformationSpellForSlot(player, req.dx, start) is not null
+            ? Combat.SpellSource(player.Inventory, 0)
+            : null;
+        var slots = townPortal ? TownPortalSlots(req.d0) : SpellSlots(player.Inventory);
         var (cast, why) = mountSpell
             ? SpellCasts.Check(player, Mounts.SpellSlots(player)!, req.dx, req.d0, req.d1, req.d2, req.d4, start, Mounts.ItemOf(player))
-            : SpellCasts.Check(player, SpellSlots(player.Inventory), req.dx, req.d0, req.d1, req.d2, req.d4, start);
+            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start, grantedBy: grantedBy);
         if (cast is null)
         {
             Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: {why}");
@@ -191,9 +244,18 @@ public sealed partial class WorldSession
         Knockdown.Acted(player, "casts");
         CancelAction(player, "the player casts", tellClient: true); // a station action (stage 6 SPEC §6a.1)
         if (mountSpell) Mounts.CastsMountSpell(player); // the mount's own ability: still mounted
+        else if (townPortal) Mounts.CastsMountSpell(player); // Journey Back is mounted-only and must not dismount first
         else Mounts.BeforeAction(player, "casts"); // stageD mounts SPEC §4.3 (the client dismounts first itself, LastDismountBySpell)
         SpellCasts.Start(player, cast);
         return null;
+    }
+
+    /// <summary>The fixed CharacterSpellSlot.TownPortal entry (23) for the mounted Journey Back cast.</summary>
+    private static int[] TownPortalSlots(int spell)
+    {
+        var slots = Enumerable.Repeat(-1, 30).ToArray();
+        slots[TownPortalSlot] = spell;
+        return slots;
     }
 
     /// <summary>

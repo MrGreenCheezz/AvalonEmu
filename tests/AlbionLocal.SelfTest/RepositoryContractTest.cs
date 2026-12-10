@@ -116,7 +116,7 @@ public static class RepositoryContractTest
                     "deleting an account removes its character; stale saves cannot recreate it");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void AtomicWrites(IGameRepositoryFactory factory)

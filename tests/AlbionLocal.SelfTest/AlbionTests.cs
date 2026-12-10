@@ -48,7 +48,7 @@ public static class AlbionTests
         OpcodeTable.Build(typeof(LoginSession), typeof(WorldSession), typeof(ChatSession));
         var login = OpcodeTable.For(typeof(LoginSession));
         var game = OpcodeTable.For(typeof(WorldSession));
-        Check(login.Handlers.Count == 8 && game.Handlers.Count == 352 && OpcodeTable.For(typeof(ChatSession)).Handlers.Count == 6 && game.Find(OperationCodes.Move) is { Quiet: true, Status: SessionStatus.InWorld }
+        Check(login.Handlers.Count == 8 && game.Handlers.Count == 355 && OpcodeTable.For(typeof(ChatSession)).Handlers.Count == 6 && game.Find(OperationCodes.Move) is { Quiet: true, Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.QuestGiverRequest) is { Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.SetNextTutorialState) is { Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.UseFunction) is { Status: SessionStatus.InWorld }
@@ -266,12 +266,25 @@ public static class AlbionTests
         var first = new FakePeer();
         var jr = Join(first);
         int Code(EventData e) => Convert.ToInt32(e.Parameters.GetValueOrDefault(ReservedKeys.EventCode));
-        Check(jr.a8b == hero.Id && first.Events.Select(Code).ToArray() is
-                  [(int)EventCodes.NewEquipmentItem, (int)EventCodes.NewSimpleItem, (int)EventCodes.UpdateChatSettings, (int)EventCodes.FeatureSwitchInfo, (int)EventCodes.MountCooldownUpdate,
-                   (int)EventCodes.LocalTreasuresUpdate, (int)EventCodes.OverChargeStatus, (int)EventCodes.JoinFinished, (int)EventCodes.NewUnreadMails, (int)EventCodes.MailOperationPossible, (int)EventCodes.MutePlayerUpdate,
-                   (int)EventCodes.FriendRequestInfos, (int)EventCodes.FriendRequestInfos, (int)EventCodes.FriendInfos]
-              && jr.a9q?[0] == Convert.ToInt64(first.Events[0].Parameters[0]) && jr.a9t?[0] == Convert.ToInt64(first.Events[1].Parameters[0]),
-              "join returns the character, its items are created and listed in the containers; after JoinFinished the mailbox's 201/202 and the login's mute and friends lists (stageJ)");
+        var codes = first.Events.Select(Code).ToArray();
+        var expectedCodes = new[]
+        {
+            (int)EventCodes.NewEquipmentItem, (int)EventCodes.NewSimpleItem, (int)EventCodes.UpdateChatSettings,
+            (int)EventCodes.FeatureSwitchInfo, (int)EventCodes.MountCooldownUpdate, (int)EventCodes.LocalTreasuresUpdate,
+            (int)EventCodes.OverChargeStatus, (int)EventCodes.JoinFinished, (int)EventCodes.TownPortalUpdateState, (int)EventCodes.NewUnreadMails,
+            (int)EventCodes.MailOperationPossible, (int)EventCodes.MutePlayerUpdate, (int)EventCodes.FriendRequestInfos,
+            (int)EventCodes.FriendRequestInfos, (int)EventCodes.FriendInfos,
+        };
+        var joinId = jr.a8b == hero.Id;
+        var sequence = codes.SequenceEqual(expectedCodes);
+        var equipmentId = jr.a9q?[0] == Convert.ToInt64(first.Events[0].Parameters[0]);
+        var bagId = jr.a9t?[0] == Convert.ToInt64(first.Events[1].Parameters[0]);
+        Check(joinId && sequence && equipmentId && bagId,
+              "join returns the character, its items are created and listed in the containers; after JoinFinished the mailbox's 201/202 and the login's mute and friends lists (stageJ); events "
+              + string.Join(",", codes)
+              + $"; join id {jr.a8b}/{hero.Id}; equipment {string.Join(",", jr.a9q ?? [])} event {first.Events.ElementAtOrDefault(0)?.Parameters.GetValueOrDefault((byte)0)}; "
+              + $"bag {string.Join(",", jr.a9t ?? [])} event {first.Events.ElementAtOrDefault(1)?.Parameters.GetValueOrDefault((byte)0)}; "
+              + $"join={joinId} sequence={sequence} equipment={equipmentId} bag={bagId}; expected {string.Join(",", expectedCodes)}");
         var second = Join(new FakePeer());
         Check(new[] { jr.a8a, jr.a9q![0], jr.a9t![0], second.a8a }.Distinct().Count() == 4, "a second connection gets new object ids");
         world.Dispose();

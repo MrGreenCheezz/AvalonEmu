@@ -87,6 +87,13 @@ public sealed class LootChest(long id, LootChestSpawn spawn, LootChestTemplate t
     /// <summary>Protected by mobs (key 19 with <see cref="MinimapDisplay"/>; event 395 changes it).</summary>
     public bool ProtectedByMobs { get; set; }
 
+    /// <summary>Key 29: the carriables delivered towards <see cref="LootChestTemplate.RequiredCarriableAmount"/> (the Hell Dungeon key chest).</summary>
+    public short DeliveredCarriables
+    {
+        get => (short)CarriablesDelivered;
+        set => CarriablesDelivered = value;
+    }
+
     /// <summary>
     /// StageH PvE (Dungeons:BossChests): the object ids of the bosses guarding a BossLocked dungeon chest, fixed at its first check
     /// (<see cref="Systems.RandomDungeons.BossChecks"/>); null before it and for every other chest.

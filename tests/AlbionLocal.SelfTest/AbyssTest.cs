@@ -25,6 +25,7 @@ public static class AbyssTest
         ("abyss: helldungeons.xml, the a9c layout of floor 1 (tail, name, client reader) and its cluster (spawns, exits, shrines, mobs)", Layout),
         ("abyss: a Hell Den's entrance (638 keys) and its Open/Closed cycle (639)", Entrance),
         ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622, exits), down to floor 2, up to the Hell Den", Enter),
+        ("abyss shrine: soul drops, the unified three-slot shrine delivery and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Shrine),
         ("abyss: floor 3's loot (boss chests, treasures, mob camp nodes), a boss's soul, the soul exit, the keys and key chest, the shutdown damage, the chest exit", Loot),
     ];
 
@@ -173,6 +174,140 @@ public static class AbyssTest
 
         MistsTest.Tick(world, clock, 1100);
         Check(world.Abyss.Find(floor.Id) is null && world.Abyss.Find(floor2.Id) is null, "the floors close at their shutdown time (1020 s) or empty");
+        world.Dispose();
+        characters.Dispose();
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    private static void Shrine()
+    {
+        var data = Store.HellDungeons;
+        var mode = data.ModeById(0)!;
+        var mapData = data.MapAt(mode, 0, new Random(1))!;
+        var setup = data.SoulDropSetups.GetValueOrDefault("HELL_DUNGEON_ORANGE_SOUL_SETUP");
+        var vault = Store.LootChests.Chests.GetValueOrDefault("TREASURE_VAULT_HELL_DUNGEON_DUO");
+        Check(data.SoulCarriable == "HELL_DUNGEON_SOUL" && data.SoulCarriableRarity == 0
+              && setup is not null && Math.Abs(setup.Chance("standard") - 0.02) < 0.0001 && setup.Chance("champion") == 0.02
+              && setup.Chance("miniboss") == 1 && setup.Chance("boss") == 1 && setup.Chance("summon") == 0
+              && mapData.SoulDropSetup == "HELL_DUNGEON_ORANGE_SOUL_SETUP"
+              && mode.SoulExitOpenSeconds == 30 && mode.Treasures.Any(t => t is { Subtype: "CHEST", Rolls: 1, MinDifficulty: 1 })
+              && mode.Treasures.Any(t => t is { Subtype: "COFFER", Rolls: 3, InitialBlockSeconds: 180, FinalBlockSeconds: 480 })
+              && mode.KeySpawns.Any(k => k is { Level: 2, DelaySeconds: 300, Amount: 3 })
+              && vault is { RequiredCarriable: "HELL_DUNGEON_KEY", RequiredCarriableAmount: 3 },
+              $"Day 7 data: {data.SoulCarriable}/{data.SoulCarriableRarity}; "
+              + $"{string.Join(",", setup?.Chances.Select(kv => $"{kv.Key}={kv.Value}") ?? [])}; map={mapData.SoulDropSetup}; exit={mode.SoulExitOpenSeconds}; "
+              + $"treasures={string.Join(",", mode.Treasures.Select(t => $"{t.Subtype}:{t.Rolls}:{t.InitialBlockSeconds}-{t.FinalBlockSeconds}:d{t.MinDifficulty}"))}; "
+              + $"keys={string.Join(",", mode.KeySpawns.Select(k => $"L{k.Level}:{k.DelaySeconds}:{k.Amount}"))}; "
+              + $"vault={vault?.RequiredCarriable}:{vault?.RequiredCarriableAmount}");
+
+        var spot = EntranceSpot();
+        var (world, clock, dir, characters) = NewWorld(71);
+        var hero = MistsTest.Hero(characters, Den, spot + new Vector2(0, 3));
+        var (entrySession, _, _) = MistsTest.Join(world, hero.Id);
+        var build = world.Abyss.Build(mode, 2, "day7", out _) ?? throw new InvalidOperationException("floor 3 cannot be built");
+        build.Wait(TimeSpan.FromSeconds(120));
+        var floor = world.Abyss.Register(build.Result, new Arrival(Den, spot, 0));
+        world.Abyss.Send(entrySession.Player!, floor, "day7", new Arrival(Den, spot, 0));
+        var (s, peer, join) = MistsTest.Join(world, hero.Id);
+        var me = s.Player!;
+        var map = me.Map!;
+        var shrine = map.Objects.Values.OfType<AbyssSoulShrine>().FirstOrDefault() ?? throw new InvalidOperationException("the floor has no soul shrine");
+        var soulExit = map.Objects.Values.OfType<AbyssExit>().FirstOrDefault(e => e.ExitKind == "helldungeosoulexit") ?? throw new InvalidOperationException("the floor has no soul exit");
+        var keyChest = map.Objects.Values.OfType<LootChest>().FirstOrDefault(c => c.Template.RequiredCarriable == "HELL_DUNGEON_KEY") ?? throw new InvalidOperationException("the floor has no key vault");
+        var bossChests = map.Objects.Values.OfType<LootChest>().Where(c => c.Template.Name.Contains("BOSS", StringComparison.Ordinal)).ToList();
+        Check(join.a8i == floor.Id && floor.Level == 2 && bossChests.Count > 0 && keyChest.DeliveredCarriables == 0
+              && bossChests.All(c => c.LockState == RandomDungeons.BossLocked),
+              $"floor 3: {map.Objects.Values.OfType<AbyssSoulShrine>().Count()} soul shrine(s), the soul exit, a key vault and {bossChests.Count} locked boss chest(s)");
+
+        lock (world.Sync) foreach (var mob in map.Objects.Values.OfType<Mob>()
+            .Where(m => m.Template.Faction == "DEMON" && Vector2.Distance(m.Position, shrine.Position) <= 20).ToList())
+            SpawnManager.Despawn(mob, world, respawn: false);
+        MistsTest.Tick(world, clock, 0.1);
+        Check(shrine.State == AbyssSoulShrineState.WaitingForSoul,
+              $"clearing the shrine guards changes Protected to WaitingForSoul (got {shrine.State})");
+
+        void PickUp(CarriableDrop drop)
+        {
+            MistsTest.Move(world, s, drop.Position);
+            lock (world.Sync) s.OnRequest(Request(new PickupCarriableObjectStartRequest { wf = world.GameNow, x3 = drop.Id }, (ushort)(100 + drop.Id)), encrypted: false);
+            MistsTest.Tick(world, clock, 0.6);
+        }
+        void Deliver(WorldObject target)
+        {
+            MistsTest.Move(world, s, target.Position);
+            var responses = peer.Responses.Count;
+            lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = target.Id }, (ushort)(200 + target.Id)), encrypted: false);
+            Check(world.Abyss.Busy(me) && peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == 0,
+                  $"the unified Abyss delivery to {target.Kind} marks Busy without a refusal "
+                  + $"(busy {world.Abyss.Busy(me)}, responses {responses}->{peer.Responses.Count}, "
+                  + $"carried {world.Carriables.Of(me)?.Type.Name ?? "none"}, shrine {(target as AbyssSoulShrine)?.State.ToString() ?? "-"})");
+            MistsTest.Tick(world, clock, 3.1);
+            Check(!world.Abyss.Busy(me), $"the completed Abyss delivery to {target.Kind} clears Busy");
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            var soul = world.Abyss.SpawnSoul(map, me.PositionAt(DateTime.UtcNow) + new Vector2(1, 0))!;
+            PickUp(soul);
+            Deliver(shrine);
+        }
+        var rewards = map.Objects.Values.OfType<LootChest>().Where(c => c.Template.Name == "HD_DEMON_SOUL_REWARD").ToList();
+        Check(shrine.State == AbyssSoulShrineState.Depleted && shrine.Used == 3 && rewards.Count == 3
+              && peer.Events.Any(e => MistsTest.Code(e) == (int)EventCodes.HellDungeonSoulShrineStateUpdate && Convert.ToInt32(e.Parameters[1]) == (int)AbyssSoulShrineState.Depleted),
+              $"three souls fill the shrine, it becomes Depleted (3/3), and three HD_DEMON_SOUL_REWARD chests stand");
+
+        var bosses = map.Objects.Values.OfType<Mob>().Where(m => m.Template.Category is "boss" or "miniboss").ToList();
+        var soulDropsBefore = map.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == "HELL_DUNGEON_SOUL");
+        if (bosses.FirstOrDefault() is { } soulBoss)
+            world.Abyss.Killed(map, me, soulBoss);
+        Check(map.Objects.Values.OfType<CarriableDrop>().Count(d => d.Type.Name == "HELL_DUNGEON_SOUL") > soulDropsBefore,
+              "a boss kill with the client's 100% soul chance leaves a HELL_DUNGEON_SOUL");
+        foreach (var boss in bosses)
+            lock (world.Sync) SpawnManager.Despawn(boss, world, respawn: false);
+        MistsTest.Tick(world, clock, 0.1);
+        Check(bossChests.All(c => c.LockState == 6),
+              $"boss/miniboss deaths unlock {bossChests.Count} boss chest(s) (states {string.Join(",", bossChests.Select(c => c.LockState))})");
+
+        MistsTest.Tick(world, clock, 541);
+        var timed = map.Objects.Values.OfType<LootChest>()
+            .Where(c => c.Template.Name is "TREASURE_HELL_DUNGEON" or "TREASURE_COFFER_HELL_DUNGEON").ToList();
+        var keys = map.Objects.Values.OfType<CarriableDrop>().Where(d => d.Type.Name == "HELL_DUNGEON_KEY").ToList();
+        Check(timed.Count >= 4 && timed.Any(c => c.Template.Name == "TREASURE_HELL_DUNGEON") && timed.Any(c => c.Template.Name == "TREASURE_COFFER_HELL_DUNGEON")
+              && keys.Count >= 3,
+              $"after the block window: {timed.Count} timed Hell Dungeon treasure(s) and {keys.Count} scheduled key(s)");
+
+        for (var i = 0; i < keyChest.Template.RequiredCarriableAmount; i++)
+        {
+            var key = keys.FirstOrDefault(k => map.Objects.ContainsKey(k.Id) && k.TakenBy is null);
+            if (key is null) break;
+            PickUp(key);
+            Deliver(keyChest);
+        }
+        var beforeExit = map.Objects.Values.OfType<AbyssChestExit>().Count();
+        var open = world.Dungeons.UseChest(me, keyChest);
+        var chestExit = map.Objects.Values.OfType<AbyssChestExit>().FirstOrDefault();
+        Check(open is null && keyChest.DeliveredCarriables == 3 && keyChest.LockState == 7 && chestExit is not null && beforeExit == 0,
+              $"3 keys unlock the vault; opening it rolls its loot and creates chest exit 636 (RC {open ?? "ok"}, {keyChest.DeliveredCarriables}/{keyChest.Template.RequiredCarriableAmount})");
+
+        var exitSoul = world.Abyss.SpawnSoul(map, me.PositionAt(DateTime.UtcNow) + new Vector2(1, 0))!;
+        PickUp(exitSoul);
+        MistsTest.Move(world, s, soulExit.Position);
+        var cancelResponses = peer.Responses.Count;
+        lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectStartRequest { wf = world.GameNow, jn = soulExit.Id }, 700), encrypted: false);
+        Check(world.Abyss.Busy(me) && peer.Responses.Count == cancelResponses + 1 && peer.Responses[^1].ReturnCode == 0,
+              "the unified soul-exit delivery starts and marks Busy");
+        lock (world.Sync) s.OnRequest(Request(new DeliverCarriableObjectCancelRequest(), 701), encrypted: false);
+        Check(!world.Abyss.Busy(me) && world.Carriables.Of(me)?.Type.Name == "HELL_DUNGEON_SOUL",
+              "op 305 cancels the unified channel, clears Busy and leaves the soul carried");
+        Deliver(soulExit);
+        Check(soulExit.State == 0,
+              $"offering a soul opens the floor's soul exit for {mode.SoulExitOpenSeconds:0} s");
+        MistsTest.Move(world, s, soulExit.Position);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        lock (world.Sync) s.OnRequest(Request(new ChangeClusterRequest { ee = soulExit.Id }, 900), encrypted: false);
+        var (_, _, home) = MistsTest.Join(world, hero.Id);
+        Check(home.a8i == Den && Vector2.Distance(home.a8j, spot) < 8,
+              $"the soul exit returns to the Hell Den entrance (got {home.a8i} at {home.a8j})");
+
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }

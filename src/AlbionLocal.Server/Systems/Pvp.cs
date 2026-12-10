@@ -75,6 +75,7 @@ public static class Pvp
         if (a.IsBot || b.IsBot) return Bots.BotPvp.Of(a, b); // stage I: a bot is never in a duel or a party
         if (a.World.Arenas.RelationOf(a, b) is { } arena) return arena; // stage N arena: the teams, Hostile only during a fight
         if (a.World.Duels.OpponentOf(a) == b) return Relation.Hostile;
+        if (a.World.Mists.HurtWispUnrestricted(a, b)) return Relation.Hostile; // carrying a hurt wisp opens both sides to PvP
         var guild = a.World.Guilds.Same(a.Character.Id, b.Character.Id);
         // StageP: G is one guild or one alliance (the client's a5g.d_1), so the server and the client agree on allies.
         var ally = !guild && a.World.Alliances.Allied(a.Character.Id, b.Character.Id);
@@ -338,6 +339,10 @@ public static class Pvp
     public static float EdgeDistance(Player p, Vector2 at, Player target) =>
         Math.Max(0, Vector2.Distance(at, target.PositionAt(DateTime.UtcNow)) - 2 * p.World.CollisionRadius);
 
+    /// <summary>Distance between the edges of two players at a historical GameTimeStamp.</summary>
+    public static float EdgeDistance(Player p, Vector2 at, Player target, long ticks) =>
+        Math.Max(0, Vector2.Distance(at, target.PositionAt(new DateTime(ticks, DateTimeKind.Utc))) - 2 * p.World.CollisionRadius);
+
     /// <summary>
     /// The PvP-only factor on damage that reached <paramref name="target"/> (SPEC §3.3 [infer: the client never computes PvP
     /// damage]): × 1 / (1 + Σ bonusdefensevsplayers) of its buffs and its worn items (<see cref="Player.Defense"/>: a shield's
@@ -423,11 +428,31 @@ public static class Pvp
     /// health is kept for the death's attackers (<see cref="Death.Hit"/>).
     /// </summary>
     public static void Damage(Player attacker, Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks,
-        AlbionEvent? hit = null, bool reflectable = true)
+        AlbionEvent? hit = null, bool reflectable = true) =>
+        DamageCore(attacker, target, amount, type, origin, spell, ticks, hit, reflectable, linked: false);
+
+    /// <summary>A SOUL_LINK transfer: it bypasses the relation check, resilience and the target's resistances; shields and the
+    /// normal health path still apply. Players keep their health floor and knockdown/death rules; mobs use their ordinary lethal
+    /// path. It never transfers again.</summary>
+    public static void LinkDamage(Player source, IUnit target, double amount, EffectType type, short spell, long ticks)
+    {
+        switch (target)
+        {
+            case Player player:
+                DamageCore(source, player, amount, type, HitOrigin.Reflected, spell, ticks, null, reflectable: false, linked: true);
+                break;
+            case Mob mob:
+                Combat.LinkDamageMob(source, mob, amount, type, spell, ticks);
+                break;
+        }
+    }
+
+    private static void DamageCore(Player attacker, Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks,
+        AlbionEvent? hit, bool reflectable, bool linked)
     {
         if (target.Map is not { } map || attacker.Map != map) return;
         var world = attacker.World;
-        if (Refusal(attacker, target, ticks) is { } why)
+        if (!linked && Refusal(attacker, target, ticks) is { } why)
         {
             Log.Debug("combat", $"'{attacker.Character.Name}' hit on '{target.Character.Name}' dropped: {why}");
             world.Modules.HitAvoided(attacker, target, amount, origin, spell, ticks, why); // Combat.OnHitAvoided
@@ -436,10 +461,15 @@ public static class Pvp
         var before = target.Health.At(ticks);
         if (before <= 0) return;
         if (world.Modules.BeforeDamage(attacker, target, ref amount, ticks, type, origin, spell, hit)) return; // the modules' Combat.OnBeforeDamage
-        var crime = Engage(attacker, target, ticks, origin); // judged before the hit (a knockdown, a flag change)
-        if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower: Bots:Difficulty // stage I: Bots:Combat:DamageFactor, the bots' difficulty (stageL: an invader's own)
-        amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection) under Pvp:Resilience
-        var damage = Math.Max(0, Combat.Rounded(amount * DefenseFactor(target, ticks)));
+        var crime = false;
+        if (linked) Combat.EnterCombat(target, null, hit: true);
+        else
+        {
+            crime = Engage(attacker, target, ticks, origin); // judged before the hit (a knockdown, a flag change)
+            if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower
+            amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection)
+        }
+        var damage = Math.Max(0, Combat.Rounded(linked ? amount : amount * DefenseFactor(target, ticks)));
         if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
             SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
         if (hit is not null) target.SendAround(hit); // a spell's CastHit before its HealthUpdate, as against mobs
@@ -466,6 +496,7 @@ public static class Pvp
             DeathRecaps.Hit(target, attacker, spell, origin, -damage, ticks); // stageP: the death recap's player rows
             if (damage > 0) world.Arenas.Damaged(target); // stageP: a hit breaks an arena orb channel
             if (target.IsBot) world.Bots.Hurt(target, attacker, damage, ticks); // stage I: the bot's retarget measure
+            if (damage > 0 && !linked) SoulLinks.DamageTaken(target, damage, type, origin, ticks);
         }
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
         SpellEffects.Break(world, target, "damage", ticks);
@@ -473,7 +504,7 @@ public static class Pvp
         {
             if (update is not null) target.SendAround(update);
             // reflectdamageactive, not back and forth, nor a reflectdamage="never" spell hit
-            if (origin != HitOrigin.Reflected && reflectable) SpellEffects.Reflect(target, attacker, raw, ticks);
+            if (!linked && origin != HitOrigin.Reflected && reflectable) SpellEffects.Reflect(target, attacker, raw, ticks);
             SpellEffects.Trigger(target, "ReceiveDamage", attacker, ticks);
             if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", attacker, ticks);
         }
@@ -501,8 +532,11 @@ public static class Pvp
             }
         }
         // The attacker's triggers and healonhit, as against mobs (Combat.Damage): after the hit, the knocking-down one too.
-        SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
-        if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
-        Passives.OnHit(attacker, raw, origin, ticks);
+        if (!linked)
+        {
+            SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
+            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
+            Passives.OnHit(attacker, raw, origin, ticks);
+        }
     }
 }

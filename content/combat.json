@@ -34,7 +34,8 @@
   "MobReactionSeconds": 0.15,
 
   // Seconds since the mob's last swing started, while its target is out of reach, after which it resets and walks home
-  // (SPEC §9 Q3: the captured resets started 3.8-4.0 s after the mob's last Attack).
+  // (SPEC §9 Q3: the captured resets started 3.8-4.0 s after the mob's last Attack). Temporary loss of line of sight does
+  // not count: the mob paths around the obstacle while the target stays in reach.
   "MobLeashNoHitSeconds": 4,
 
   // Seconds from the reset's regeneration combo (event 95) to the MOB_RETURNHOME ActiveSpellEffectsUpdate (captured 0.17-0.21).

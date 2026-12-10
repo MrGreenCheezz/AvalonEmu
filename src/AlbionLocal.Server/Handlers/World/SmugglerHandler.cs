@@ -35,16 +35,23 @@ public sealed partial class WorldSession
     private AlbionResponse? DeliverCarriableObjectStart(DeliverCarriableObjectStartRequest req)
     {
         if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
-        if (world.Abyss.IsTarget(player, req.jn)) // stageR abyss: a soul to a resurrection shrine or soul exit, a key to a key chest
+        if (world.DragonAreas.TryStartKeyDelivery(player, req.jn, out var dragonWhy))
+        {
+            if (dragonWhy is null) return new GenericResponse();
+            world.DragonAreas.RefuseKeyDelivery(player);
+            Log.Info(Name, $"'{player.Character.Name}' dragon key delivery #{req.jn} refused: {dragonWhy}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
+        if (world.Abyss.IsTarget(player, req.jn))
         {
             if (world.Abyss.StartDeliver(player, req.jn) is not { } no) return new GenericResponse();
             Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery to #{req.jn} refused: {no}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };
         }
-        if (world.Abyss.IsTarget(player, req.jn)) // stageR abyss: a soul to a resurrection shrine or soul exit, a key to a key chest
+        if (world.Mists.IsHurtWispDestination(player, req.jn))
         {
-            if (world.Abyss.StartDeliver(player, req.jn) is not { } no) return new GenericResponse();
-            Log.Info(Name, $"'{player.Character.Name}' abyssal depths delivery to #{req.jn} refused: {no}");
+            if (world.Mists.StartHurtWispDelivery(player, req.jn) is not { } hurtWhy) return new GenericResponse();
+            Log.Info(Name, $"'{player.Character.Name}' hurt-wisp delivery #{req.jn} refused: {hurtWhy}");
             return new GenericResponse { ReturnCode = Smugglers.Refused };
         }
         if (world.Smugglers.StartDeliver(player, req.jn) is not { } why) return new GenericResponse();
@@ -56,7 +63,10 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.DeliverCarriableObjectCancel, Status = SessionStatus.InWorld)]
     private AlbionResponse? DeliverCarriableObjectCancel(DeliverCarriableObjectCancelRequest req)
     {
-        if (Player is { } player && !world.Abyss.CancelDeliver(player, "cancelled by the client")) world.Smugglers.Cancel(player, "cancelled by the client");
+        if (Player is { } player && !world.DragonAreas.CancelKeyDelivery(player, "cancelled by the client")
+            && !world.Abyss.CancelDeliver(player, "cancelled by the client")
+            && !world.Mists.CancelHurtWispDelivery(player, "cancelled by the client"))
+            world.Smugglers.Cancel(player, "cancelled by the client");
         return new GenericResponse();
     }
 

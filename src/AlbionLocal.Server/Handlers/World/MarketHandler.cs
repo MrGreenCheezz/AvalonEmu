@@ -553,6 +553,8 @@ public sealed partial class WorldSession
         {
             var saved = entry.Item is { } i ? i with { Count = type.IsEquipment ? 1 : amount } : null;
             for (var n = 0; n < (type.IsEquipment ? amount : 1); n++) GiveItem(player, type, type.IsEquipment ? 1 : amount, entry.Quality, saved);
+            TownPortals.Block(player, TownPortals.BlockState.ItemFetchedFromMarketplace,
+                $"fetched {amount} x {entry.ItemName} from market order {entry.OrderId}");
             player.SaveItems();
         }
         if (amount >= entry.Amount && entry.Silver > 0) Wallet.Credit(player, entry.Silver, $"market order {entry.OrderId} expired");

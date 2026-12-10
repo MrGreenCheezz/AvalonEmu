@@ -32,6 +32,7 @@ public static class MobAiTest
         ("mob AI: a soldier led past its pursuit radius resets there; .mob ai off settles a returning mob", PursuitLeash),
         ("mob AI: a mage's magic Attack (k3 4, flight to k5, HealthUpdate EffectType 2 at k4) every 2 s; a ghoul's every 0.91-1.0 s", RangedAndFast),
         ("mob AI (stageN mobnav): no aggro through a wall; a mage chases round it on free cells and casts only in sight", AroundWall),
+        ("mob AI: losing sight while the target stays in reach does not start the no-hit leash; combat resumes when sight returns", SightLossKeepsCombat),
     ];
 
     private const string Soldier = "T4_MOB_UNDEAD_SOLDIER_VETERAN";
@@ -459,6 +460,52 @@ public static class MobAiTest
             Check(mage.AI.State == MobState.Combat && seen == 1 && blind == 0 && blocked == 0 && maxOff > 6,
                   $"hit: it walks round the wall's end (max {maxOff:0.#} m off the line, {blocked} ticks in a blocked cell) and attacks only in sight "
                   + $"(attacks {seen}, blind {blind}; {mage.AI.Describe()})");
+        }
+        finally { MobNav.Use(map, null); }
+    }
+
+    /// <summary>
+    /// A wall replacing open ground between a mage and its in-range target hides the target but does not reset the fight: only
+    /// distance from the target starts the no-hit leash. With the wall gone the mage attacks again on the next due swing.
+    /// </summary>
+    private static void SightLossKeepsCombat()
+    {
+        using var arena0 = new Arena(ai: true,
+            combat: CombatSettings.Default with { MobLeashNoHit = TimeSpan.FromSeconds(0.2) });
+        var world = arena0.World;
+        var (_, peer, me) = arena0.Join("Hidden", new InventoryItem("T4_MAIN_SWORD"));
+        var (arena, map) = Quiet(arena0);
+        var s = arena.Stand;
+        int sx = (int)Math.Floor(s.X), sz = (int)Math.Floor(s.Y);
+        var open = WalkGrid.FromCells(sx - 30, sz - 30, sx + 30, sz + 30, [], [s, s + new Vector2(6, 0)]);
+        MobNav.Use(map, open);
+        try
+        {
+            var mage = arena.Spawn("T4_MOB_ROAMING_UNDEAD_MAGE", Vector2.Zero);
+            var target = s + new Vector2(6, 0);
+            lock (world.Sync) me.Teleport(target, 180, DateTime.UtcNow);
+            lock (world.Sync) Combat.Damage(me, mage, 1, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+            arena.Run(0.3);
+            Check(mage.AI.State == MobState.Combat && mage.TargetId == me.Id && mage.Threat.ContainsKey(me),
+                $"the mage starts the fight in open ground ({mage.AI.Describe()})");
+
+            var blocked = WalkGrid.FromCells(sx - 30, sz - 30, sx + 30, sz + 30,
+                Enumerable.Range(sz - 5, 11).Select(z => (sx + 3, z)), [s, target]);
+            MobNav.Use(map, blocked);
+            Check(!blocked.Sight(mage.Position, me.PositionAt(DateTime.UtcNow)),
+                "the wall hides the in-range target");
+
+            arena.Run(world.Combat.MobLeashNoHit.TotalSeconds + 0.3);
+            Check(mage.AI.State == MobState.Combat && mage.TargetId == me.Id && mage.Threat.ContainsKey(me)
+                  && !mage.AI.Describe().Contains("out of sight"),
+                $"past the no-hit time it keeps the target and paths around the wall ({mage.AI.Describe()})");
+
+            MobNav.Use(map, open);
+            var mark = peer.Events.Count;
+            arena.Run(2.2);
+            Check(mage.AI.State == MobState.Combat
+                  && Since(peer, mark).Any(e => e.Code == EventCodes.Attack && L(e.P, 0) == mage.Id && L(e.P, 2) == me.Id),
+                $"sight returns: the retained fight attacks again ({mage.AI.Describe()})");
         }
         finally { MobNav.Use(map, null); }
     }

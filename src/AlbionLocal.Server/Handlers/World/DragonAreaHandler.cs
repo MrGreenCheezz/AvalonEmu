@@ -58,6 +58,7 @@ public sealed partial class WorldSession
     private EnterDragonAreaEntranceResponse? EnterDragonAreaEntrance(EnterDragonAreaEntranceRequest req)
     {
         if (Player is not { } player) return null;
+        Log.Info(Name, $"'{player.Character.Name}' enters dragon area entrance {req.j2}: binding {req.j3}, {req.j4?.Length ?? 0} member(s)");
         if (DragonEntranceRefusal(player, req.j2) is { } refused)
             return new EnterDragonAreaEntranceResponse { ReturnCode = refused.ReturnCode == DragonUseBlockedFor ? DragonEnterFailed : refused.ReturnCode };
         if (world.DragonAreas.Enter(player, (DragonAreaEntrance)player.Map!.Objects[req.j2]) is { } why)
@@ -66,7 +67,32 @@ public sealed partial class WorldSession
             Expeditions.Tell(player, $"The Ancient Lands cannot be entered: {why}.");
             return new EnterDragonAreaEntranceResponse { ReturnCode = DragonEnterFailed };
         }
-        return new EnterDragonAreaEntranceResponse { bnq = world.GameNow };
+        return new EnterDragonAreaEntranceResponse { bno = true, bnp = [player.Character.Id], bnq = world.GameNow };
+    }
+
+    /// <summary>RetrieveCarriableObjectStart (543, aao {0 time, 1 the pedestal node}): take the inserted key back.</summary>
+    [Handles(OperationCodes.RetrieveCarriableObjectStart, Status = SessionStatus.InWorld)]
+    private AlbionResponse? RetrieveCarriableObjectStart(RetrieveCarriableObjectStartRequest req)
+    {
+        if (Player is not { } player) return new GenericResponse { ReturnCode = Smugglers.Refused };
+        if (world.DragonAreas.TryStartKeyRetrieval(player, req.aa8, out var why))
+        {
+            if (why is null) return new GenericResponse();
+            world.DragonAreas.RefuseKeyRetrieval(player);
+            Log.Info(Name, $"'{player.Character.Name}' dragon key retrieval #{req.aa8} refused: {why}");
+            return new GenericResponse { ReturnCode = Smugglers.Refused };
+        }
+        world.DragonAreas.RefuseKeyRetrieval(player);
+        Log.Info(Name, $"'{player.Character.Name}' RetrieveCarriableObjectStart #{req.aa8} refused: not a dragon teleporter");
+        return new GenericResponse { ReturnCode = Smugglers.Refused };
+    }
+
+    /// <summary>RetrieveCarriableObjectCancel (544): the key stays in the still-active teleporter.</summary>
+    [Handles(OperationCodes.RetrieveCarriableObjectCancel, Status = SessionStatus.InWorld)]
+    private AlbionResponse? RetrieveCarriableObjectCancel(RetrieveCarriableObjectCancelRequest req)
+    {
+        if (Player is { } player) world.DragonAreas.CancelKeyRetrieval(player, "cancelled by the client");
+        return new GenericResponse();
     }
 
     /// <summary>The entrance checks: an Open entrance of the player's map in reach, the player up and not under the entrance's blocker debuff.</summary>

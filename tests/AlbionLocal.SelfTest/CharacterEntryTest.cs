@@ -73,7 +73,7 @@ public static class CharacterEntryTest
             var invalid = new Character { Appearance = 1, Customization = [0, 0, int.MaxValue, 0], Clothes = [0, 0, 0, 0] };
             Check(Client.GameData.Looks.SelectionJson(invalid) == "", "invalid saved mesh does not break login");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void EmptyMeshes()
@@ -127,7 +127,7 @@ public static class CharacterEntryTest
             repository.Save(character);
             Login(PremiumMode.Free, 123456, 365);
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void OnlineTime()
@@ -165,7 +165,7 @@ public static class CharacterEntryTest
             second.OnDisconnected("test"); world.Saves.Flush();
             Check(repository.Find(id)!.PlayedMilliseconds == 2500, "offline hours excluded after a rejoin");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void Creation()
@@ -185,7 +185,7 @@ public static class CharacterEntryTest
                 "the new entry receives instance and world location without another Login");
             Check(repository.Find("SceneProbe") is { PlayedMilliseconds: 0, Silver: 0, Cluster: "1008" }, "new fixture starts with zero duration and silver");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void DuplicateName()
@@ -207,7 +207,7 @@ public static class CharacterEntryTest
             session.OnRequest(Request(new CreateCharacterRequest { h7 = " " }, 4), false);
             Check(peer.Responses.Last().ReturnCode == 483, "blank name returns NAME_NOT_ALLOWED");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void TrackingMigration()
@@ -244,7 +244,7 @@ public static class CharacterEntryTest
                 Check(reopened.Find("TrackingUpgrade")!.Progression!.Tracked == 123,
                     "the new tracked node persists after reopening the migrated save");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     private static void Migration()
@@ -266,11 +266,11 @@ public static class CharacterEntryTest
                 command.CommandText = "ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; ALTER TABLE characters DROP COLUMN tutorial_opening; ALTER TABLE characters DROP COLUMN played_ms; PRAGMA user_version=35;";
                 command.ExecuteNonQuery();
             }
-            using var migrated = new SqliteCharacterRepository(path);
-            Check(migrated.Find("LegacyProbe") is { PlayedMilliseconds: 0, Cluster: "0000" } c
-                && c.Equipment[0]?.Name == "T4_MAIN_SWORD" && c.Progression is { Tracked: null, Levels.Count: 1 },
-                "legacy position, equipment and board preserved; duration and tracked node are not invented");
+            using (var migrated = new SqliteCharacterRepository(path))
+                Check(migrated.Find("LegacyProbe") is { PlayedMilliseconds: 0, Cluster: "0000" } c
+                    && c.Equipment[0]?.Name == "T4_MAIN_SWORD" && c.Progression is { Tracked: null, Levels.Count: 1 },
+                    "legacy position, equipment and board preserved; duration and tracked node are not invented");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 }

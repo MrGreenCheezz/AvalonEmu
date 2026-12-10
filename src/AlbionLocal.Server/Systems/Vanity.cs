@@ -371,6 +371,7 @@ public sealed class Vanity(World world)
         var e = new ChangeAvatarEvent { ddn = p.Id, bwp = avatar, bwq = ring };
         p.Session.Send(e);
         p.SendToObservers(e);
+        world.Social.Updated(c.Id);
         Log.Info("vanity", $"'{c.Name}' avatar {Catalog.Avatars.ElementAtOrDefault(avatar)?.Name ?? avatar.ToString(CultureInfo.InvariantCulture)}, ring {Catalog.Rings.ElementAtOrDefault(ring)?.Name ?? ring.ToString(CultureInfo.InvariantCulture)}");
         return 0;
     }
@@ -409,6 +410,7 @@ public sealed class Vanity(World world)
         var e = new CustomizationChangedEvent { ddn = p.Id, b1m = template, b1n = [.. meshes], b1o = [.. colors] };
         p.Session.Send(e);
         p.SendToObservers(e);
+        world.Social.Updated(c.Id);
         Log.Info("vanity", $"'{c.Name}' customization: type {template}, meshes [{string.Join(", ", meshes)}], colours [{string.Join(", ", colors)}]");
         return null;
     }

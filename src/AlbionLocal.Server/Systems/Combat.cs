@@ -297,9 +297,17 @@ public static class Combat
             Limit(p.World.GameData, ResistanceKey(type), mob: false)));
     }
 
-    /// <summary>Distance between the edges of a player and a mob (centre distance less both collision radii, not below 0).</summary>
-    public static float EdgeDistance(Player p, Vector2 at, Mob mob) =>
-        Math.Max(0, Vector2.Distance(at, mob.Position) - mob.Template.CollisionRadius - p.World.CollisionRadius);
+    /// <summary>
+    /// Distance from the player's range arc to the mob's attack circle. The client draws that circle from
+    /// attackcollisionradius, so physical collision radius and the player's centre are not part of this check.
+    /// </summary>
+    public static float EdgeDistance(Player _, Vector2 at, Mob mob) =>
+        Math.Max(0, Vector2.Distance(at, mob.Position) - mob.Template.TargetRadius);
+
+    /// <summary>The same attack-circle distance at a historical GameTimeStamp.</summary>
+    public static float EdgeDistance(Player _, Vector2 at, Mob mob, long ticks) =>
+        Math.Max(0, Vector2.Distance(at, mob.Movement.PositionAt(new DateTime(ticks, DateTimeKind.Utc)))
+            - mob.Template.TargetRadius);
 
     // ---- events ----
 
@@ -389,6 +397,7 @@ public static class Combat
             if (left <= 0)
             {
                 target.Health.Set(0, stamp);
+                if (damage > 0) SoulLinks.DamageTaken(target, damage, type, origin, ticks);
                 world.Modules.HealthChanged(target, had, 0, attacker.Id, spell, origin); // Units.OnHealthChange, before the kill's handling
                 // StageN companions: a companion's kill is its owner's (fame, silver, the loot bag's rights), the owner on the map.
                 Kill(world, credit, target, ticks, hit is null ? [update] : [hit, update]);
@@ -400,6 +409,7 @@ public static class Combat
                 map.SendToObservers(target, update);
                 world.Modules.HealthChanged(target, had, left, attacker.Id, spell, origin); // Units.OnHealthChange
                 if (damage > 0) SpellEffects.Break(world, target, "damage", ticks); // a stun or root with damagebreakseffect ends with the hit
+                if (damage > 0) SoulLinks.DamageTaken(target, damage, type, origin, ticks);
                 if (world.MobAi && attacker.Map == map)
                 {
                     target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage)); // Formulas.OnCalcThreat
@@ -411,6 +421,46 @@ public static class Combat
         SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
         if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
         Passives.OnHit(attacker, raw, origin, ticks); // healonhit(passive), stageD effects batch 2
+    }
+
+    /// <summary>
+    /// The mob half of a SOUL_LINK transfer: <paramref name="amount"/> reaches the mob without its resistances or the player
+    /// relation checks, but damage shields, spell immunity and the ordinary mob death path still apply. The original link
+    /// caster is the credit and threat source; the hit is marked <see cref="HitOrigin.Reflected"/> and never starts another link.
+    /// </summary>
+    public static void LinkDamageMob(Player attacker, Mob target, double amount, EffectType type, short spell, long ticks)
+    {
+        if (attacker.Map is not { } map || target.Map != map || !target.AttackableBy(attacker) || target.Immune
+            || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks)) return;
+        var had = target.Health.At(ticks);
+        if (had <= 0) return;
+        var world = attacker.World;
+        var damage = Math.Max(0, Rounded(amount));
+        if (world.Modules.BeforeDamage(attacker, target, ref damage, type, HitOrigin.Reflected, spell, null)) return;
+        if (target.TargetId == 0) target.TargetId = attacker.Id;
+        EnterCombat(attacker, target);
+        var raw = damage;
+        damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, attacker, HitOrigin.Reflected, spell));
+        var left = Math.Max(0, had - damage);
+        if (damage > 0 || raw <= 0)
+        {
+            var stamp = Math.Max(ticks, target.Health.Stamp);
+            var update = HealthUpdate(target.Id, ticks, -damage, left, type, HitOrigin.Reflected, attacker.Id, spell);
+            target.Health.Set(left, stamp);
+            if (damage > 0) SpellEffects.Damaged(target, type, ticks);
+            if (target.Event is { } run && !attacker.IsBot) WorldEvents.Damaged(run, attacker, Math.Min(damage, had));
+            world.Modules.HealthChanged(target, had, left, attacker.Id, spell, HitOrigin.Reflected);
+            if (left <= 0)
+            {
+                Kill(world, attacker, target, ticks, [update]);
+            }
+            else
+            {
+                map.SendToObservers(target, update);
+                SpellEffects.Break(world, target, "damage", ticks);
+                if (world.MobAi) target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage));
+            }
+        }
     }
 
     /// <summary>
@@ -463,6 +513,7 @@ public static class Combat
             target.SendToObservers(e);
             world.Modules.HealthChanged(target, health, left, attacker.Id, spell, origin); // Units.OnHealthChange
             DeathRecaps.Hit(target, attacker, spell, origin, -damage, ticks); // stageP: the death recap's mob rows
+            if (damage > 0) SoulLinks.DamageTaken(target, damage, type, origin, ticks);
         }
         if (reflectable) SpellEffects.Reflect(target, attacker, raw, ticks); // reflectdamageactive (batch 2); not a reflectdamage="never" hit
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks); // gainenergyondamage (batch 3), a hit on a shield too
@@ -478,6 +529,55 @@ public static class Combat
         Knockdown.Start(target, attacker.Id, tag.StartsWith('@') ? tag : "@" + tag, ticks);
         if (world.Config.PveKnockdownWear is > 0 and var share && target.Combat.Down is { Kind: KnockdownKind.Pve })
             Pvp.WearAll(target, (world.GameData?.KnockedOutLoss ?? DurabilityLossRule.KnockedOut) with { MinFactor = share, MaxFactor = share }, ticks); // Pve:KnockdownWear
+    }
+
+    /// <summary>
+    /// Damage or health cost a player applies to itself (<paramref name="amount"/> is already scaled and resisted as the
+    /// effect node requires): shields and the health floor still apply, then the normal HealthUpdate and lethal handling.
+    /// There is no PvP relation, crime, resilience or reflect. The optional spell hit is sent before the HealthUpdate.
+    /// </summary>
+    public static void DamageSelf(Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks, AlbionEvent? hit = null)
+    {
+        if (target.Map is not { } map || target.Combat.Down is not null || target.Combat.Untouchable
+            || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks)) return;
+        var world = target.World;
+        var health = target.Health.At(ticks);
+        if (health <= 0) return;
+        double damage = Math.Max(0, amount);
+        if (world.Modules.BeforeDamage(target, target, ref damage, ticks, type, origin, spell, hit)) return; // Combat.OnBeforeDamage
+        damage = Rounded(damage);
+        if (hit is not null) target.SendAround(hit);
+        if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
+            SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
+        Flagging.Interrupt(target, "damage");
+        var raw = damage;
+        damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, target, origin, spell));
+        var left = (float)SpellEffects.Clamp(world, target, health, Math.Max(0, health - damage), ticks);
+        if (left > Math.Max(0, health - damage)) damage = health - left;
+        if (damage > 0) Mounts.Cancel(target, "damage");
+        if (damage > 0 || raw <= 0)
+        {
+            target.Health.Set(left, Math.Max(ticks, target.Health.Stamp));
+            if (damage > 0) SpellEffects.Damaged(target, type, ticks);
+            var e = HealthUpdate(target.Id, ticks, -(float)damage, left, type, origin, target.Id, spell);
+            target.Session.Send(e);
+            target.SendToObservers(e);
+            world.Modules.HealthChanged(target, health, left, target.Id, spell, origin); // Units.OnHealthChange
+            if (damage > 0) Death.Hit(target, target, (float)damage);
+            DeathRecaps.Hit(target, target, spell, origin, -(float)damage, ticks);
+        }
+        if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
+        SpellEffects.Break(world, target, "damage", ticks);
+        if (left > 0)
+        {
+            SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
+            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
+            return;
+        }
+        if (Pvp.Lethal(world, map))
+            Death.Kill(target, target, target.Id, target.Character.Name, Death.Cause.AliveToDead, false, ticks);
+        else
+            Knockdown.Start(target, target.Id, target.Character.Name, ticks, KnockdownKind.Pve);
     }
 
     /// <summary>
@@ -504,7 +604,7 @@ public static class Combat
     /// Nothing on a knocked-down player (it gets up by itself, SPEC §5e.2). An over-time tick is not rounded (stageD consumables
     /// SPEC §8.1, as the captured over-time energy 18.126; a heal potion's 0.013 × max), a direct heal is.
     /// </summary>
-    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks)
+    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks, bool linked = false)
     {
         if (target.Map is null || target.Combat.Down is not null || SpellEffects.CannotBeHealed(target, ticks)) return;
         if (target.World.Modules.BeforeHeal(caster, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
@@ -516,6 +616,7 @@ public static class Combat
         target.SendToObservers(e);
         target.World.Modules.HealthChanged(target, before, after, caster.Id, spell, origin); // Units.OnHealthChange
         DeathRecaps.Hit(target, caster, spell, origin, after - before, ticks); // stageP: heals in the death recap
+        if (!linked && after > before) SoulLinks.HealReceived(target, after - before, ticks);
         if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, after - before);
     }
 
@@ -643,13 +744,13 @@ public static class Combat
         world.Corrupted.Killed(map, killer, mob); // stageL: a corrupted dungeon's points (451), the demon, its completion, the chest guards
         world.Hellgates.Killed(map, mob); // stageL: a hellgate's points (453), objective 2, the guardian, the minibosses' chest
         world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
-        world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
         world.Mists.Killed(map, mob, mistsLooters); // stageL: a mist boss's death line and its reward chest; phase B: a wisp's portal, a shrine room
         world.Mists.Standing(map, group, gain); // stageL mists phase B: the Brecilien standing of a mists kill's fame
 
         // PVE-DESIGN step 11: the journal's killmob missions, the bounties and a boss's season bonus, for the killer and its fame group;
         // a world boss's for every contributor too (its looters: in an open-world fight most of them are not in the killer's party).
         IReadOnlyList<Player> credited = bossLooters is null ? group : [.. group.Union(bossLooters)];
+        world.DragonAreas.Killed(map, mob, killer, credited);
         AlbionJournal.Killed(map, killer, mob, credited);
         TutorialJourney.MobKilled(killer, mob);
         world.Bounties.Killed(map, killer, mob, credited);

@@ -706,8 +706,18 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         CREATE INDEX IF NOT EXISTS kill_history_killer ON kill_history (killer, at);
         CREATE INDEX IF NOT EXISTS kill_history_victim ON kill_history (victim, at);
         """,
-        // v54 (analysis/work/stageR/assets/SPEC.md "Recovery"): a character's recovery vault tabs (Character.Recoveries; the items are bank_items
-        // rows of location '@RECOVERY@'), a row going with its character. IF NOT EXISTS: safe at whichever position a merge gives it.
+        // v54: the editable personal message shown by the social window and CharacterStats.
+        // Kept at v54 because this branch released it before upstream assigned v54 to recovery vaults. Migrate treats a
+        // duplicate column from the other branch's history as already applied.
+        """
+        ALTER TABLE characters ADD COLUMN statement TEXT NOT NULL DEFAULT '';
+        """,
+        // v56: the server-owned Journey Back block from a recent trade, marketplace fetch or storage withdrawal.
+        """
+        ALTER TABLE characters ADD COLUMN townportal_block INTEGER NOT NULL DEFAULT 0;
+        """,
+        // v56 (analysis/work/stageR/assets/SPEC.md "Recovery"): a character's recovery vault tabs (Character.Recoveries;
+        // the items are bank_items rows of location '@RECOVERY@'), a row going with its character.
         """
         CREATE TABLE IF NOT EXISTS recovery_vaults (
             character   TEXT NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -730,7 +740,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         + "flag, faction, reputation, reputation_at, dungeon_return, journal_tracked, expeditions, goals, black_market, "
         + "focus_stamp, learning_points, lp_stamp, use_flags, autolearn, infamy, mist_standing, mist_favor, loadouts, "
         + "faction_standing, faction_points, faction_changed_at, vanity, played_ms, tutorial_opening, portal_binding, avatar_ring, safe_portal, "
-        + "overcharge, fame_credits";
+        + "overcharge, fame_credits, statement, townportal_block";
 
     private readonly object _sync = new();
     private readonly SqliteConnection _db;
@@ -948,7 +958,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                             $direction, $previous, $left, $city, $transfer, $fame, $silver, $gold, $effects, $cooldowns, $focus, $mounted, $mountcd,
                             $flag, $faction, $reputation, $reputationat, $dungeon, $journal, $expeditions, $goals, $bm,
                             $focusstamp, $lp, $lpstamp, $useflags, $autolearn, $infamy, $miststanding, $mistfavor, $loadouts,
-                            $fstanding, $fpoints, $fchanged, $vanity, $played, $tutorial, $portal, $ring, $safeportal, $overcharge, $famecredits)
+                            $fstanding, $fpoints, $fchanged, $vanity, $played, $tutorial, $portal, $ring, $safeportal, $overcharge, $famecredits, $statement,
+                            $townportal)
                         """, tx, [("$account", c.Account.ToString()), .. CharacterValues(c)]))
                     insert.ExecuteNonQuery();
                 WriteContents(c, tx);
@@ -1085,7 +1096,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     infamy = $infamy, mist_standing = $miststanding, mist_favor = $mistfavor, loadouts = $loadouts,
                     faction_standing = $fstanding, faction_points = $fpoints, faction_changed_at = $fchanged,
                     vanity = $vanity, played_ms = $played, tutorial_opening = $tutorial,
-                    portal_binding = $portal, avatar_ring = $ring, safe_portal = $safeportal, overcharge = $overcharge, fame_credits = $famecredits
+                    portal_binding = $portal, avatar_ring = $ring, safe_portal = $safeportal, overcharge = $overcharge, fame_credits = $famecredits,
+                    statement = $statement, townportal_block = $townportal
                 WHERE id = $id
                 """, tx, CharacterValues(c)))
             if (update.ExecuteNonQuery() == 0) return false;
@@ -1107,9 +1119,24 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
 
     public void Dispose()
     {
+        lock (_saveSync)
+            if (_saves.State == System.Data.ConnectionState.Open)
+            using (var checkpoint = _saves.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                try { checkpoint.ExecuteNonQuery(); } catch (SqliteException) { }
+            }
         lock (_saveSync) _saves.Dispose();
         _saveIdle.Set();
+        lock (_sync)
+            if (_db.State == System.Data.ConnectionState.Open)
+            using (var checkpoint = _db.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                try { checkpoint.ExecuteNonQuery(); } catch (SqliteException) { }
+            }
         lock (_sync) _db.Dispose();
+        SqliteConnection.ClearAllPools();
     }
 
     /// <summary>Runs the schema steps the file has not had yet, each with its version bump in one transaction.</summary>
@@ -1122,7 +1149,15 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         for (; version < Migrations.Length; version++)
         {
             using var tx = Begin();
-            using (var step = Command(Migrations[version], tx)) step.ExecuteNonQuery();
+            using (var step = Command(Migrations[version], tx))
+            {
+                try { step.ExecuteNonQuery(); }
+                catch (SqliteException e) when (version + 1 is 54 or 55
+                                                && e.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Local cvn-play v54/v55 and upstream v54 used the same numbers for different additions.
+                }
+            }
             using (var set = Command($"PRAGMA user_version = {version + 1}", tx)) set.ExecuteNonQuery();
             tx.Commit();
             Log.Info("db", $"{path}: schema v{version + 1}");
@@ -1163,6 +1198,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         ("$safeportal", c.SafePortal is { } safe ? JsonSerializer.Serialize(safe) : null),
         ("$overcharge", c.Overcharge.Count > 0 ? JsonSerializer.Serialize(c.Overcharge) : null),
         ("$famecredits", c.FameCredits.Any(x => x != 0) ? JsonSerializer.Serialize(c.FameCredits) : null),
+        ("$statement", c.Statement),
+        ("$townportal", (int)c.TownPortalBlock),
     ];
 
     /// <summary>Inserts the items and the destiny board state of <paramref name="c"/> (the old rows are gone).</summary>
@@ -1233,6 +1270,9 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         // StageR smugglers: the standings of character_standings (the row replaced at every save).
         using (var standing = Command("INSERT OR REPLACE INTO character_standings (character, type, standing) VALUES ($id, 1, $standing)", tx,
                    ("$id", c.Id.ToString()), ("$standing", c.SmugglerStanding)))
+            standing.ExecuteNonQuery();
+        using (var standing = Command("INSERT OR REPLACE INTO character_standings (character, type, standing) VALUES ($id, 3, $standing)", tx,
+                   ("$id", c.Id.ToString()), ("$standing", c.DragonStanding)))
             standing.ExecuteNonQuery();
         if (c.Progression is not { } progression) return;
         using var put = Command("INSERT INTO progression (character, completed, levels, progress, tracked) VALUES ($id, $completed, $levels, $progress, $tracked)", tx,
@@ -1346,7 +1386,9 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     SafePortal = r.IsDBNull(51) ? null : JsonSerializer.Deserialize<SafePortalLog>(r.GetString(51)),
                     Overcharge = r.IsDBNull(52) ? [] : JsonSerializer.Deserialize<List<OverchargeSlot>>(r.GetString(52)) ?? [],
                     FameCredits = Five(r, 53),
-                    Account = Guid.Parse(r.GetString(54)),
+                    Statement = r.GetString(54),
+                    TownPortalBlock = (byte)r.GetInt32(55),
+                    Account = Guid.Parse(r.GetString(56)),
 
                 });
             }
@@ -1405,7 +1447,11 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         using (var standings = Command("SELECT type, standing FROM character_standings WHERE character = $id", null, ("$id", c.Id.ToString())))
         using (var r = standings.ExecuteReader())
             while (r.Read())
-                if (r.GetInt32(0) == Systems.Smugglers.StandingType) c.SmugglerStanding = r.GetInt64(1);
+                switch (r.GetInt32(0))
+                {
+                    case Systems.Smugglers.StandingType: c.SmugglerStanding = r.GetInt64(1); break;
+                    case 3: c.DragonStanding = r.GetInt64(1); break;
+                }
         using (var select = Command("""
                    SELECT location, tab, slot, uniquename, count, quality, durability, active, passive, fame, soul
                    FROM bank_items WHERE character = $id ORDER BY location, tab, slot

@@ -7,7 +7,7 @@ namespace AlbionLocal.Server;
 /// <summary>
 /// What holds <see cref="World.Sync"/> right now, for <see cref="WorldWatchdog"/> (public issue #28): the world tick
 /// (<see cref="WorldLoop"/>) or an operation request (<see cref="Network.AlbionSession.OnRequest"/>), with the time it started. Written
-/// under the lock, read without it (a diagnostic, so a torn view between two writers is harmless).
+/// under the lock, read without it.
 /// </summary>
 public static class WorldActivity
 {
@@ -19,28 +19,44 @@ public static class WorldActivity
     }
 
     // Three fields, not one object: naming the holder allocates nothing on the request path (a Move is a request, ten a second a player).
+    // The gate makes Current return fields from one complete update; without it the watchdog could pair an old What with a
+    // new Since when a nested request is restored and report the process uptime as the world lock's held time.
+    private static readonly object Gate = new();
     private static string? _what, _who;
     private static long _since;
 
     /// <summary>The holder now; null = nothing known holds the lock.</summary>
-    public static Entry? Current => Volatile.Read(ref _what) is { } what ? new Entry(what, Volatile.Read(ref _who), Volatile.Read(ref _since)) : null;
+    public static Entry? Current
+    {
+        get
+        {
+            lock (Gate)
+                return _what is { } what ? new Entry(what, _who, _since) : null;
+        }
+    }
 
     /// <summary><paramref name="what"/> of <paramref name="who"/> starts; the previous holder, to hand back to <see cref="Restore"/> (a bot's request inside a tick).</summary>
     public static Entry? Enter(string what, string? who = null)
     {
-        var previous = Current;
-        Volatile.Write(ref _since, Stopwatch.GetTimestamp());
-        Volatile.Write(ref _who, who);
-        Volatile.Write(ref _what, what);
-        return previous;
+        lock (Gate)
+        {
+            var previous = _what is { } previousWhat ? new Entry(previousWhat, _who, _since) : (Entry?)null;
+            _since = Stopwatch.GetTimestamp();
+            _who = who;
+            _what = what;
+            return previous;
+        }
     }
 
     /// <summary>The holder before the matching <see cref="Enter"/> again.</summary>
     public static void Restore(Entry? previous)
     {
-        Volatile.Write(ref _since, previous?.Since ?? 0);
-        Volatile.Write(ref _who, previous?.Who);
-        Volatile.Write(ref _what, previous?.What);
+        lock (Gate)
+        {
+            _since = previous?.Since ?? 0;
+            _who = previous?.Who;
+            _what = previous?.What;
+        }
     }
 
     /// <summary><see cref="Enter"/> until the scope's end (<c>using var _ = WorldActivity.Hold(...)</c>).</summary>

@@ -7,7 +7,11 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.UseFunction, Status = SessionStatus.InWorld)]
     private AlbionResponse? UseTutorialFunction(UseFunctionRequest req)
     {
-        if (Player is { } p) Systems.OpeningTutorial.FunctionUsed(p, req.aia);
+        if (Player is { } p)
+        {
+            Systems.OpeningTutorial.FunctionUsed(p, req.aia);
+            p.World.DragonAreas.FunctionUsed(p, req.aia);
+        }
         return null;
     }
     [Handles(OperationCodes.QuestGiverRequest, Status = SessionStatus.InWorld)]

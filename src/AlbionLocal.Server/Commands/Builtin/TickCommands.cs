@@ -23,5 +23,9 @@ public static class TickCommands
             $"{profile.Ticks} ticks of {ctx.World.Config.TickTime.TotalMilliseconds:0} ms: average {average:0.00} ms, peak {max:0.0} ms"));
         foreach (var (name, avg, peak) in sections.Take(6))
             ctx.Reply(string.Create(CultureInfo.InvariantCulture, $"  {name}: {avg:0.000} ms, peak {peak:0.0} ms"));
+        var saves = ctx.World.Saves.Snapshot();
+        ctx.Reply(string.Create(CultureInfo.InvariantCulture,
+            $"  saves: {saves.Dirty} dirty, {saves.Queued} queued, {saves.Retrying} retrying; last {saves.LastBatch} snapshot(s) in {saves.LastWriteMs:0} ms, "
+            + $"{saves.Attempts} attempt(s), {saves.Failures} failed"));
     }
 }

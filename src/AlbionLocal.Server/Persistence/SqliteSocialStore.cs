@@ -22,12 +22,13 @@ public sealed partial class SqliteCharacterRepository : ISocialStore
                 while (r.Read()) mutes.Add((Guid.Parse(r.GetString(0)), Guid.Parse(r.GetString(1)), r.GetString(2), new DateTime(r.GetInt64(3), DateTimeKind.Utc)));
             // A profile of every character a friend or request row names (the friends list shows offline ones too).
             using (var select = Command("""
-                       SELECT id, name, template, faction, last_left_at FROM characters
+                       SELECT id, name, statement, template, avatar_ring, appearance, faction, last_left_at FROM characters
                        WHERE id IN (SELECT a FROM friends UNION SELECT b FROM friends UNION SELECT from_char FROM friend_requests UNION SELECT to_char FROM friend_requests)
                        """, null))
             using (var r = select.ExecuteReader())
                 while (r.Read())
-                    profiles[Guid.Parse(r.GetString(0))] = new SocialProfile(r.GetString(1), r.GetInt32(2), (byte)r.GetInt32(3), r.GetInt64(4));
+                    profiles[Guid.Parse(r.GetString(0))] = new SocialProfile(
+                        r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), (byte)r.GetInt32(5), (byte)r.GetInt32(6), r.GetInt64(7));
             return new SocialData(friends, requests, mutes, profiles);
         }
     }

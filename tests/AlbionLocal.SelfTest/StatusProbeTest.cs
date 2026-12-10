@@ -43,6 +43,6 @@ public static class StatusProbeTest
             Check(probe?.AppId == "Albion.StatusServer" && client.Responses.Count == 0,
                 "the separate status application needs no account login or operation response");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 }

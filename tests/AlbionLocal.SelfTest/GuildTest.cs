@@ -27,6 +27,7 @@ public static class GuildTest
         ("guild: invite errors 4240/4242/4243/4244/4245/4247, decline (510), expiry, accept (103/349/104 kind 1), NewCharacter 8/9/44", Invite),
         ("guild: ranks by tag (104 kind 4, 349), kick rule, GM hand-over by tag, leave with successor, disband, Pvp.Of G", Ranks),
         ("guild: login (Join 56/58/71, 104/103/349), offline 104, restart keeps guild and roles", LoginAndRestart),
+        ("guild: GuildUpdate member rows carry online and offline avatar, avatar ring and body type", MemberPortraits),
         ("guild pve: presets, levels and perks (fame, silver, gathering, repair), xp from fame, no friendly fire", Perks),
         ("guild pve: a shared kill without a party, the silver tax into the account (103 kind 2), payout, contracts, saved", SharedHunt),
         ("guild account: deposit (UpdateMoney, bare rc 0, 103 kind 2, saved), too little silver / gold / no guild refused, withdrawal by right (issue #20)", Account),
@@ -302,6 +303,48 @@ public static class GuildTest
         var back = town.World.Guilds.Find("wolves");
         Check(back is { Members.Count: 2 } && back.Id == g.Id && back.Find(a.Id)!.Role == GuildRole.Guildmaster && back.Find(b.Id)!.Role == GuildRole.Officer
               && back.Logo == g.Logo && back.Tags.SequenceEqual(g.Tags) && back.Banner == "BANNER_X", "restart: guild, roles, crest, tags and banner kept");
+    }
+
+    private static void MemberPortraits()
+    {
+        using var arena = new Arena(config: new ServerConfig { JoinByCharacterId = true, GuildCreateCost = 0, GuildRejoinCooldownMinutes = 0 });
+        var world = arena.World;
+        var (_, _, a) = arena.Join("Anna", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, pb, b) = arena.Join("Boris", new InventoryItem("T4_MAIN_SWORD"));
+        (a.Character.Template, a.Character.AvatarRing, a.Character.Appearance) = (4, 2, 1);
+        (b.Character.Template, b.Character.AvatarRing, b.Character.Appearance) = (138, 58, 1);
+        arena.Characters.Save(a.Character.Clone());
+        arena.Characters.Save(b.Character.Clone());
+        Guild? g = null;
+        lock (world.Sync)
+        {
+            Check(world.Guilds.Create(a, "Portraits", GuildLogo.Default, "", out _) == 0
+                  && world.Guilds.Invite(a, "Boris", out _, out _) == 0 && world.Guilds.Accept(b, out g) == 0,
+                  "Anna founds Portraits and Boris joins");
+        }
+
+        static int Row(Guid[]? ids, Guid id)
+        {
+            var index = ids is null ? -1 : Array.IndexOf(ids, id);
+            Check(index >= 0, $"{id} is in the GuildUpdate member rows");
+            return index;
+        }
+
+        var online = world.Guilds.FullUpdate(g!, tutorial: false);
+        Check(Row(online.cf2, a.Character.Id) is var ai && Row(online.cf2, b.Character.Id) is var bi
+              && online.cf7![ai] == 1 && online.cf8![ai] == 4 && online.cf9![ai] == 2
+              && online.cf7[bi] == 1 && online.cf8[bi] == 138 && online.cf9[bi] == 58,
+              "online GuildUpdate rows carry body, visible avatar and avatar ring");
+
+        lock (world.Sync) pb.Disconnect();
+        var update = world.Guilds.PlayerUpdate(g!.Find(b.Character.Id)!, Guilds.KindUpdate, online: false);
+        Check(update is { cfx: 58, cfw: 138, cfz: 1 },
+              "GuildPlayerUpdated keeps the visible portrait and body after disconnect");
+        var offline = world.Guilds.FullUpdate(g, tutorial: false);
+        Check(Row(offline.cf2, a.Character.Id) is var offAi && Row(offline.cf2, b.Character.Id) is var offBi
+              && offline.cf7![offAi] == 1 && offline.cf8![offAi] == 4 && offline.cf9![offAi] == 2
+              && offline.cf7[offBi] == 1 && offline.cf8[offBi] == 138 && offline.cf9[offBi] == 58,
+              "offline GuildUpdate rows keep body, visible avatar and avatar ring");
     }
 
     private static void Perks()

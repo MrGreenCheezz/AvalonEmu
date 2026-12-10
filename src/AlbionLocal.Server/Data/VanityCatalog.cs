@@ -40,7 +40,7 @@ public sealed class VanityCatalog
     /// <see cref="AccountUnlock"/> (accountwidevanityunlockneeded), or when it is in the unlocked list of UpdateUnlockedAvatars 222 /
     /// UpdateUnlockedAvatarRings 223 (or the founder/starter level suffices).
     /// </summary>
-    public sealed record AvatarEntry(int Number, string Name, bool Locked, string AccountUnlock);
+    public sealed record AvatarEntry(int Number, string Name, bool Locked, bool Hidden, string AccountUnlock);
 
     /// <summary>avatars.xml &lt;avatars&gt; in file order (AVATAR_01 = 0, the default).</summary>
     public IReadOnlyList<AvatarEntry> Avatars { get; private init; } = [];
@@ -182,7 +182,8 @@ public sealed class VanityCatalog
         foreach (var a in avatars.Element("peraccountavatarrings")?.Elements("avatarring") ?? [])
             Add(UnlockType.AvatarRing, (string?)a.Attribute("name") ?? "", a);
         static List<AvatarEntry> Entries(IEnumerable<XElement> list) => [.. list.Select((a, i) => new AvatarEntry(i, (string?)a.Attribute("name") ?? "",
-            (bool?)a.Attribute("locked") ?? false, (string?)a.Attribute("accountwidevanityunlockneeded") ?? ""))];
+            (bool?)a.Attribute("locked") ?? false, (bool?)a.Attribute("hidden") ?? false,
+            (string?)a.Attribute("accountwidevanityunlockneeded") ?? ""))];
         var catalog = new VanityCatalog(all, categories)
         {
             Avatars = Entries(avatars.Element("avatars")?.Elements("avatar") ?? []),

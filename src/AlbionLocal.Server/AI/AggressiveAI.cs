@@ -34,7 +34,9 @@ namespace AlbionLocal.Server.AI;
 /// <see cref="BehaviourAI"/> (stageD mobspells), through <see cref="Act"/> before the chase and the swing.</item>
 /// <item><b>Leash</b> (<see cref="Reset"/>): farther from home than pursuitradius (<see cref="PassiveAI"/>: passivepursuitradius;
 /// 0 = no distance leash), no valid threat left, or CombatSettings.MobLeashNoHit since its last swing while the target is out
-/// of reach (§9 Q3: counted from the mob's last Attack, as captured). Then the MOB_RETURNHOME buff (or the mob's returnhomespell), the run home with spell immunity, the refill
+/// of reach (§9 Q3: counted from the mob's last Attack, as captured). A momentary loss of sight does not start that timer: the
+/// mob keeps pathing until it sees the target again or one of the real leash bounds ends the fight. Then the MOB_RETURNHOME buff
+/// (or the mob's returnhomespell), the run home with spell immunity, the refill
 /// and the clear on arrival.</item>
 /// </list>
 /// Touched only under <see cref="World.Sync"/>.
@@ -326,8 +328,10 @@ public class AggressiveAI(Mob me) : MobAI(me)
         var sees = grid is null || grid.Sight(here, there);
         if (distance > reach || !sees)
         {
-            var leash = distance > reach ? "no hit while out of reach" : "no hit while out of sight";
-            if (world.Now - _lastSwing >= world.Combat.MobLeashNoHit && !world.Modules.LeaveCombatBlocked(Me, leash))
+            // Sight and reach are separate toggles. Only an out-of-reach target starts the no-hit leash; a target merely hidden
+            // behind a wall or rock remains in combat while the mob paths around the obstacle.
+            const string leash = "no hit while out of reach";
+            if (distance > reach && world.Now - _lastSwing >= world.Combat.MobLeashNoHit && !world.Modules.LeaveCombatBlocked(Me, leash))
             {
                 Reset(world, map, leash);
                 return;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AlbionLocal.Photon.Serialization;
 using AlbionLocal.Server;
 using AlbionLocal.Server.Entities;
@@ -19,6 +20,7 @@ public static class WorldTest
         ("world: saves after the change delay, with the periodic save, at once on disconnect", Saves),
         ("scripts: item script and player hooks at join, moves, item add and logout; none in the server; a conflict stops", Scripts),
         ("bars: join fills them, regeneration is lazy up to the cap", Bars),
+        ("watchdog: concurrent activity reads always see one complete holder", ActivitySnapshots),
     ];
 
     /// <summary>Records every call; bound by a mask without '@', so the sword's enchantment has it too.</summary>
@@ -226,6 +228,7 @@ public static class WorldTest
         Check(Saved().Inventory.Count == 0, "an item change is not written before the delay");
         Ticks(1);
         Check(Saved().Inventory is [{ Name: "T4_ORE", Count: 3 }], "and written 2 s after the change");
+        Check(world.Saves.Snapshot() is { Queued: 0, Retrying: 0, Attempts: > 0, LastBatch: 1 }, "the save diagnostics name the completed batch");
         Walk(4, 4);
         Ticks(30);
         Check(Saved().PositionX == 0, "a walk waits for the periodic save");
@@ -237,6 +240,52 @@ public static class WorldTest
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    /// <summary>
+    /// A request nests inside a tick, so the reader runs while Enter/Restore are replacing the holder. Every snapshot must be one of
+    /// the complete states; a torn What/Since pair used to make the watchdog report millions of seconds of lock time.
+    /// </summary>
+    private static void ActivitySnapshots()
+    {
+        var before = WorldActivity.Current;
+        using var stop = new CancellationTokenSource();
+        var tick = new WorldActivity.Entry(WorldLoop.TickActivity, null, Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+        var moveSince = tick.Since + 1;
+        var bad = 0;
+        var reads = 0L;
+        try
+        {
+            WorldActivity.Restore(tick);
+            var readers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var current = WorldActivity.Current;
+                    Interlocked.Increment(ref reads);
+                    if (current is null) continue;
+                    var complete = current.Value.What == WorldLoop.TickActivity
+                        ? current.Value is { Who: null } a && a.Since == tick.Since
+                        : current.Value.What == "<- Move"
+                          && current.Value.Who == "world test"
+                          && current.Value.Since >= moveSince;
+                    if (!complete) Interlocked.Increment(ref bad);
+                }
+            })).ToArray();
+            for (var i = 0; i < 100_000; i++)
+            {
+                WorldActivity.Restore(tick);
+                WorldActivity.Enter("<- Move", "world test");
+            }
+            stop.Cancel();
+            Task.WaitAll(readers);
+            Check(bad == 0 && reads > 0, $"100000 tick/request transitions: {reads} reads, {bad} mixed states");
+        }
+        finally
+        {
+            stop.Cancel();
+            WorldActivity.Restore(before);
+        }
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);

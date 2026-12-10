@@ -118,11 +118,13 @@ public static class RandomDungeonTest
     private static void Generator()
     {
         var data = Store.Dungeons;
-        Check(data.Generators.Count > 30 && data.Exits.ContainsKey("T4_PORTAL_ROYAL_SOLO") && data.Visualizations.ContainsKey("PORTAL_SOLO")
+        Check(data.Generators.Count > 30 && data.Exits.ContainsKey("T4_PORTAL_ROYAL_SOLO") && data.RandomExits.ContainsKey("T4_PORTAL_ROYAL_SOLO") && data.Visualizations.ContainsKey("PORTAL_SOLO")
+              && data.RandomExits["T4_HERETIC"] is { Fixed: false } && data.FixedExits["T4_HERETIC"] is { Fixed: true }
+              && data.Exits["T4_HERETIC"] is { Fixed: false }
               && data.Templates.Count(t => true) > 100 && data.EmptyLifetime("SOLO") == 30 && data.EmptyLifetime("ELITE") == 7200 && data.EmptyLifetime("VETERAN") == 300
               && data.MaxLifetimeSeconds == 87000 && data.Difficulties[2] is { Silver: 1.8768, MobFame: 1.6592, MobModifier: "MOB_RANDOM_DUNGEON_BUFF_02" }
               && data.ClusterTypeFor("SAFEAREA", "HERETIC_RANDOM_DUNGEON_PORTAL_SOLO") == "RD_SAFEAREA" && data.ClusterTypeFor("NO_SUCH", null) == "DUNGEON_SAFEAREA",
-              "randomdungeons.xml: generators, exits, visualizations, lifetimes (SOLO 30, ELITE 7200, default 300, max 87000), level 2 factors, RD_SAFEAREA");
+              "randomdungeons.xml: generators, RandomExit/FixedExit split with T4_HERETIC in both (random wins Exits), lifetimes, level 2 factors, RD_SAFEAREA");
         Check(DungeonGenerator.RotateMask(DungeonGenerator.F, 1) == DungeonGenerator.R && DungeonGenerator.RotateMask(DungeonGenerator.L, 1) == DungeonGenerator.F
               && DungeonGenerator.RotateMask(3, 2) == 12 && DungeonGenerator.UsageFits("First", 1, 1) && DungeonGenerator.UsageFits("FirstAndOthers", 2, 3)
               && DungeonGenerator.UsageFits("LastAndOthers", 2, 3) && DungeonGenerator.UsageFits("Others", 2, 3) && !DungeonGenerator.UsageFits("Others", 3, 3)
@@ -234,6 +236,13 @@ public static class RandomDungeonTest
               && corrupted.Count is >= 5 and <= 18 && portal is { c8z: true, c8r: null } && corrupted.All(e => e.Info.Corrupted),
               $"the map fills floor(67 x 0.5) = 33 SOLO markers at once, T4_PORTAL_ROYAL_SOLO and about a third CORRUPTED_SOLO_NONLETHAL (key 12 true, no key 4) (got {filled.Count}, {corrupted.Count} corrupted)");
 
+        var duplicate = world.Dungeons.SpawnOnMarker(map, marker!, "T4_HERETIC");
+        var duplicateEvent = peer.Events.LastOrDefault(e => Code(e) == (int)EventCodes.NewRandomDungeonExit
+            && Convert.ToInt64(e.Parameters[0]) == duplicate.Id)?.Parameters;
+        Check(duplicate.Info is { Fixed: false } && duplicateEvent is not null && duplicateEvent[3] is "T4_HERETIC"
+              && !duplicateEvent.ContainsKey(5) && !duplicateEvent.ContainsKey(10),
+              "T4_HERETIC also names a FixedExit: a RandomExitPositionMarker still sends the RandomExit (key 5/10 absent, not a fixed-exit component)");
+
         var exit = world.Dungeons.SpawnOnMarker(map, marker!, "T4_PORTAL_ROYAL_SOLO");
         var sent = peer.Events.Where(e => Code(e) == (int)EventCodes.NewRandomDungeonExit && Convert.ToInt64(e.Parameters[0]) == exit.Id).ToList();
         var p = sent.FirstOrDefault()?.Parameters;
@@ -241,7 +250,8 @@ public static class RandomDungeonTest
         {
             ["SWAMP_GREEN_RANDOM_EXIT_10x10_PORTAL_SOLO_A"] = 225, ["SWAMP_GREEN_RANDOM_EXIT_10x10_PORTAL_SOLO_B"] = 226, ["SWAMP_GREEN_RANDOM_EXIT_10x10_PORTAL_SOLO_C"] = 227,
         };
-        Check(sent.Count == 1 && p is not null && !p.ContainsKey(2) && p[3] is "T4_PORTAL_ROYAL_SOLO" && p[4] is "RD_SAFEAREA" && p[6] is string prefab
+        Check(sent.Count == 1 && p is not null && !p.ContainsKey(2) && p[3] is "T4_PORTAL_ROYAL_SOLO" && p[4] is "RD_SAFEAREA"
+              && !p.ContainsKey(5) && !p.ContainsKey(10) && p[6] is string prefab
               && prefabs.TryGetValue(prefab, out var vis) && p[7] is int k7 && k7 == vis && p[18] is 1 && p[17] is -1L && p[21] is "" && p[8] is true && p[9] is byte
               && p[15] is (byte)0 && p[20] is (byte)0 && p[1] is float[] { Length: 2 } xz && xz[0] == 90 && xz[1] == -260
               && p.Keys.Where(x => x < 250).Order().SequenceEqual(new byte[] { 0, 1, 3, 4, 6, 7, 8, 9, 15, 17, 18, 20, 21 }),

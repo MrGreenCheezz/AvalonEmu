@@ -143,6 +143,16 @@ public sealed record BuffLimit(double Min, double Max, double AbsoluteMin)
 /// </summary>
 public sealed record DangerBonus(double FameFactor, double MobLootFactor, double MobSilverLootFactor, double GatheringFameFactor = 1, double FishingFameFactor = 1);
 
+/// <summary>
+/// gamedata.xml &lt;TownPortalSettings&gt;: the Journey Back load cap and the client-authored cost inputs. The 345319 values are
+/// maxLoad 1.0, distancecap 10, distance modifier 0.5, cost modifier 0.225 and base cost 100 silver.
+/// </summary>
+public sealed record TownPortalSettings(double MaxLoad, double DistanceCostCap, double DistanceModifier, double CostModifier, double BaseCost,
+    double FailedSlotSeconds)
+{
+    public static TownPortalSettings Default { get; } = new(1, 10, 0.5, 0.225, 100, 2);
+}
+
 /// <summary>gamedata.xml DurabilityIndicator: applies from <see cref="Min"/> percent durability up to the next row.</summary>
 public sealed record DurabilityIndicator(
     [property: JsonPropertyName("min")] double Min,
@@ -216,6 +226,9 @@ public sealed class GameData
     /// golden check leaves it out; 10 when the element is missing.
     /// </summary>
     [JsonIgnore] public double ClusterChangeCooldownSeconds { get; init; } = 10;
+
+    /// <summary>gamedata.xml &lt;TownPortalSettings&gt;: Journey Back's load cap and cost inputs.</summary>
+    [JsonIgnore] public TownPortalSettings TownPortal { get; init; } = TownPortalSettings.Default;
 
     /// <summary>
     /// gamedata.xml &lt;PortalSettings bindingresetdays="7"/&gt;: the days between two removals of a city portal binding (the client's
@@ -593,6 +606,16 @@ public sealed class GameData
             Items = itemData,
             ClusterChangeCooldownSeconds = gd.Num(Attr(gamedata.Descendants("ClusterChange").FirstOrDefault() ?? new XElement("none"), "cooldownseconds"),
                 "cooldownseconds", "<ClusterChange>", 10),
+            TownPortal = gamedata.Descendants("TownPortalSettings").FirstOrDefault() is { } portal
+                ? new TownPortalSettings(
+                    gd.Num(Attr(portal, "maxLoad"), "maxLoad", "<TownPortalSettings>", TownPortalSettings.Default.MaxLoad),
+                    gd.Num(Attr(portal, "distanceCostCap"), "distanceCostCap", "<TownPortalSettings>", TownPortalSettings.Default.DistanceCostCap),
+                    gd.Num(Attr(portal, "distanceModifier"), "distanceModifier", "<TownPortalSettings>", TownPortalSettings.Default.DistanceModifier),
+                    gd.Num(Attr(portal, "costModifier"), "costModifier", "<TownPortalSettings>", TownPortalSettings.Default.CostModifier),
+                    gd.Num(Attr(portal, "baseCost"), "baseCost", "<TownPortalSettings>", TownPortalSettings.Default.BaseCost),
+                    gd.Num(Attr(portal, "slotDisabledTimeAfterTownPortalFailedByServerInSec"),
+                        "slotDisabledTimeAfterTownPortalFailedByServerInSec", "<TownPortalSettings>", TownPortalSettings.Default.FailedSlotSeconds))
+                : TownPortalSettings.Default,
             PortalBindingResetDays = gd.Num(Attr(gamedata.Descendants("PortalSettings").FirstOrDefault() ?? new XElement("none"), "bindingresetdays"),
                 "bindingresetdays", "<PortalSettings>", 7),
             CollisionRadius = chars.Num(Attr(dv, "collisionradius"), "collisionradius", "<DefaultValues>", DefaultCollisionRadius),

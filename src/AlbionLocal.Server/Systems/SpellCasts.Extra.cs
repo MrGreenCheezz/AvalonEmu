@@ -12,10 +12,14 @@ namespace AlbionLocal.Server.Systems;
 /// whose node set it (<see cref="Holder"/>, ReplaceSpellSlotWithMultiSpell key 0), until <see cref="End"/>; castableonlyonce ends it
 /// with its cast.
 /// </summary>
-public sealed record MultiSlot(SpellTemplate Spell, SpellTemplate Holder, long End, bool Once, byte Index = 0);
+public sealed record MultiSlot(SpellTemplate Spell, SpellTemplate Holder, long End, bool Once, double TimeoutCooldown, byte Index = 0);
 
-/// <summary>A stored target of storetargets (stageN spells2): its tag (null: none), the unit (null: a point) and where, until a GameTimeStamp.</summary>
-public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long Until);
+/// <summary>
+/// A stored target of storetargets (stageN spells2): its tag (null: none), the unit (null: a point), where and until a
+/// GameTimeStamp, plus the client id/class and storage kind carried by StoredTargetsUpdate.
+/// </summary>
+public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long Until,
+    long TargetId = 0, byte TargetClass = 0, byte StoredType = 0);
 
 /// <summary>
 /// The instant effects of stageD effects batch 2 and 3 (SPEC §7) that the effect tree runs (<see cref="Run"/>): multispell and
@@ -47,16 +51,22 @@ public static partial class SpellCasts
         var until = c.Ticks + Seconds(SpellTemplate.Float(node, "time", 1));
         var most = Math.Max(1, (int)SpellTemplate.Float(node, "maxtargets", 1));
         p.Combat.Stored.RemoveAll(s => s.Until <= c.Ticks);
+        var cls = (byte)SpellTargets.Parse((string?)node.Attribute("target"));
         if ((string?)node.Attribute("target") == "ground")
         {
             var area = c.Map.Objects.Values.OfType<SpellArea>().Where(a => a.Owner == p && a.Holder == spell && !a.Gone).MaxBy(a => a.Start);
-            p.Combat.Stored.Add(new StoredTarget(tag, null, area?.Origin ?? c.Point, until));
+            p.Combat.Stored.Add(new StoredTarget(tag, null, area?.Origin ?? c.Point, until, area?.Id ?? 0, cls, 1));
         }
         else
             foreach (var target in Targets(c, node))
-                p.Combat.Stored.Add(new StoredTarget(tag, target ?? p, SpellMovement.PositionOf(target ?? p, c.Ticks), until));
+            {
+                var unit = target ?? p;
+                p.Combat.Stored.Add(new StoredTarget(tag, unit, SpellMovement.PositionOf(unit, c.Ticks), until, unit.Id, cls, 0));
+            }
         var mine = p.Combat.Stored.Where(s => s.Tag == tag).ToList();
-        foreach (var old in mine.Take(Math.Max(0, mine.Count - most))) p.Combat.Stored.Remove(old);
+        var old = mine.Take(Math.Max(0, mine.Count - most)).ToList();
+        foreach (var removed in old) p.Combat.Stored.Remove(removed);
+        SendStored(p, mine.Except(old), old.Select(s => s.TargetId));
     }
 
     /// <summary>removestoredtargets numberoftargets tag: the oldest stored targets of the tag (none: of any tag) go.</summary>
@@ -64,7 +74,27 @@ public static partial class SpellCasts
     {
         var tag = (string?)node.Attribute("tag") is { Length: > 0 } t ? t : null;
         var count = Math.Max(1, (int)SpellTemplate.Float(node, "numberoftargets", 1));
-        foreach (var s in c.Caster.Combat.Stored.Where(s => tag is null || s.Tag == tag).Take(count).ToList()) c.Caster.Combat.Stored.Remove(s);
+        var removed = c.Caster.Combat.Stored.Where(s => tag is null || s.Tag == tag).Take(count).ToList();
+        foreach (var s in removed) c.Caster.Combat.Stored.Remove(s);
+        SendStored(c.Caster, [], removed.Select(s => s.TargetId));
+    }
+
+    /// <summary>Sends the added stored targets and the ids this update removed to the caster's client (event 23).</summary>
+    private static void SendStored(Player p, IEnumerable<StoredTarget> added, IEnumerable<long> removed)
+    {
+        var targets = added.ToList();
+        var gone = removed.Where(id => id != 0).Distinct().ToArray();
+        if (targets.Count == 0 && gone.Length == 0) return;
+        p.Session.Send(new StoredTargetsUpdateEvent
+        {
+            ddn = p.Id,
+            d0j = [.. targets.Select(s => s.TargetId)],
+            d0k = [.. targets.Select(s => s.Until)],
+            d0l = [.. targets.Select(s => s.TargetClass)],
+            d0m = [.. targets.Select(s => s.StoredType)],
+            d0n = [.. targets.Select(s => s.Tag ?? "")],
+            d0o = gone,
+        });
     }
 
     /// <summary>
@@ -85,7 +115,7 @@ public static partial class SpellCasts
     /// <c>spell</c> until hit + timewindow; the caster gets ReplaceSpellSlotWithMultiSpell (457) {0 the holding spell, 1 the node's client
     /// effect index, 2 Int64 the window's end} (114814: 5 of 5 captured {0 SPEEDARCHER_KITE, 1 0, 2 = CastFinished key 5 + 8.08 s}; key 1
     /// read as the index, as NewSpellEffectArea key 5: the captured node is index 0). The client swaps the slot itself and turns it back
-    /// at the end; timeoutcooldown and the extended windows are its own display.
+    /// at the end. The server blocks the holder during the window and applies timeoutcooldown when the window expires.
     /// </summary>
     private static void Multi(SpellContext c, SpellTemplate spell, XElement node, int index)
     {
@@ -95,10 +125,36 @@ public static partial class SpellCasts
             Combat.LogOnce("multi:" + spell.Name, $"multispell of {spell.Name} on slot {(string?)node.Attribute("slot")} is not supported (a transformation slot or unknown spell)");
             return;
         }
+        // A successful Knuckle Counter ends its defensive channel so the client leaves the channel state and accepts W2.
+        if (spell.Name == "KNUCKLE_COUNTER_MULTI" && p.Combat.Channel is { Template.Name: "KNUCKLE_COUNTER_CHANNELING" })
+            EndChannel(p, ChannelEnd.Completed);
         var end = c.Ticks + Seconds(SpellTemplate.Float(node, "timewindow"));
-        p.Combat.Multi[slot] = new MultiSlot(next, spell, end, SpellTemplate.Bool(node, "castableonlyonce", true), (byte)index);
+        var state = new MultiSlot(next, spell, end, SpellTemplate.Bool(node, "castableonlyonce", true),
+            SpellTemplate.Float(node, "timeoutcooldown"), (byte)index);
+        p.Combat.Multi[slot] = state;
         p.Session.Send(new ReplaceSpellSlotWithMultiSpellEvent { dva = spell.Id, dvb = (byte)index, dvc = end, Extra = new() { [1] = (byte)index } }); // key 1 sent at 0 too, as captured
+        if (p.Map is { } map && state.TimeoutCooldown > 0)
+            At(p.World, map, end, () => ExpireMulti(p, map, slot, state));
+        if (spell.Name == "KNUCKLE_COUNTER_MULTI")
+            Log.Info("combat", $"'{p.Character.Name}' Knuckle Counter ready: stored target "
+                + $"{Stored(p, next, c.Ticks)?.Unit?.Id ?? 0}, W2 -> {next} for {(end - c.Ticks) / (double)TimeSpan.TicksPerSecond:0.#} s");
         Log.Debug("combat", $"'{p.Character.Name}' slot {slot}: {next} until its window ends");
+    }
+
+    /// <summary>The natural end of a multispell window: the holder becomes castable again after timeoutcooldown.</summary>
+    private static void ExpireMulti(Player p, Map map, byte slot, MultiSlot state)
+    {
+        if (p.Map != map || !p.Combat.Multi.TryGetValue(slot, out var current) || !ReferenceEquals(current, state)) return;
+        p.Combat.Multi.Remove(slot);
+        if (state.TimeoutCooldown <= 0) return;
+        var span = Seconds(state.TimeoutCooldown * CooldownFactorOf(p));
+        var ready = state.End + span;
+        p.Combat.Cooldowns[state.Holder.Id] = ready;
+        p.Session.Send(new SpellCooldownUpdateEvent
+        {
+            dy7 = [slot], dy8 = [ready], dy9 = [state.End], dza = [span], dzb = [0],
+        });
+        Log.Debug("combat", $"'{p.Character.Name}' multi {state.Holder} timed out: {state.TimeoutCooldown:0.##} s cooldown");
     }
 
     /// <summary>
@@ -126,7 +182,12 @@ public static partial class SpellCasts
     /// <summary>A finished cast of a multispell's follow-up ends its window when it is castableonlyonce (its own multispell, if any, sets the next one at its hit).</summary>
     private static void MultiCast(Player p, PendingCast cast)
     {
-        if (p.Combat.Multi.TryGetValue(cast.Slot, out var m) && m.Spell == cast.Spell && m.Once) p.Combat.Multi.Remove(cast.Slot);
+        if (!p.Combat.Multi.TryGetValue(cast.Slot, out var m) || m.Spell != cast.Spell || !m.Once) return;
+        p.Combat.Multi.Remove(cast.Slot);
+        // The client returns the slot to its holder after the follow-up. Keep the follow-up's cooldown on the holder as well, so the
+        // server cannot accept another holder cast before the displayed W2 cooldown has run out.
+        if (p.Combat.Cooldowns.TryGetValue(cast.Spell.Id, out var ready))
+            p.Combat.Cooldowns[m.Holder.Id] = Math.Max(p.Combat.Cooldowns.GetValueOrDefault(m.Holder.Id), ready);
     }
 
     // ---- teleport (blink, SPEC §5.2) ----
@@ -340,12 +401,11 @@ public static partial class SpellCasts
     /// else the unit nearest the caster within maxdistance that does), then every interval on the next, the matching unit nearest the last
     /// within maxdistance (not the last one; with onlyuniquetargets none hit before), maxcount times in all while one is found. chaintarget
     /// is a class (<see cref="SpellTargets.Effect"/>; absent = enemy; stageJ pvp-spells SPEC §2.6): enemy and all hop over the mobs, friendall
-    /// (CELESTIAL_SPHERE) over the caster and its Friends; the chained spell's own class narrows by kind. Server-side only: TODO
-    /// NewChainSpell (115) / UpdateChainSpell (116), the client's beam, are not captured, so the hops show as their spell's CastHit and
-    /// damage or heal alone. <paramref name="allowed"/>: whether the parent spell reaches the first target (its spellimmunity, as
+    /// (CELESTIAL_SPHERE) over the caster and its Friends; the chained spell's own class narrows by kind. NewChainSpell (115) creates
+    /// the visual chain and UpdateChainSpell (116) adds each later target before its hit. <paramref name="allowed"/>: whether the parent spell reaches the first target (its spellimmunity, as
     /// <see cref="Blocked"/>); the hops after it check only their own spell.
     /// </summary>
-    private static void Chain(SpellContext c, XElement node, Func<IUnit, bool> allowed)
+    private static void Chain(SpellContext c, XElement node, int index, Func<IUnit, bool> allowed)
     {
         if (Sub(c, node) is not { } spell) return;
         var cls = SpellTargets.Parse((string?)node.Attribute("chaintarget"));
@@ -358,11 +418,25 @@ public static partial class SpellCasts
         var first = Fits(c.Unit, c.Ticks) ? c.Unit : Nearest(c, SpellMovement.PositionOf(c.Caster, c.Ticks), reach, null, [], Fits);
         if (first is null || !allowed(first)) return;
         var hit = new HashSet<long>();
+        var chainId = c.Caster.World.ObjectIds.Next();
+        var origin = SpellMovement.PositionOf(c.Caster, c.Ticks);
+        c.Caster.SendAround(new NewChainSpellEvent
+        {
+            cvp = chainId,
+            cvq = origin,
+            cvr = spell.Id,
+            cvs = (byte)index,
+            cvt = 0,
+            cvu = c.Caster.Id,
+            cvv = c.Ticks,
+            cvw = [first.Id],
+        });
         void Hop(int k, IUnit target, long ticks)
         {
             if (c.Caster.Map != c.Map || c.Caster.Combat.Down is not null || target.Map != c.Map || !Fits(target, ticks)) return;
             hit.Add(target.Id);
             var at = SpellMovement.PositionOf(target, ticks);
+            if (k > 0) c.Caster.SendAround(new UpdateChainSpellEvent { d2m = chainId, d2n = target.Id });
             Execute(c with { Target = target == c.Caster ? null : target, Point = at, Ticks = ticks, Depth = c.Depth + 1 }, spell);
             if (k + 1 >= max || Nearest(c, at, reach, target, unique ? hit : [], Fits) is not { } next) return;
             var later = ticks + Seconds(interval);

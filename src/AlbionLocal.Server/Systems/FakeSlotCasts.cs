@@ -199,6 +199,7 @@ public sealed class FakeSlotCasts(World world)
         if (!chest.MayOpen(p)) return $"{chest} is locked (ChestState {chest.ViewerState(p).State})";
         if (world.Corrupted.ChestRefused(p, chest) is { } refused) return refused;
         if (world.Hellgates.ChestRefused(p, chest) is { } lost) return lost; // stageL hellgates phase B: a match's chests are the winners'
+        if (world.Abyss.ChestRefused(p, chest) is { } abyss) return abyss; // the Abyssal Depths key vault
         var seconds = spell is not null ? spell.CastingTime : DefaultChestSeconds; // 0.5 s OPEN_LOOTCHEST_SOLO, 5 s OPEN_TREASURECHEST
         Start(p, new ChestCast(map, aim, spellId, counter, start, start + SpellCasts.Seconds(seconds), world.Now + TimeSpan.FromSeconds(seconds), chest));
         Log.Info("world", $"'{p.Character.Name}' casts {spell?.Name ?? spellId.ToString(CultureInfo.InvariantCulture)} on {chest}");
@@ -232,7 +233,8 @@ public sealed class FakeSlotCasts(World world)
 
     /// <summary>Whether <paramref name="p"/> is inside an instance whose ChangeCluster {0: 0, 3: true} leads out (a random dungeon, an expedition, a corrupted dungeon, a hellgate).</summary>
     public bool MayEscape(Player p) => p.Map?.Cluster is { } c
-        && (world.Dungeons.Find(c) is not null || world.Expeditions.Find(c) is not null || world.Corrupted.Find(c) is not null || world.Hellgates.Find(c) is not null);
+        && (world.Dungeons.Find(c) is not null || world.Expeditions.Find(c) is not null || world.Corrupted.Find(c) is not null
+            || world.Hellgates.Find(c) is not null || world.StaticDungeons.Of(c) is not null);
 
     /// <summary>
     /// CastStart in slot 21 inside an instance (<see cref="MayEscape"/>): a spell with the escapedungeon effect (any of the three: the client picks

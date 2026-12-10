@@ -8,7 +8,7 @@ namespace AlbionLocal.Server.Commands.Builtin;
 
 /// <summary>
 /// The Mists (stageL mists SPEC §7 item 7, §8): .mists (status) and .mists standing for every player; .mists portal, .mists list, .mists close and,
-/// phase B, .mists dungeon, .mists wisp and .mists standing add for GMs (<see cref="Mists"/>).
+/// phase B, .mists dungeon, .mists wisp, .mists cage, .mists hurt and .mists standing add for GMs (<see cref="Mists"/>).
 /// </summary>
 public static class MistsCommands
 {
@@ -98,6 +98,35 @@ public static class MistsCommands
         var mob = world.Mists.SpawnWisp(zone, map, zone.Mode, level, player.PositionAt(DateTime.UtcNow) + new Vector2(6, 0), world.Mists.LeadsTo(zone))
                   ?? throw new CommandError($"{zone.Mode.Name} has no portal wisp of rarity {level}");
         ctx.Reply($"{mob}: it bursts into a portal of {world.Mists.LeadsTo(zone).Name} (rarity {level}) once you come near");
+    }
+
+    /// <summary>.mists cage: the zone faction's caged wisp 4 m from the player, for testing the guard, channel, state and reward flow.</summary>
+    [Command("mists cage", Level = AccountLevel.GameMaster, Help = "puts a caged wisp next to you in your mists zone")]
+    public static void Cage(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        var world = ctx.World;
+        if (world.Mists.Find(player.Map?.Cluster) is not { } zone || player.Map is not { } map) throw new CommandError("the player is in no mists zone");
+        var cage = world.Mists.SpawnCagedWisp(zone, map, player.PositionAt(DateTime.UtcNow) + new Vector2(4, 0))
+                   ?? throw new CommandError("cagedobjects.bin has no caged wisp for this zone's faction");
+        ctx.Reply($"{cage} ({cage.State})");
+    }
+
+    /// <summary>.mists hurt [rarity]: the zone colour's hurt wisp 4 m away, linked to its static prop and carriable.</summary>
+    [Command("mists hurt", Level = AccountLevel.GameMaster, Help = "puts a hurt wisp [rarity 0-3] next to you in your mists zone")]
+    public static void Hurt(CommandContext ctx, int rarity = -1)
+    {
+        var player = ctx.RequirePlayer();
+        var world = ctx.World;
+        if (world.Mists.Find(player.Map?.Cluster) is not { } zone || player.Map is not { } map) throw new CommandError("the player is in no mists zone");
+        if (rarity is < -1 or > 3) throw new CommandError("rarity 0-3");
+        var options = world.Clusters?.HurtWisps.All.Where(o => o.Black == zone.Mode.Name.Contains("BLACK", StringComparison.Ordinal)
+                                                               && (rarity < 0 || o.Rarity == rarity)).ToList() ?? [];
+        if (options.Count == 0) throw new CommandError($"{zone.Mode.Name}: no hurt-wisp option of rarity {rarity}");
+        var option = options[map.Random.Next(options.Count)];
+        var spawn = world.Mists.SpawnHurtWisp(zone, map, player.PositionAt(DateTime.UtcNow) + new Vector2(4, 0), option)
+                    ?? throw new CommandError("hurt-wisp data cannot be resolved");
+        ctx.Reply($"{spawn.Drop}: {spawn.Option.Mob}, pickup then carry it to the destination");
     }
 
     /// <summary>.mists standing: the player's Brecilien standing, its rank and the favour to spend at the City Trader.</summary>

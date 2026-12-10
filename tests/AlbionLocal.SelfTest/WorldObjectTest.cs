@@ -137,7 +137,9 @@ public static class WorldObjectTest
         // trader), preset 2, @_Owner/@_Guild/@_Everyone, owner/friend/user (the trader owner/noaccess/noaccess), three "".
         var seq = peer.Sequence;
         var finishedAt = seq.FindIndex(x => x is EventData e && Code(e) == (int)EventCodes.JoinFinished);
-        var batch = seq.Skip(finishedAt + 1).OfType<EventData>().TakeWhile(e => Code(e) == (int)EventCodes.AccessStatus).ToList();
+        var afterFinished = seq.Skip(finishedAt + 1).OfType<EventData>().ToList();
+        var accessAt = afterFinished.FindIndex(e => Code(e) == (int)EventCodes.AccessStatus);
+        var batch = accessAt < 0 ? [] : afterFinished.Skip(accessAt).TakeWhile(e => Code(e) == (int)EventCodes.AccessStatus).ToList();
         var buildings = a.Concat(b).Where(e => Code(e) == (int)EventCodes.NewBuilding).Select(e => Convert.ToInt64(e.Parameters[0])).ToList();
         Check(seq.Take(finishedAt).All(x => x is not EventData e || Code(e) != (int)EventCodes.AccessStatus)
               && batch.Select(e => Convert.ToInt64(e.Parameters[0])).SequenceEqual(buildings) && buildings.Count == 3

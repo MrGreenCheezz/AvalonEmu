@@ -230,9 +230,10 @@ public static class WorldChestTest
         var started = peerB.Events.FirstOrDefault(e => Code(e) == (int)EventCodes.LocalQuestStarted)?.Parameters;
         var area = world.WorldChests.AreasOf(map).Single(x => x.Quest.Name == "LOCAL_QUEST_SMALL_UNDEAD" && Near(x.Spawn.Position, new Vector2(-0.5f, -219.5f)));
         var campChest = area.Chest?.Chest;
-        Check(started is not null && Convert.ToInt32(started[1]) == 8 && started[7] is 35f && started[6] is (byte)1 && Convert.ToInt64(started[0]) == area.Id
+        Check(started is not null && Convert.ToInt32(started[1]) == 8 && started[2] is "@LOCAL_QUEST_DYNAMIC_CAMP_SMALL_UNDEAD" && started[4] is "{}"
+              && started[7] is 35f && started[6] is (byte)1 && Convert.ToInt64(started[0]) == area.Id
               && campChest is { Personal: true } && campChest.ViewerState(you).State == 4 && !peerA.Events.Any(e => Code(e) == (int)EventCodes.LocalQuestStarted),
-              "entering the circle: LocalQuestStarted {0 the quest, 1 8, 6 1, 7 35} to that player only; its camp chest LockedByQuest (4)");
+              "entering the circle: LocalQuestStarted {0 the quest, 1 8, 2 title, 4 {}, 6 1, 7 35} to that player only; its camp chest LockedByQuest (4)");
         for (var i = 0; i < 300 && area.Progress.TryGetValue(other.Id, out var st) && !st.Done; i++)
         {
             var camp = Slots().FirstOrDefault(s => s.Mob is { Dead: false } && s.Point.Block is { IsQuestMobSpawn: true, Faction: "UNDEAD_CAMP" } && area.Contains(s.Point.Position));

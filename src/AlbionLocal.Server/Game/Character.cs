@@ -13,6 +13,9 @@ public sealed class Character
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
 
+    /// <summary>The character's editable personal message (UpdateCharacterStatement 290, CharacterStats key 5).</summary>
+    public string Statement { get; set; } = "";
+
     /// <summary>
     /// Stage I bots (analysis/work/stageI/bots/SPEC.md §1.2): a bot's character, never saved (<see cref="Persistence.SaveScheduler"/>
     /// drops every mark and save of it) and never in the repository; not a column, not cloned.
@@ -175,6 +178,12 @@ public sealed class Character
     /// <summary>Whether the character is mounted (<see cref="MountedSince"/> set).</summary>
     public bool Mounted => MountedSince != 0;
 
+    /// <summary>
+    /// The server-owned Journey Back block: 0 none, 2 moved items between containers, 3 player trade, 4 marketplace fetch.
+    /// Persisted so reconnecting outside a city does not clear it; entering a PLAYERCITY_* or hideout instance clears it.
+    /// </summary>
+    public byte TownPortalBlock { get; set; }
+
     /// <summary>GameTimeStamp from which it may mount again after its mount died (MountCooldownUpdate key 1, SPEC §4.6); 0 = none.</summary>
     public long MountCooldownUntil { get; set; }
 
@@ -233,6 +242,9 @@ public sealed class Character
     /// <summary>StageR smugglers (SPEC §3.5): the smugglers standing (StandingType Smugglers, a7m raw: UpdateStanding 87 key 1, the den trader's gates); table character_standings.</summary>
     public long SmugglerStanding { get; set; }
 
+    /// <summary>Day 6 dragon ritual standing (StandingType Dragons 3, a7m raw); table character_standings.</summary>
+    public long DragonStanding { get; set; }
+
     /// <summary>StageN qol (SPEC §2): the saved loadouts (LoadoutCreate/Update 425/428), in no order (<see cref="Loadout.Position"/>); schema v29.</summary>
     public List<Loadout> Loadouts { get; set; } = [];
 
@@ -278,7 +290,7 @@ public sealed class Character
     /// <summary>A deep copy: what the repository hands out and what a save snapshot holds share nothing with the original.</summary>
     public Character Clone() => new()
     {
-        Id = Id, Name = Name, Account = Account, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
+        Id = Id, Name = Name, Statement = Statement, Account = Account, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
         Customization = [.. Customization], Clothes = [.. Clothes],
         Cluster = Cluster, PositionX = PositionX, PositionY = PositionY, Direction = Direction,
         PreviousCluster = PreviousCluster, LastLeftAt = LastLeftAt, LastCity = LastCity, PendingTransfer = PendingTransfer, DungeonReturn = DungeonReturn, Created = Created,
@@ -298,7 +310,7 @@ public sealed class Character
         Goals = Goals?.Clone(),
         BlackMarket = BlackMarket,
         Infamy = Infamy?.Clone(),
-        MistStanding = MistStanding, MistFavor = MistFavor, SmugglerStanding = SmugglerStanding,
+        MistStanding = MistStanding, MistFavor = MistFavor, SmugglerStanding = SmugglerStanding, DragonStanding = DragonStanding,
         Loadouts = [.. Loadouts],
         FactionStanding = [.. FactionStanding], FactionPoints = [.. FactionPoints], FactionChangedAt = FactionChangedAt,
         Vanity = Vanity?.Clone(),
@@ -482,6 +494,9 @@ public sealed class GoalLog
     /// </summary>
     public HashSet<string> Lore { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>UTC ticks bought by awardpremiumdays spells; kept in the goals JSON so no schema step is needed.</summary>
+    public long PremiumUntil { get; set; }
+
     public GoalLog Clone() => new()
     {
         Journal = new(Journal, StringComparer.Ordinal), Done = new(Done, StringComparer.Ordinal), Claimed = new(Claimed, StringComparer.Ordinal),
@@ -495,6 +510,7 @@ public sealed class GoalLog
         Conqueror = Conqueror?.Clone(),
         Gold = Gold?.Clone(),
         Lore = new(Lore ?? [], StringComparer.Ordinal),
+        PremiumUntil = PremiumUntil,
     };
 }
 

@@ -2,13 +2,252 @@
 
 ## 2026-12-09 — Abyssal Depths loot, item recovery, more spell effects, a faster world tick
 
-The world server now handles 352 operations (348 before). The database schema goes from v53 to v54, and SQLite now runs with a write-ahead log: the upgrade runs at the first start, so back up `data/` before it (the database gets `-wal` and `-shm` files beside it). **None of this is checked in the game client yet.** Much of it is built from the client's code and game data without a capture of the official server; each system's part of [REFERENCE.md](REFERENCE.md) says what is inferred and what is not done.
+The world server now handles 355 operations, combining this branch's Dragon Area, Mists and spell work with upstream's recovery operations. The database schema remains v56: this branch's released v54 personal statement and v55 Journey Back block keep their version numbers, while upstream's recovery vaults now run as v56. The migration accepts an already-present v54/v55 column so both branch histories upgrade to the same file. SQLite runs with a write-ahead log, so the first start creates `-wal` and `-shm` files beside `albionlocal.db`; back up `data/` before restarting.
 
-- **Abyssal Depths**: mobs on the floors drop their loot. The boss and miniboss chests open once no boss or miniboss stands near them (`AbyssalDepths:BossChestRadius`). Each floor's coffers and chests appear a few minutes after its start. Killed mobs drop souls: carried to a resurrection shrine, a soul raises the carrier's fallen team members (`AbyssalDepths:ResurrectHealthShare`); carried to a closed soul exit, it opens the exit for 30 seconds. On the third floor three keys appear; delivered, they unlock the key chest, whose first opening places the chest exit. From minute 15 the shutdown damage and its stacks hit everyone still inside. The floors also get the mob camps of the client's resource layout. Not done: the soul and room shrines (no floor places one), the party binding of the entrance, real matchmaking.
-- **Item recovery**: when a hideout goes (destroyed, removed, its guild disbanded), every character's vault in its bank moves into a recovery tab at the bank of the nearest city, where the client shows it as "(Recovered)". The items can be taken out after the client data's wait (7 days) for a fee by weight, one at a time or all at once (`AssetOverview:RecoveryCharge`, `AssetOverview:RecoveryWaitHours`). Vaults stranded by a hideout removed before this version are picked up at the next bank visit. Not done: the recovery mail and guild recovery vaults.
-- **Spell effects**: 114 of the 125 effect kinds of the game data run (95 before), among them carried objects, standing and PvP challenge rewards, the noble robes' "Make it Rain" (its silver cost is now taken; `Spells:SilverSpawnDecaySeconds`), the hideout spawn buffs with their exit and entrance limits (`Hideouts:SpawnBuffs`), a move order for your summons, and the fire dragon's own effects. Not done: soul link, drag, premium days, the marker kinds, developer cheats and three kinds nothing casts.
-- **Performance**: under a realistic load (200 bots, 100 humans fighting, 4 busy clusters, about 3700 mobs) the world tick needs less than half the CPU it did (about 8.7 to about 4 ms per 50 ms tick) and allocates about 80 % less. The main changes: cheaper mob AI scans with a kept observer count per object, a grid for the gatherer bots, a write-ahead log and a separate connection for the character saves (a world write no longer waits up to about 0.1 s behind a save batch; a backup takes 23 ms instead of 5.5 s), each broadcast event serialized once for all its recipients, and narrow queries for the faction rankings, the internal API and the web panel's account pages (150 ms to 1 ms). The console is now written by its own thread, so a paused console window (a text selection in a Windows console) can no longer stop the world (the suspected cause of #28); the log file stays complete. The self-test bench gained `--bench-humans`, `--bench-clusters`, `--bench-fight` and `--bench-db`.
+- **Abyssal Depths**: mobs drop their loot; boss and miniboss chests unlock when their guards are gone; floor coffers and chests appear on the client's schedule; souls feed the local three-slot shrine, a resurrection shrine or the soul exit; key deliveries unlock the key chest and its exit; shutdown damage starts at the configured time. All carriable deliveries now use the upstream delivery engine and one shared `Busy`/cancel path; the local layer adds only the three-slot shrine and its reward chests. The branch also keeps upstream's mob camps and shutdown stack details.
+- **Item recovery**: vaults from destroyed or removed hideouts move to a city-bank recovery tab, with the configured wait and weight fee. This adds schema v56 and the new recovery handlers.
+- **Spell effects**: the merged branch keeps the 123 runnable effect kinds and two intentional no-ops from Day 6, while taking upstream's second-round effects: standing/challenge rewards, Make it Rain silver, hideout spawn buffs, summon repositioning and fire-dragon effects.
+- **Performance**: upstream's cheaper mob AI scans, gatherer grid, WAL plus separate save connection, one serialization per broadcast, narrow web/API queries and asynchronous console logging are retained. Console logging no longer lets a paused Windows console block the world.
 
+## 2026-12-08 - Morgana shoes blink VFX
+
+- `DMG_BLINK` now sends the `DMG_BLINK_BUFF` `CastHit` (4089) after the caster's active-effect list and blink
+  `ForcedMovement`. Its client spell data uses that hit event for the repeating light VFX, so the buff applied correctly
+  before but the visual was missing or differed from the official server.
+- Visual-only `applyspell` children with `spellvfx event="OnSpellHit"` get one standalone hit per target. Applied spells
+  that already emit a health/energy `CastHit` are left alone, preventing duplicate hit events.
+
+## 2026-12-07 — Dragon key channels stop on movement
+
+- Placing or retrieving a Dragon Area island key now cancels after the player moves more than one metre from
+  the interaction position. The key remains carried or stays on the active pedestal respectively, and the native
+  carriable/channel cancel events close the client action bar instead of letting a moving character finish the action.
+- Before the authoritative 336/681 channel, the server resets the matching predicted delivery/retrieval state. This
+  prevents the client from cancelling and re-entering the same action state in one frame, which left the progress component
+  missing even though the animation completed.
+
+## 2026-12-07 — Bear W multispell cooldown
+
+- Bear form's W (`BEAR_DASH_THROUGH`) now follows its client data's multispell contract: the holder is blocked during
+  the 8-second window that offers `BEAR_ROAR`, an unused window applies the authored 7-second `timeoutcooldown`, and using
+  `BEAR_ROAR` carries its 18-second recast back to the returned holder W. Transformation slot names now resolve to
+  CharacterSpellSlot 15-20 instead of being rejected as unsupported.
+
+## 2026-12-06 — Dragon teleporter connection sync
+
+- `TeleporterConnectionsFullStateUpdate` (679) still carries all 60 island connections, while `NewTeleporterNode` (677)
+  now registers only the player's current island (normally 3-4 pedestals). Carrying an island key therefore no longer
+  makes the client paint every island's pedestals on the minimap. Crossing to another island leaves the old pedestals and
+  registers the new island's set.
+- The instance hint now states whether the key-bearing Spirit Weaver is still alive on an outer island. Its key is generated
+  on the client layout's `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest, not on the
+  corpse; ordinary Keeper fanatics, druids and giants are not the key bearer. The Keeper, pedestal and chest are selected as
+  one outer-island group. If a generated layout omitted the authored key camp, the fallback Keeper is placed beside that chest.
+- Added `.dragon key` for GM/client validation: it puts a `DRAGON_AREA_ISLAND_KEY` next to the GM inside an Ancient Lands
+  instance, without having to find the key-bearing Spirit Weaver first.
+- Ancient Lands now parses `localquestmission` and `localquestrewardspawnlocation`. Joining sends `LocalQuestInfos` (539) with
+  the four young-drake objective positions, and each drake kill finishes its matching objective with `LocalQuestProgressUpdate`
+  (543). `DragonAreaPlayerJoinedInfo` (690) and state updates (691) keep the task tracker in sync.
+- Key pedestals now use the client's `localquestrewardspawnlocation` points instead of decorative marker names. Every outer
+  island chest is paired with its own key-bearing Keeper or camp boss; killing that guardian creates the key at that island's
+  pedestal and sends `DragonAreaTeleporterKeyUpdate` (698) for the key location.
+- Fixed the unbound-struct lookup that made unrelated mob deaths drop island keys at `(0, 0)`. Teleporter connection state
+  (679) is now sent after the client has applied the `NewTeleporterNode` events, with one retry, so pedestals can accept the
+  carried key. The primary-quest text argument now matches the client's
+  `RelevantMobCountForKillPercentageInArea` variable.
+- `NewTeleporterNode` and `TeleporterNodeStateChanged` carry the actual key-present flag instead of a constant `true`.
+  Retrieving a key clears the pedestal model; the hidden endpoint on the far island receives the current state when its
+  island is registered later.
+- Teleporter state changes update a registered node with 678, and only viewers that currently know that node receive it.
+  Joining sends the current island's 677 set before the full 679 connection table, allowing the minimap overlay to
+  distinguish inactive, recently activated and established routes.
+- The Ancient Lands main quest now sends `edl=target` and `edm=progress` as the client expects, fixing the young-drake
+  tracker from `4/0` to `0/4`. `LocalQuestInfos` (539) also carries the real local-quest index in `d8q`.
+- A teleporter key is now stored only on the endpoint where it was inserted. Both endpoints keep the open route, but only
+  the source pedestal exposes the key and can retrieve it; the destination cannot reclaim it remotely.
+- Inserting and retrieving a teleporter key send their operation response before the native `DeliverCarriableObjectStart`
+  (336) or `RetrieveCarriableObjectStart` (681) state events. No generic `SimpleAction 12` event is aliased onto the key
+  interaction: it replaces the native carriable state and makes the progress bar flash and disappear.
+- Key pedestal placement and retrieval now share one request-to-completion state machine. Their visible channels start
+  200 ms after the operation response, receive a fresh full-duration timestamp there, and are completed or cancelled only
+  by the same action record, preventing the request response from painting and then immediately clearing the progress bar.
+- Dragon-area drake islands now adopt the `M_DR_Drake_01` template's authored neutral drake instead of adding a second
+  young drake at the island centre. Only an explicitly mapped key guardian creates a key, and each guardian can do so once.
+- Self-target pulls now retain the original hit target as their movement anchor. `SKILLSHOT_TELEPORT`/Shadow Edge and
+  `GHOSTSTRIKE` therefore move the caster through the victim by their negative `enddistance` instead of receiving a zero-length
+  path and staying in place.
+- Self knockbacks with `fromwhere="FromCollisionPoint"` now use the cast/collision point rather than the caster's own position.
+  `JUMPSHOT2` and `BACK_SLASH` therefore launch the caster opposite the aim instead of along the shooting direction.
+- `TRIPLE_KICK` now applies its hostile-player drag at the final damage pulse (0.5 s), after all three
+  `TRIPLE_KICK_EFFECT_IMPACT` hits. Previously the immediate drag moved the player out of the 4 m pulse area and only the first
+  hit landed. Mobs still take the three hits without dragging, as the spell's `dragtarget="enemyplayers"` requires.
+- `TRIPLE_KICK` also sends the caster's Drag ForcedMovement (kind 5), so the character advances through the kicks instead of
+  only damaging from the original position.
+- A successful `KNUCKLE_COUNTER` trigger ends its defensive channel before swapping W2, moving the client out of the channel
+  state so the stored-target follow-up can be cast.
+- `storetargets` and `removestoredtargets` now send `StoredTargetsUpdate` (23) with the object ids, expiry, target class,
+  storage kind, tag and removed ids. The client can therefore resolve stored-target follow-ups such as Knuckle Counter's dash.
+- Knockback and pull paths stopped by terrain now run their data-defined collision effect on the moving target.
+  `BACKHAND_KNOCKBACK` therefore applies `BACKHAND_KNOCKBACK_COLLISION`'s extra damage and 5 s resistance debuff on impact,
+  instead of only ending the forced path at the wall.
+- Teleporter activation and retrieval send only the changed `TeleporterConnectionStateChanged` (680) entry after the initial
+  join snapshot. They no longer repeat the full 679 table, which made the client re-register all teleporter map labels while
+  a retrieved key was carried.
+
+## 2026-12-06 — Day 7 Abyssal Depths closed loop
+
+- **Souls**: `helldungeons.xml`'s `helldungeonsouldropsetup` is applied to mobs by `mobtypecategory`. Orange Depths use
+  2% for standard and champion mobs and 100% for minibosses and bosses. A drop is the actual `HELL_DUNGEON_SOUL`
+  carriable, so the normal pickup, carry buff, mount lock and loss-on-death paths apply.
+- **Soul shrines**: each live floor receives a three-slot `helldungeonsoulshrine`. The client's 625/626 protocol carries the
+  Protected, WaitingForSoul, AllSlotsOccupied and Depleted states plus each soul's character and timestamp. Nearby DEMON
+  guards keep it protected; three delivered souls create the three `HD_DEMON_SOUL_REWARD` chests at the client-authored
+  reward positions.
+- **Treasures and keys**: the mode's CHEST and COFFER rules now use `treasuredistribution.bin`'s HellDungeon draws and
+  block windows, with real loot chest rolls. The final floor schedules its key carriables, a duo vault requires 3 keys and
+  a trio vault 5, and the key count is sent in NewLootChest/UpdateLootChest key 29. Opening the vault creates chest exit
+  636 and its 60 s return route.
+- **Extraction**: a soul delivered to the soul exit opens it for the mode's 30 s. The open exit and the key-vault chest
+  exit both return through the floor's preserved Hell Den arrival. A soul can also be offered at a resurrection shrine
+  to revive a downed party member at 30% health.
+- **Testing**: the Abyss regression now covers exact drop data, a boss soul drop, guard clearing, three shrine offerings
+  and rewards, timed chests and coffers, scheduled keys, the 3-key vault, chest exit creation and the soul exit. GM
+  testing commands are `.abyss soul` and `.abyss key [count]`.
+
+## 2026-12-06 — Day 6 complete spell coverage and the Ancient Lands loop
+
+- **Spell coverage**: the start-up report now covers all **125 of 125** effect kinds: **123 run** and the two account unlock
+  effects remain explicit no-ops. The last batch adds hostile-player drag, dragon turns, standings, Conqueror objectives,
+  premium days, hideout entry guards and channel overrides, amplified zerg state, spell markers and marker-only targeting,
+  summon repositioning, building/harvestable cleanup, killmob, teleport-home, town portals, leaving an island and the smart
+  cluster queue entry command.
+- **Marker and hideout rules**: `targetableonlyfrommarker` now consults the attacker's matching marker. A live
+  `cannotenterhideout` blocks the surface entry, while `enterobjecttimeoverride type="hideout"` replaces the normal 4 s
+  `enterchanneltime`.
+- **Progress effects**: smuggler and dragon standing award correctly as fixed-point standing, `triggerpvpchallenge` feeds
+  the Conqueror's Challenge, and the three-day premium item now stores its expiry in the character's existing goals JSON.
+- **Dragon areas, first complete loop**: an instance now spawns its 45 active chest points, ensures the mode's fire-drake boss,
+  tracks party dragon energy and teleporter keys from kills, unlocks the fire-drake reward and the eight main-quest exits on
+  the boss kill, and supports opening that reward through the existing loot-chest protocol. The always-active exit remains
+  available as the emergency way out.
+- **Dragon entrance tiles**: the `dragonarea.xml` SMALL/LARGE references are size markers, not client tiles. Entrances now map
+  them through the cluster biome and sub-biome to names such as `FOREST_RED_DRAGON_AREA_ENTRANCE_PORTAL`, fixing the client's
+  `DragonAreaEntranceObject: Tile not found` error and the invisible GM/natural entrance.
+- **Dragon matchmaking binding**: after the entrance channel reaches `WaitingToEnter`, the server now sends
+  `DragonAreaEntranceBindingStateUpdate` (700) with the bound character list. This fixes the client showing the party-size
+  requirement cross and a disabled Enter button even in a valid one-player mode.
+- **Mists caged wisps**: the independent `CagedWispChance` roll places faction caged wisps through `NewCagedObject` (532), using the exact
+  zero-based `cagedobjects.bin` ids and the client's `SimpleAction=3` channel. Living guards keep the cage protected; clearing
+  them, the 3 s open, `CagedObjectStateUpdated` (533), duplicate protection, cancellation and instance-close cleanup are covered.
+  The reward comes from `PVPCHALLENGE_MISTS_CAGED_WISP`: 780 combat fame and 160 Brecilien standing.
+- **Mists hurt-wisp escort**: `WISPS` now uses the client's actual `POWER_CRYSTAL_MOB_WISP_R0-R3` treasure mobs and linked
+  carriables. The loop covers pickup, no-mount while carrying, forced PvP outside the party, private `CRYSTAL_DESTINATION` creation,
+  the 3 s delivery channel, lethal drop/hand-off and the yellow/black objective rewards. Caged wisps remain available through
+  the independent `CagedWispChance` roll.
+- The regression covers the boss/reward/exit sequence in the real `DRAGON_001` instance, all effect rows, marker targeting,
+  hideout guards, standing and premium awards, forced movement, dragon turn and teleport-home.
+- Still not modelled: the official DragonArea quest packets (687-691), the client's Dragon Energy/runestone protocol
+  (697/698), interactive `teleporternode` routing and the official party-binding packet. The first loop uses server-side
+  energy/key progress and existing chest/exit events instead.
+
+## 2026-12-06 — Auto-attack range at request time
+
+- **Client/server edge margin**: `AttackStart` now measures both units at the request timestamp instead of their positions after
+  network delivery. Auto-attacks also get a dedicated `0.5 m` interpolation margin on top of the existing `1 m` tolerance.
+- The global spell and interaction tolerance is unchanged. A request outside `attackrange + 1.5 m` still returns `922`, and
+  the regression covers a moving target that is outside range on arrival but inside range when the client attacked.
+
+## 2026-12-05 — Day 5 SOUL_LINK transfers
+
+- **Two-target link**: the first `SOUL_LINK` cast leaves one end for the client's 8 s `unconnectedtimeout`; the
+  `SOUL_LINK_MULTISPELL2` cast connects it to the second target and starts the 5 s `connectiontime`. The pair breaks beyond
+  `maxlinkedtargetsdistance` (15 m).
+- **Beam protocol**: each connected end now sends `LinkedToObject` (463) after its active spell list, with the partner,
+  caster, spell and friendly/hostile relationship. `LinkToObjectBroken` (464) is sent on manual removal, distance break and
+  timeout; new observers receive the link event after the endpoint's active spell list.
+- **Allies**: 50% of damage received by one end is copied to the other, and 75% of healing received is copied.
+- **Ally and enemy**: 10% of the ally's damage received is copied to the enemy, and 50% of the enemy's healing received is
+  copied to the ally.
+- **Enemies**: 50% of damage received after the source's own mitigation is dealt to the other enemy as true damage, bypassing
+  resilience and the second target's resistances.
+- **Mob endpoints**: hostile, targetable, unmounted mobs are valid link ends just like players and bots. Damage on a linked mob
+  and self-healing by a linked mob use the same three pairings; the transfer reaches either a mob or a player.
+- Transfers use the amount that actually changed health, respect the destination's damage shields and health floor, and do not
+  recursively propagate through another link. The rules come from the client's `@SPELLS_SOUL_LINK_V2_DESC` localization and
+  the two `link` nodes, rather than being guessed from the effect tag.
+- The self-test covers a connection after 6 s of waiting, ally/ally damage and healing, mixed ally/enemy damage and healing,
+  enemy/enemy true damage, the 5 s expiry with both entries pruned, and a break beyond 15 m.
+
+## 2026-12-05 — Day 4 stability diagnostics and lock fixes
+
+- **Watchdog false alarms**: the activity fields used by the watchdog could be read across a tick/request transition, pairing the
+  old holder with the new start timestamp. That made a one-second watchdog pass report lock times of days and a world tick that had
+  not stopped. Updates and reads now take one short gate, and a concurrent stress test checks 100,000 transitions for mixed states.
+- **Slow-tick attribution**: the former `instances` bucket is split into expedition instances, shrines and smuggling, hellgate
+  instances, portal/arena instances, roads and mists, and hunts/market. A slow tick also reports allocations, gen-0/1/2 collections
+  and GC pause time during that tick, so a GC pause is no longer mistaken for world logic.
+- **Save backlog**: `.tick` now shows dirty, queued and retrying characters, writer attempts/failures, the last batch size and its
+  write time. A writer attempt over 250 ms is logged. Character snapshots are still taken under the world lock, but SQLite writes
+  remain on the dedicated writer thread.
+- **SQLite lock handling**: a self-test holds a second connection's write lock for 250 ms and verifies that a save waits and then
+  commits after the lock clears. The default provider timeout is sufficient, so Day 4 does not change `busy_timeout`, WAL or the
+  synchronous setting.
+- **Localized module diagnostics**: a non-`coreAccess` module that references `AlbionLocal.Server` now gets the actionable
+  `"coreAccess": true` hint under localized .NET SDK output as well as English.
+- The four-bot benchmark remains at 2.14 ms average over 1,200 ticks. Its 54.2 ms peak is the one-time `roads and mists` build at
+  startup rather than recurring steady-state work.
+- **Deferred to the next combat batch**: applying SOUL_LINK's damage and healing transfer factors. The visible link state and beam
+  are implemented, but redistribution needs explicit accounting, ordering and prevention rules and is not part of this stability
+  change.
+
+## 2026-12-05 — Day 3 carried effects and link state
+
+- **Spell coverage**: the start-up report rises from 95 to **104 of 125** effect kinds and the unsupported nodes fall from
+  146 to **36**. `addvanityconsumablecharges` and `claimloresnippet` were already implemented by the victory-emote and Lore
+  systems; they are now registered as running instead of being reported as missing.
+- **Carried objects**: `playertracking` and `storage` are now active, timed-zero entries on a carry buff, so the client can
+  identify the carried object. `dropcarriableobject` drops what the caster carries at its last position, and
+  `setcarriable` takes a `carriables.xml` type and rarity through the existing `Carriables` system.
+- **Links**: `link` entries are now active for their `connectiontime`; SOUL_LINK and the linked weapon spells therefore
+  expose their state and beam VFX to the client. Damage/healing transfer factors are not applied by the server yet.
+- **Exit locks**: `cannotuseexit` is listed on the client and enforced by `ChangeCluster` with
+  `RcOpChangeCluster 1671`, respecting `onlyinclustertype` for hideout and smuggler-den spawn buffs.
+- **Decorative silver**: `silverspawn` creates the vanity armours' configured piles (for example 3 × 4000 silver) without
+  touching the player's purse.
+- The remaining 19 unsupported kinds are the larger map and boss mechanics: `drag`, `turn`, `killmob`, `destroybuilding`,
+  `hideharvestable`, `teleporttohome`, town portals and marker targeting, plus standings/premium and hideout restrictions.
+
+## 2026-12-05 — Day 2 client event fixes
+
+- **Camp quests in the tracker**: `LocalQuestStarted` (540) now carries the localized quest title in field 2 and a
+  non-null mission-variable dictionary in field 4. Before, both were absent, so the client's
+  `LocalQuestTrackerHudGui.UpdateQuest` threw `NullReferenceException` on quest start, area active/inactive and progress
+  updates. The title comes from `localquests.bin`; the current camp quests use `{}` because they need no extra variables.
+- **Random and fixed dungeon entrances with the same name**: `randomdungeons.bin` defines names such as `T4_HERETIC` in
+  both `RandomExits` and `FixedExits`. The loader previously kept only the fixed definition, so a random marker sent the
+  fixed-exit flag (324 keys 5 and 10) and the client tried to read a missing `randomdungeonfixedexit` component. The two
+  tables are now kept separately: random distribution uses `RandomExits`, fixed road markers use `FixedExits`, and the
+  combined lookup gives `RandomExit` precedence.
+- The self-test covers the complete camp quest event, the duplicate `T4_HERETIC` definitions and a random marker carrying
+  that shared name. Compilation and the dungeon/world-chest regression groups pass.
+
+## 2026-12-05 — Shapeshift forms reach the client
+
+- **Shapeshifter transformations**: the server listed the shapeshift buff but never sent the client events that change
+  the character model. It now sends `Transformation` (547) when a form starts or changes and `TransformationEnd` (548)
+  when the form ends, including explicit return to human, timeout and knockdown. A player who comes into view while
+  another player is already transformed receives the current form as well.
+- The event id is the client definition id shared with `characters.bin`, not a spell, item or entity id. In this build
+  the two Character definitions occupy ids 0 and 1, so PANTHER is 2 and BEAR is 4. The server derives that offset from
+  the client data and takes the transformation slot from the equipment that granted the cast.
+- Transformation abilities now resolve their Q/W/E/armor/head/shoes spells from the active form instead of looking for
+  them in ordinary equipment slots. This fixes `PANTHER_CLAWS` (slot 15) and the return-to-human spell (slot 17) being
+  refused as `NotInSlot`.
+- Shapeshifter Q/W hit events now create `SHAPE_FEROCITY_STACK`, and transformation slot 17 is normalized to the
+  passive's ordinary `offhandormainhand3` slot. Pre-transform stacks therefore apply the transformation's health bonus
+  instead of remaining cosmetic.
+- The self-test covers PANTHER, BEAR, return to human, timeout, knockdown and late-observer synchronization. This is
+  built from the local client's protocol and still needs a final in-client appearance check.
 ## 2026-11-17 (night) — The Abyssal Depths, lore snippets, the official feature switches, gold for play
 
 Four follow-ups to the batch below. The world server now handles 348 operations; the database schema stays at v53. **None of this is checked in the game client yet.** The Abyssal Depths and the lore snippets are built from the client's code and game data alone, without a capture of the official server; each system's part of [REFERENCE.md](REFERENCE.md) says what is inferred and what is not done.

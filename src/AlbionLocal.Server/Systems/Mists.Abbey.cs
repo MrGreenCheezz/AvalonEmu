@@ -125,6 +125,7 @@ public sealed partial class Mists
     /// </summary>
     private void UpdateB(MistsZone zone, Map map, TimeSpan now)
     {
+        UpdateCagedWisps(map, now);
         var rng = map.Random;
         if (zone.NextWave is { } wave && now >= wave && zone.Mode.DungeonEntrances is { } e && Data?.Modes.GetValueOrDefault(e.TargetMode) is { } target)
         {

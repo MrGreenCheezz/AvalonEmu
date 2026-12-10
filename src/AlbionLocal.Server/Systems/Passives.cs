@@ -45,6 +45,9 @@ public sealed class PassiveSet
     /// <summary>pulsingspellpassive: the GameTimeStamp of its next pulse and how many are left (−1 = count 0, endless).</summary>
     internal Dictionary<XElement, (long Next, int Left)> Pulses { get; } = [];
 
+    /// <summary>healonhit / healonhitpassive updateinterval windows: start, end and the amount already healed or gained.</summary>
+    internal Dictionary<XElement, (long Start, long End, double Total)> HealWindows { get; } = [];
+
     /// <summary>The spells its pulses applied (PASSIVE_BAG_FAME_T4_EFFECT, bindtoitem): they come off with the item.</summary>
     internal HashSet<short> Applied { get; } = [];
 }
@@ -61,7 +64,7 @@ public sealed class PassiveSet
 /// <item><b>pulsingspellpassive</b> spell count interval initialinterval: the spell on the owner every interval (count 0 = while worn;
 /// <see cref="Update"/>: PASSIVE_BAG_FAME_T4 a destiny board bonus stack every 30 s).</item>
 /// <item><b>healonhitpassive</b> damagetype percentage chance attribute (and the timed healonhit of the list): a share of the damage
-/// dealt comes back as a heal (<see cref="OnHit"/>, HealthUpdate origin 4); updateinterval / maxhealpercentageperinterval are not modelled.</item>
+/// dealt comes back as a heal (<see cref="OnHit"/>, HealthUpdate origin 4); updateinterval / maxhealpercentageperinterval cap each window.</item>
 /// <item><b>weightbonus</b> item value: that item weighs (1 − value) of its weight in the bag (<see cref="Load"/>). The client sums the
 /// weights itself (NOTES-protocol: no load event); the server needs the load only for IfOwnLoadPercent (dashes and blinks need
 /// &lt; 150 %), with the client's formula (<see cref="Load"/>, <see cref="MaxLoad"/>; stageJ carry-load SPEC).</item>
@@ -83,11 +86,14 @@ public static class Passives
 
     /// <summary>
     /// CharacterSpellSlot of a castfinishedslot / multispell slot name: mainhand1 0, mainhand2 1, offhandormainhand3 2, armor 3, head 4,
-    /// shoes 5, potion 12, food 13; null for the others (the transformation slots).
+    /// shoes 5, potion 12, food 13, transformationmainhand1 15 … transformationshoes 20; null for the others.
     /// </summary>
     public static byte? SlotOf(string? name) => name switch
     {
-        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5, "potion" => 12, "food" => 13, _ => null,
+        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5,
+        "potion" => 12, "food" => 13, "transformationmainhand1" => 15, "transformationmainhand2" => 16,
+        "transformationoffhandormainhand3" => 17, "transformationarmor" => 18, "transformationhead" => 19,
+        "transformationshoes" => 20, _ => null,
     };
 
     /// <summary>The passives of <paramref name="p"/>'s worn items, made anew when the equipment (or a passive choice) changed.</summary>
@@ -245,7 +251,7 @@ public static class Passives
             foreach (var node in ps.Spell.Effects)
             {
                 if (node.Name.LocalName != "applyeffectoneventpassive" || (string?)node.Attribute("event") != e) continue;
-                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != slot) continue;
+                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != BaseSlot(slot)) continue;
                 if (spells.Template((string?)node.Attribute("spell")) is not { } spell) continue;
                 var enemy = (string?)node.Attribute("applyeffecttarget") is "enemy" or "groundatenemy";
                 if (enemy && !SpellEffects.Hostile(owner, other, ticks)) continue;
@@ -258,6 +264,9 @@ public static class Passives
                 SpellCasts.Execute(c, spell);
             }
     }
+
+    /// <summary>The ordinary slot a transformation CharacterSpellSlot 15-20 corresponds to.</summary>
+    private static byte? BaseSlot(byte? slot) => slot is >= 15 and <= 20 ? (byte)(slot - 15) : slot;
 
     /// <summary>The world tick of <paramref name="p"/>: the pulsingspellpassive pulses that are due run their spell on it.</summary>
     public static void Update(Player p)
@@ -296,6 +305,18 @@ public static class Passives
             if (node.Attribute("chance") is not null && map.Random.NextDouble() >= SpellTemplate.Float(node, "chance", 1)) continue;
             var amount = damage * SpellTemplate.Float(node, "percentage") * factor;
             if (SpellTemplate.Bool(node, "usehealingmodifiers", true)) amount *= SpellEffects.HealFactor(p, ticks);
+            var interval = SpellTemplate.Float(node, "updateinterval");
+            var maxShare = SpellTemplate.Float(node, "maxhealpercentageperinterval");
+            if (interval > 0 && maxShare > 0)
+            {
+                var set = Of(p);
+                if (!set.HealWindows.TryGetValue(node, out var window) || ticks < window.Start || ticks >= window.End)
+                    window = (ticks, ticks + SpellCasts.Seconds(interval), 0);
+                var maximum = ((string?)node.Attribute("attribute") == "energy" ? p.Energy.Max : p.Health.Max) * maxShare;
+                amount = Math.Min(amount, Math.Max(0, maximum - window.Total));
+                if (amount <= 0) continue;
+                set.HealWindows[node] = (window.Start, window.End, window.Total + amount);
+            }
             if (amount <= 0) continue;
             if ((string?)node.Attribute("attribute") == "energy") SpellCasts.GainEnergy(p, amount, spell, ticks, HitOrigin.OnHitPassive);
             else Combat.HealPlayer(p, p, amount, HitOrigin.OnHitPassive, spell.Id, ticks);

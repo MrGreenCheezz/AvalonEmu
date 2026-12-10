@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using AlbionLocal.Server.Content;
 using AlbionLocal.Server.Game;
@@ -18,6 +19,7 @@ public static class PersistenceTest
         ("persistence: a save that fails halfway leaves the previous record", AbortedSave),
         ("persistence: a failed write stays queued for a join and is retried", FailedWrite),
         ("persistence: a link merged while its group is being written stays for the member not yet written", LinkDuringWrite),
+        ("persistence: a write waits for a short external SQLite lock before it commits", WaitForExternalLock),
     ];
 
     private static void NativeVersion()
@@ -175,9 +177,12 @@ public static class PersistenceTest
         saves.SaveNow(c);
         saves.Flush(); // back after the failed try
         Check(db.Find(c.Id)!.PositionX == 0 && saves.Load(c.Id)!.PositionX == 42, "the failed snapshot is kept: a join loads it");
+        var failed = saves.Snapshot();
+        Check(failed is { Queued: 1, Retrying: 1, Attempts: >= 1, Failures: >= 1, LastBatch: 1 }, "the diagnostics show the queued retry");
         repo.Fail = false;
         saves.Dispose(); // the retry, at the latest when stopping
         Check(db.Find(c.Id)!.PositionX == 42, "and a retry writes it");
+        Check(saves.Snapshot() is { Queued: 0, Retrying: 0 }, "the diagnostics clear when the retry succeeds");
         db.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }
     }
@@ -214,6 +219,44 @@ public static class PersistenceTest
         Check(last.Length == 2 && last.Contains(a.Id) && last.Contains(b.Id), "A's newer snapshot is written with B");
         Check(db.Find(a.Id)!.Silver == 7, "and stored");
         db.Dispose();
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    /// <summary>Microsoft.Data.Sqlite's command timeout lets the single writer ride out another program's short write transaction.</summary>
+    private static void WaitForExternalLock()
+    {
+        var dir = NewDir();
+        var path = Path.Combine(dir, "albionlocal.db");
+        using var repo = new SqliteCharacterRepository(path);
+        var c = StarterKit.Default.NewCharacter("Locked");
+        repo.Create(c);
+        c.PositionX = 17;
+        using var blocker = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        blocker.Open();
+        using (var begin = blocker.CreateCommand())
+        {
+            begin.CommandText = "BEGIN IMMEDIATE";
+            begin.ExecuteNonQuery();
+        }
+        var entered = new ManualResetEventSlim();
+        var save = Task.Run(() =>
+        {
+            entered.Set();
+            var watch = Stopwatch.StartNew();
+            var saved = repo.Save(c);
+            return (Saved: saved, Elapsed: watch.Elapsed);
+        });
+        Check(entered.Wait(TimeSpan.FromSeconds(2)), "the save task starts");
+        Thread.Sleep(250);
+        Check(!save.IsCompleted, "the save waits while another connection holds SQLite's write lock");
+        using (var commit = blocker.CreateCommand())
+        {
+            commit.CommandText = "COMMIT";
+            commit.ExecuteNonQuery();
+        }
+        Check(save.Wait(TimeSpan.FromSeconds(10)) && save.Result.Saved && save.Result.Elapsed >= TimeSpan.FromMilliseconds(200),
+            $"the save commits when the lock clears after {save.Result.Elapsed.TotalMilliseconds:0} ms");
+        Check(repo.Find(c.Id)!.PositionX == 17, "the waited write is durable");
         try { Directory.Delete(dir, true); } catch (IOException) { }
     }
 

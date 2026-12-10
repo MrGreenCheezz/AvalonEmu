@@ -1,3 +1,4 @@
+using System.Numerics;
 using AlbionLocal.Server.Data;
 using AlbionLocal.Server.Protocol;
 
@@ -49,7 +50,7 @@ public sealed class DragonAreaEntrance(long id, DragonAreaEntranceSpawn spawn, D
         edv = TypeIndex,          // [1] bzm.abo(int): the entrance type
         edw = Position,           // [2]
         edx = Direction,          // [3]
-        edy = Type.Tile,          // [4] the tile to place
+        edy = Spawn.Tile,         // [4] the concrete tile to place
         edz = (int)State,         // [5]
         ed0 = StateEnd,           // [6]
     };
@@ -100,5 +101,121 @@ public sealed class DragonAreaExit(long id, CriticalMember spawn, string target)
             ed3 = Target,         // [2] the target cluster (world.xml id)
             ed4 = (byte)State,    // [3]
         };
+    }
+}
+
+/// <summary>
+/// A Dragon Area Spirit Essence statue (NewCagedObject 532, client class cor): the
+/// <c>DRAGON_KPR_FANATICS_RUNESTONE</c> object. Interaction is SimpleAction 13 for the
+/// definition's <c>cageopendurationsec</c>; success changes its state to Open and awards
+/// the definition's Dragon energy.
+/// </summary>
+public sealed class DragonAreaRunestone(long id, DragonRunestoneSpawn spawn, CagedObjectData.Definition definition, byte state)
+    : WorldObject(id, spawn)
+{
+    public CagedObjectData.Definition Definition { get; } = definition;
+
+    /// <summary>CagedObjectState: Protected 0, Closed 1, Open 2.</summary>
+    public byte State { get; set; } = state;
+
+    public override string Kind => "dragon runestone";
+    public override string TypeName => Definition.Name;
+    public override bool LeaveOnRange => false;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return new NewCagedObjectEvent
+        {
+            eep = Id,                  // [0]
+            eeq = Definition.Index,    // [1]
+            eer = Position,            // [2]
+            ees = Direction,           // [3]
+            eet = Definition.Name,     // [4] the caged-object uniquename
+            eeu = State,               // [5]
+        };
+    }
+
+    public CagedObjectStateUpdatedEvent BuildState() => new() { ddn = Id, eeo = State };
+}
+
+/// <summary>TeleporterState: Active, Inactive, Broken.</summary>
+public enum DragonAreaTeleporterState : byte
+{
+    Active = 0,
+    Inactive = 1,
+    Broken = 2,
+}
+
+/// <summary>
+/// A teleporter node of a dragon area template (NewTeleporterNode 677, a3z -> dfl). Every island-to-island
+/// connection has two nodes sharing <see cref="ConnectionId"/>; the node's spawnpos is where a player arrives after
+/// travelling through the paired node. Both booleans describe the inserted key, which lets a 677 upsert preserve the
+/// client's key model; eeb/eec carry that key's item type and rarity, both zero for a connection without an inserted key.
+/// </summary>
+public sealed class DragonAreaTeleporterNode(long id, CriticalMember spawn) : WorldObject(id, spawn)
+{
+    public CriticalMember Member { get; } = spawn;
+
+    /// <summary>The connection shared by the two endpoints, e.g. ISLAND_01_ISLAND_02.</summary>
+    public string ConnectionId => Member.Attr("teleporterconnectionid") ?? "";
+
+    /// <summary>The island this endpoint belongs to; informational (the connection id pairs the endpoints).</summary>
+    public string GroupId => Member.Attr("groupid") ?? "";
+
+    public DragonAreaTeleporterState State { get; set; } = DragonAreaTeleporterState.Inactive;
+
+    /// <summary>The carriable type shown in the pedestal after a key was inserted; 0 = no key.</summary>
+    public int KeyTypeId { get; set; }
+
+    /// <summary>The inserted key's rarity (CarriedObjectUpdate and the node's key data use the same levels).</summary>
+    public byte KeyRarity { get; set; }
+
+    /// <summary>Where a player arrives from the other endpoint: the tile plus its rotated spawnpos.</summary>
+    public Vector2 SpawnPosition => GlobalOffset("spawnpos");
+
+    /// <summary>Where a player interacts with the pedestal: the tile plus its rotated keyinteractionpos.</summary>
+    public Vector2 KeyInteractionPosition => GlobalOffset("keyinteractionpos");
+
+    public override string Kind => "dragon area teleporter";
+    public override string TypeName => ConnectionId;
+    public override bool LeaveOnRange => false;
+    // DragonAreas registers only the current island's pedestals. The 679 connection table still carries every route.
+    public override AnnounceRange Range => AnnounceRange.Manual;
+
+    private Vector2 GlobalOffset(string attribute)
+    {
+        var local = Data.TileMath.V2(Member.Attr(attribute)) ?? Vector2.Zero;
+        var (x, z) = Data.TileMath.Rotate(local.X, local.Y, Direction);
+        return Position + new Vector2((float)x, (float)z);
+    }
+
+    public NewTeleporterNodeEvent Event() => new()
+    {
+        ed5 = Id,                                      // [0]
+        ed6 = Position,                                // [1]
+        ed7 = Direction,                               // [2]
+        ed8 = (byte)State,                             // [3]
+        ed9 = IsKeyInserted,                           // [4] key present
+        eea = IsKeyInserted,                           // [5] key data present
+        eeb = KeyTypeId,                               // [6]
+        eec = KeyRarity,                               // [7]
+    };
+
+    public TeleporterNodeStateChangedEvent Changed() => new()
+    {
+        ddn = Id,
+        eej = (byte)State,
+        eek = IsKeyInserted,
+        eel = IsKeyInserted,
+        eem = KeyTypeId,
+        een = KeyRarity,
+    };
+
+    /// <summary>The key flag drives the client's pedestal model; clearing it removes the key after retrieval.</summary>
+    public bool IsKeyInserted => KeyTypeId != 0;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return Event();
     }
 }

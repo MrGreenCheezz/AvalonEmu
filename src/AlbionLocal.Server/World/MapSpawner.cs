@@ -180,6 +180,8 @@ public static class MapSpawner
         objects.AddRange(SpawnManager.Start(map, template, world));
         // StageH bosses (SPEC §4.1, §6.1): the world bosses of the WORLDBOSS points and content/bosses.json that stand now.
         objects.AddRange(world.Bosses.Populate(map, template));
+        // Day 6 dragon areas: adopt or place the mode's boss after the ordinary random spawns.
+        world.DragonAreas.EnsureBoss(map, template, objects);
         // StageH bosses (SPEC §4.2-4.4): the open world's POI and camp chests, after the mobs that lock them.
         objects.AddRange(world.WorldChests.Populate(map, template));
         // Public issue #19: the open world's coffers and treasure chests on their treasure spots.

@@ -86,6 +86,9 @@ public sealed class ActiveSpell
 
     public required SubEffect[] Subs { get; init; }
 
+    /// <summary>The EquipmentSlot of the item that granted the spell; -1 when unknown.</summary>
+    public int EquipmentSlot { get; internal set; } = -1;
+
     /// <summary>
     /// Listed already but not in force yet: a spell applied in this hit acts only once the hit's effects before it in document
     /// order have run (AXESMASH's damage before its AXESMASH_EFFECT debuff), while the list goes out before the CastHit.
@@ -94,6 +97,9 @@ public sealed class ActiveSpell
 
     /// <summary>Taken off the list before its end (a removal, a death, a reset): its over-time ticks stop. A plain end does not set it.</summary>
     internal bool Cancelled { get; set; }
+
+    /// <summary>For a SOUL_LINK end: the other target's object id; null until the multispell cast connects it.</summary>
+    public long? LinkPartner { get; internal set; }
 
     /// <summary>GameTimeStamp a sub-effect ends at; long.MaxValue for one without a duration.</summary>
     public long EndOf(SubEffect s) => s.DurationMs <= 0 ? long.MaxValue : Start + s.DurationMs * TimeSpan.TicksPerMillisecond;
@@ -312,17 +318,20 @@ public static class SpellEffects
         "castspellaftermoving", "cannotattackplayers",
         // Batch 2/3: heal and energy on hit, reflected damage, the health floor, invisibility to mobs, no healing, the gathering food.
         "healonhit", "reflectdamageactive", "clamphitpoints", "invisibility", "cannotreceivehealing", "resourcegatheringbuffovertime",
-        // Batch 3: the shapeshifter forms (listed only, TODO the Transformation event 547), casts that nothing interrupts, mobs that do not
-        // aggro, energy per hit taken, the mob strength buffs, the timed carry load.
+        // Batch 3: the shapeshifter forms (Transformation 547/548), casts that nothing interrupts, mobs that do not aggro,
+        // energy per hit taken, the mob strength buffs, the timed carry load.
         "transformation", "notinterruptible", "cannotaggro", "gainenergyondamage", "mobdamagemodifier", "mobhealthmodifier", "weightbonusovertime",
         // StageN spells-bosses: the fame buffs by mob category (Combat.FameBuff reads them at a kill).
         "mobfamebycategoryovertime",
         // StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md): the watchers of Systems.SpellWatchers, the object and loot blocks
         // the server checks (SafePortals, DragonAreaHandler, Mists.Brecilien by name; PlayerLootBag.MayOpen), the client's own transparency.
         "castspellafterdistancemoved", "targetsinarea", "removeeffectoneventactive", "cannotuseobject", "cannotlootplayers", "transparency",
-        // StageR spell-effects, second round (SPEC §2.4): the carry buffs' tracking and storage (the client's; Systems.Carriables lists them
-        // itself), the hideout debuffs Systems.Hideouts checks (CannotUseExit, CannotEnterHideout, EnterDurationOverride), the zerg debuff's flag.
-        "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff",
+        // Day 3 carried objects and links: the carry buff identifies the object to the client, links are drawn from their active
+        // client indices, and cannotuseexit is enforced by WorldSession.ChangeCluster.
+        "playertracking", "storage", "link", "cannotuseexit",
+        // Day 6: hideout entry guards and overrides, the amplified zerg marker, spell markers, and the cheat-only free movement.
+        "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff", "marker", "targetableonlyfrommarker",
+        "movefreely", "drag", "turn",
     };
 
     private static EffectSettings Settings(World world) => world.GameData?.Effects ?? EffectSettings.Default;
@@ -393,6 +402,8 @@ public static class SpellEffects
         var now = world.GameNow;
         unit.Effects.Prune(now);
         unit.SendAround(Update(unit.Id, unit.Effects.Spells, now));
+        SoulLinks.SendLinks(world, unit);
+        SyncTransformation(world, unit);
     }
 
     /// <summary>The list of <paramref name="unit"/> for a client that has just got its NewCharacter / NewMob; null when it is empty.</summary>
@@ -400,6 +411,56 @@ public static class SpellEffects
     {
         unit.Effects.Prune(now);
         return unit.Effects.Count == 0 ? null : Update(unit.Id, unit.Effects.Spells, now);
+    }
+
+    /// <summary>
+    /// Transformation (547) for a player who already has an active shapeshift form, for a client that has just
+    /// received the player's NewCharacter. The id is the transformations.bin index; the local client's prediction
+    /// calls pass full progress and the (d67=false, d66=true) pair until an official capture says otherwise.
+    /// </summary>
+    public static TransformationEvent? TransformationForNewObserver(IUnit unit, long now)
+    {
+        if (unit is not Player player || ActiveTransformation(player, now) is not { } form) return null;
+        return new TransformationEvent { ddn = player.Id, d64 = form.Id, d65 = 1f, d66 = true, d67 = false, d68 = form.Slot };
+    }
+
+    /// <summary>
+    /// Sends the client-visible end and start of a player's shapeshift form when the authoritative active spell list
+    /// changed. The ActiveSpellEffectsUpdate is sent first by <see cref="Send"/>; a timeout has no list update in the
+    /// captured protocol, so <see cref="Expired"/> calls this method directly for its end event.
+    /// </summary>
+    public static void SyncTransformation(World world, IUnit unit)
+    {
+        if (unit is not Player player) return;
+        var current = ActiveTransformation(player, world.GameNow);
+        var id = current?.Id ?? -1;
+        var slot = current?.Slot ?? -1;
+        if (id == player.TransformationId && slot == player.TransformationSlot) return;
+
+        if (player.TransformationId >= 0)
+            player.SendAround(new TransformationEndEvent { ddn = player.Id, d63 = player.TransformationId });
+        if (current is { } start)
+            player.SendAround(new TransformationEvent { ddn = player.Id, d64 = start.Id, d65 = 1f, d66 = true, d67 = false, d68 = start.Slot });
+
+        player.TransformationId = id;
+        player.TransformationSlot = slot;
+    }
+
+    /// <summary>The spell granted in transformation CharacterSpellSlot 15-20 while the player has that form.</summary>
+    public static string? TransformationSpellForSlot(Player player, int slot, long now) =>
+        ActiveTransformation(player, now) is { } form
+            ? player.World.Transformations?.SpellNameOf(form.Id, slot)
+            : null;
+
+    private static (int Id, int Slot)? ActiveTransformation(Player player, long now)
+    {
+        player.Effects.Prune(now);
+        foreach (var entry in player.Effects.Spells.Reverse())
+            foreach (var sub in entry.Subs)
+                if (sub is { Tag: "transformation", Active: true } && entry.EndOf(sub) > now
+                    && player.World.Transformations?.IdOf((string?)sub.Node.Attribute("type")) is { } id)
+                    return (id, Math.Max(0, entry.EquipmentSlot));
+        return null;
     }
 
     // ---- application (SPEC §1, §3) ----
@@ -413,16 +474,23 @@ public static class SpellEffects
     /// and pull the time of their path (<see cref="SpellMovement.Seconds"/>), crowd control <see cref="CcDuration"/> (its
     /// diminishing return raised), every other time × 1000 (0 = until removed). damageshield: its <see cref="SubEffect.Shield"/>.
     /// </summary>
-    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now)
+    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now,
+        IUnit? movementTarget = null, Vector2? point = null)
     {
         var tag = node.Name.LocalName;
         if (!Listed.Contains(tag)) return null;
-        double seconds = tag is "attributechangeovertime" or "pulsingspell"
-            ? SpellTemplate.Float(node, "initialinterval") + (Math.Max(1, (int)SpellTemplate.Float(node, "count", 1)) - 1) * SpellTemplate.Float(node, "interval", 1)
-            : SpellTemplate.Float(node, "time");
+        double seconds = tag switch
+        {
+            "attributechangeovertime" or "pulsingspell" =>
+                SpellTemplate.Float(node, "initialinterval") + (Math.Max(1, (int)SpellTemplate.Float(node, "count", 1)) - 1) * SpellTemplate.Float(node, "interval", 1),
+            "link" => SoulLinks.IdleSeconds(node),
+            "drag" => DragSeconds(node),
+            "turn" => Math.Max(0.05, SpellTemplate.Float(node, "turnduration") + SpellTemplate.Float(node, "standtime")),
+            _ => SpellTemplate.Float(node, "time"),
+        };
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
         var moved = tag is "knockback" or "pull";
-        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now); // the path's time, not scaled
+        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now, movementTarget, point); // the path's time, not scaled
         var sub = new SubEffect(node, index) { Active = true };
         if (tag == "damageshield")
         {
@@ -456,11 +524,12 @@ public static class SpellEffects
     /// effects before it have run, <see cref="SpellCasts.Execute"/>).
     /// </summary>
     public static ActiveSpell Apply(World world, IUnit unit, SpellTemplate spell, long caster, double ap, double ccAp, long start, SubEffect?[] planned,
-        bool pending = false)
+        bool pending = false, int equipmentSlot = -1)
     {
         var list = unit.Effects;
         list.Prune(world.GameNow);
         var entry = list.Find(spell.Id, caster);
+        if (entry is not null) SoulLinks.Disconnect(world, unit, entry, start, send: false);
         var isNew = entry is null;
         var before = entry?.Stacks ?? 0;
         if (entry is null)
@@ -476,6 +545,7 @@ public static class SpellEffects
         entry.Ap = (float)ap;
         entry.CcAp = (float)ccAp;
         entry.Start = start;
+        entry.EquipmentSlot = equipmentSlot;
         if (unit is Player movingPlayer && spell.Effects.Any(e => SpellTemplate.Float(e, "expireafterdistance") > 0))
         {
             entry.MovementOrigin = movingPlayer.PositionAt(DateTime.UtcNow);
@@ -486,9 +556,10 @@ public static class SpellEffects
             if (i < planned.Length && planned[i] is { } plannedSub) entry.Subs[i].Take(plannedSub);
             else entry.Subs[i].Active = false;
         }
+        if (SoulLinks.IsLink(spell)) SoulLinks.Connect(world, unit, entry, start);
         if (unit.Map is { } map)
             foreach (var end in entry.Subs.Where(s => s.Active && s.DurationMs > 0).Select(entry.EndOf).Distinct())
-                SpellCasts.At(world, map, end, () => Expired(world, unit));
+                WatchExpiry(world, unit, end);
         if (unit is Player victim && entry.Subs.Any(s => s.Active)) DeathRecaps.Effect(victim, entry, start); // stageP: crowd control and debuffs in the death recap
         if (!entry.Pending) Interrupt(unit, world.GameNow);
         world.Modules.BuffApplied(unit, entry, isNew, before); // the modules' Buffs.OnApply / OnStackChange
@@ -524,7 +595,11 @@ public static class SpellEffects
                 s.Stacks -= (byte)charges;
                 world.Modules.BuffStacks(unit, s, before); // the modules' Buffs.OnStackChange
             }
-            else list.Remove(s);
+            else
+            {
+                if (SoulLinks.IsLink(s.Spell)) SoulLinks.Disconnect(world, unit, s, world.GameNow, send: false);
+                list.Remove(s);
+            }
         }
         if (changed && unit is Player { Combat.Toggles.Count: > 0 } owner) SpellCasts.ToggleEntriesGone(owner);
         return changed;
@@ -539,7 +614,14 @@ public static class SpellEffects
     {
         if (unit.Map is null) return;
         unit.Effects.Prune(world.GameNow);
+        SyncTransformation(world, unit);
         Refresh(world, unit);
+    }
+
+    /// <summary>Prunes an entry at its (possibly restarted) end; SOUL_LINK re-arms both ends when they connect.</summary>
+    internal static void WatchExpiry(World world, IUnit unit, long end)
+    {
+        if (unit.Map is { } map) SpellCasts.At(world, map, end, () => Expired(world, unit));
     }
 
     /// <summary>
@@ -612,22 +694,24 @@ public static class SpellEffects
 
     /// <summary>
     /// The damage <paramref name="attacker"/> deals × (1 + Σ physical|magic attack|spell damagebonus) × (1 + bonusdamagevsmobs
-    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json). A player's spells add its worn items'
+    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json); <paramref name="bonusDamageScaling"/>
+    /// false keeps only the mob modifier and world-boss factor for an effect node with ignorebonusdamagescaling. A player's spells add its worn items'
     /// physical|magic spelldamagebonus to the sum (<see cref="Combat.Worn"/>, Combat:GearDamageBonus; stageM pvp-damage NOTES §3: T4 cloth
     /// set 2's 0.45 with two passives' 0.095 gives the captured FIRESTAFFBOLT2 109, not 77). Its auto-attacks do not (the captured
     /// fire-staff autos need about a third of the robe's attackdamagebonus; that share is open, NOTES §6 Q2). A bot's spells add it only
     /// with Bots:Gear:DamageBonus (true; the pve preset false, so cloth and leather bots do not hit harder than before).
     /// </summary>
-    public static double DealtFactor(IUnit attacker, bool spell, EffectType type, bool vsPlayer, long now)
+    public static double DealtFactor(IUnit attacker, bool spell, EffectType type, bool vsPlayer, long now, bool bonusDamageScaling = true)
     {
         var e = attacker.Effects;
         var boss = attacker is Mob { DamageFactor: var f } ? f : 1;
+        var mob = attacker is Mob ? MobModifier(attacker, "mobdamagemodifier", now) : 1;
+        if (!bonusDamageScaling) return Math.Max(0, mob) * boss;
         var name = $"{(type == EffectType.Magic ? "magic" : "physical")}{(spell ? "spell" : "attack")}damagebonus";
         var worn = spell && attacker is Player { World.Config.GearDamageBonus: true } p && (p.Bot is null || (p.IsCompanion ? p.World.Config.Companions.GearDamageBonus : p.World.Config.Bots.GearDamageBonus))
             ? Combat.Worn(p, name) : 0;
         if (e.Idle) return Math.Max(0, 1 + worn) * boss;
         var bonus = worn + e.Sum(name, now);
-        var mob = attacker is Mob ? MobModifier(attacker, "mobdamagemodifier", now) : 1;
         return Math.Max(0, 1 + bonus) * Math.Max(0, 1 + e.Sum(vsPlayer ? "bonusdamagevsplayers" : "bonusdamagevsmobs", now)) * mob * boss;
     }
 
@@ -784,6 +868,16 @@ public static class SpellEffects
 
     /// <summary>Silenced: no CastStart unless the spell is castablewhensilenced; auto-attacks allowed.</summary>
     public static bool Silenced(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("silence", now);
+
+    /// <summary>
+    /// Whether a live cannotuseexit effect applies to the player's current cluster type. onlyinclustertype limits it, as the hideout
+    /// spawn buff does (HIDEOUT / PLAYERCITY_BLACK_SMUGGLERSDEN).
+    /// </summary>
+    public static bool CannotUseExit(Player p, long now) =>
+        p.Effects.Spells.Any(entry => entry.Subs.Any(sub =>
+            sub.Tag == "cannotuseexit" && entry.On(sub, now)
+            && ((string?)sub.Node.Attribute("onlyinclustertype") is not { Length: > 0 } scope
+                || string.Equals(scope, p.Map?.Template?.Info.Type, StringComparison.Ordinal))));
 
     /// <summary>Expire individual effects after displacement from their application position.
     /// Client spells.bin declares expireafterdistance per effect: the tutorial protection's
@@ -983,7 +1077,27 @@ public static class SpellEffects
     }
 
     /// <summary>notselectable / nothittable: not a valid target (the target scans of areas and auras skip it).</summary>
-    public static bool NotTargetable(IUnit unit, long now) => unit.Effects.Count > 0 && (unit.Effects.Has("notselectable", now) || NotHittable(unit, now));
+    public static bool NotTargetable(IUnit unit, long now, IUnit? viewer = null)
+    {
+        if (unit.Effects.Count == 0) return false;
+        if (unit.Effects.Has("notselectable", now) || NotHittable(unit, now)) return true;
+        foreach (var (_, sub) in unit.Effects.On(now).Where(x => x.Sub.Tag == "targetableonlyfrommarker"))
+        {
+            var marker = (string?)sub.Node.Attribute("marker");
+            if (marker is { Length: > 0 } && viewer is not null
+                && viewer.Effects.On(now).Any(x => x.Sub.Tag == "marker" && string.Equals((string?)x.Sub.Node.Attribute("id"), marker, StringComparison.Ordinal)))
+                return false;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>enterobjecttimeoverride type="hideout": the channel length to use while it runs; null = the normal enterchanneltime.</summary>
+    public static double? EnterDuration(Player p, string type, long now)
+        => EnterDurationOverride(p, type, now);
+
+    private static double DragSeconds(XElement node) =>
+        Math.Max(0.05, SpellTemplate.Float(node, "mindistance") / Math.Max(0.01f, SpellTemplate.Float(node, "movespeed", 10)));
 
     // ---- damage shields (SPEC §3.4) ----
 

@@ -47,6 +47,9 @@ public sealed class Map(string cluster)
     /// <summary>The player or bot with object id <paramref name="id"/> on the map; null when none (an AttackStart's target, a killer).</summary>
     public Player? FindPlayer(long id) => _players.GetValueOrDefault(id) ?? _bots.GetValueOrDefault(id);
 
+    /// <summary>The player, bot or mob with object id <paramref name="id"/> on the map; null when none.</summary>
+    public IUnit? FindUnit(long id) => FindPlayer(id) ?? (_objects.GetValueOrDefault(id) as IUnit);
+
     /// <summary>
     /// StageN companions: the units mobs fight on the map: the joined players, then the hired companions (<see cref="Player.IsCompanion"/>);
     /// the other bots never meet a mob.

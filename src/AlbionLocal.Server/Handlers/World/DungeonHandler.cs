@@ -32,6 +32,11 @@ public sealed partial class WorldSession
             response = Escape(player, here.Group);
             return true;
         }
+        if (req.eh && world.StaticDungeons.Of(map.Cluster) is { } statics)
+        {
+            response = StaticEscape(player, statics);
+            return true;
+        }
         if (!map.Objects.TryGetValue(req.ee, out var o)) return false;
         if (o is RandomDungeonExit entrance)
         {
@@ -145,6 +150,23 @@ public sealed partial class WorldSession
     {
         if (player.Combat.Down is { } down) return Refuse(player, 0, ChangeClusterRefusal.NotNearAnExit, $"knocked down ({down.Kind})");
         return LeaveDungeon(player, group, "escape");
+    }
+
+    /// <summary>
+    /// The escape spell of a shared static dungeon: back to the entrance used to enter it, else its main entrance. Shared
+    /// dungeons are ordinary clusters, so the escape is the same ChangeCluster a walk-in entrance uses, not an instance id.
+    /// </summary>
+    private ChangeClusterResponse? StaticEscape(Player player, StaticDungeons.Dungeon dungeon)
+    {
+        if (player.Combat.Down is { } down) return Refuse(player, 0, ChangeClusterRefusal.NotNearAnExit, $"knocked down ({down.Kind})");
+        var entrance = dungeon.Entrances.FirstOrDefault(e => e.Cluster == player.Character.PreviousCluster)
+            ?? dungeon.Entrances.FirstOrDefault(e => e.Main)
+            ?? dungeon.Entrances.FirstOrDefault();
+        if (entrance is null) return Refuse(player, 0, ChangeClusterRefusal.ExitNotConnected, $"{dungeon.Type}: no open-world entrance");
+        var exit = world.Clusters?.WorldIfLoaded?.Find(entrance.Cluster)?.Exits.FirstOrDefault(e => e.Id == entrance.Exit);
+        if (exit is null) return Refuse(player, 0, ChangeClusterRefusal.ExitNotConnected, $"{entrance.Cluster}: no static dungeon entrance {entrance.Exit}");
+        Commit(player, new Arrival(entrance.Cluster, exit.Position + new Vector2(0, -4), 0), $"staticdungeon:{dungeon.Id}:escape");
+        return new ChangeClusterResponse { anu = entrance.Cluster };
     }
 
     /// <summary>Out to the entrance cluster at the exit's spawnpos (§6.4), answered {0: entrance cluster} (a world.xml id, no layout).</summary>

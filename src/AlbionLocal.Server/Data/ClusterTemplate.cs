@@ -121,8 +121,23 @@ public sealed class ClusterTemplate
     /// </summary>
     public IReadOnlyList<LootChestSpawn> LootChests { get; init; } = [];
 
+    /// <summary>
+    /// StageR dragon areas: the key pedestal markers of the active layout (<c>DRAGON_KPR_FANATICS_KEY_MARKER_B</c>). A
+    /// key-bearing Keeper's island key appears at the pedestal paired with its chest when the Keeper dies.
+    /// </summary>
+    public IReadOnlyList<DragonKeyPedestalSpawn> DragonKeyPedestals { get; init; } = [];
+
+    /// <summary>Dragon Area Spirit Essence statues placed by template components or resource prefabs.</summary>
+    public IReadOnlyList<DragonRunestoneSpawn> DragonRunestones { get; init; } = [];
+
     /// <summary>StageH bosses (SPEC §4.4): the localquestarea tiles of the active layers (the rolled camps), each bound to its localquests.xml quest.</summary>
     public IReadOnlyList<LocalQuestAreaSpawn> LocalQuestAreas { get; init; } = [];
+
+    /// <summary>Local quest targets in a template (dragon areas: the four young-drake minmap objectives).</summary>
+    public IReadOnlyList<LocalQuestMissionSpawn> LocalQuestMissions { get; init; } = [];
+
+    /// <summary>Local quest reward/key spawn points in a template (dragon areas: the key pedestal beside an outer chest).</summary>
+    public IReadOnlyList<LocalQuestRewardSpawn> LocalQuestRewardSpawns { get; init; } = [];
 
     /// <summary>
     /// StageH expeditions (SPEC §2.7, §4.2): the ExpeditionExit, ExpeditionNarrator(Finish) and ExpeditionCheckPoint tiles of an expedition
@@ -472,16 +487,23 @@ public sealed class ClusterTemplate
     /// So a mists zone (type 21 Mists, 23 ResourceMists) gets the resourcedistpresets.xml MISTS / RESOURCE MISTS presets (T5_MI_MIS_WLD_PA, …).
     /// The node order: the client walks the layout's a9r dictionary, the server sorts by slot as for a .cluster file; the slot keys are
     /// instanceslot_00, _01, … in insertion order, so both orders agree [infer: the walk order of the layout path is not decompiled].
-    /// A random dungeon floor (a9p) is left without: resourcedistpresets.xml has no RandomDungeon preset, so the client places
+    /// Dragon Area layouts use the same layout-path placement: their medium roaming-mob nodes receive the
+    /// <c>_DRAGON_RUNESTONE_01..03</c> prefabs (the Spirit Essence statue and its camp). An Abyssal Depths floor (a9c) uses
+    /// its HellDungeon presets, with the layout level as the preset difficulty. A random dungeon floor (a9p) is left without:
+    /// resourcedistpresets.xml has no RandomDungeon preset, so the client places
     /// nothing there either [data]; the same holds for Knightfall Abbey (MistsDungeon), whose placement comes out invalid ("no preset").
-    /// StageR abyss: an Abyssal Depths floor (a9c) gets the HellDungeon presets (T6-T8_HL_ROY_HD: one mob camp per node) on its templates' mobcamp
-    /// nodes, with a9c.kd() = its difficulty level r (a9c.kd 0x180531D40 is a 5-byte getter of the byte at +0x70, as a9i.kd [infer]).
     /// Null without a session (--check-content), as <see cref="Resolve"/>.
     /// </summary>
     private static ResourceLayout? LayoutResources(ClusterStore store, A80Layout layout, ClusterInfo info,
         List<(string Slot, TemplateLayout Layout, Placement Place, HashSet<string> Layers)> sources, Action<string> problem)
     {
-        var level = layout switch { MistsLayout m => m.Level, HellDungeonLayout h => h.Level, _ => -1 };
+        var level = layout switch
+        {
+            MistsLayout m => m.Level,
+            HellDungeonLayout h => h.Level,
+            DragonAreaLayout => 0,
+            _ => -1,
+        };
         if (level < 0 || store.Options.Session is not { } session) return null;
         var cni = ClusterNameInfo.Parse(info.File);
         if (cni is null) return new ResourceLayout { Session = session, Invalid = $"the cluster name {info.File} does not parse" }; // a81.p 0x180517EF0: no placement
@@ -527,7 +549,11 @@ public sealed class ClusterTemplate
         public readonly List<RespawnPoint> Respawns = [];
         public readonly List<DungeonExitMarker> DungeonMarkers = [];
         public List<LootChestSpawn> ChestPoints = [];
+        public readonly List<DragonKeyPedestalSpawn> KeyPedestals = [];
+        public readonly List<DragonRunestoneSpawn> Runestones = [];
         public List<LocalQuestAreaSpawn> QuestAreas = [];
+        public List<LocalQuestMissionSpawn> QuestMissions = [];
+        public readonly List<LocalQuestRewardSpawn> QuestRewards = [];
         public readonly List<ExpeditionObjectSpawn> ExpeditionObjects = [];
         public readonly List<PlacedCollider> Colliders = [];
         public readonly List<RoadLine> Roads = [];
@@ -732,6 +758,13 @@ public sealed class ClusterTemplate
                 if (r.Layer is not null && !active.Contains(r.Layer)) continue;
                 Roads.Add(new RoadLine([.. r.Nodes.Select(n => place.Apply(n.X, 0, n.Z)).Select(w => new Vector2((float)w.X, (float)w.Z))], r.Links));
             }
+            foreach (var marker in layout.KeyMarkers)
+            {
+                if (marker.Layer is not null && !active.Contains(marker.Layer)) continue;
+                var (mx, my, mz) = place.Apply(marker.X, marker.Y, marker.Z);
+                KeyPedestals.Add(new DragonKeyPedestalSpawn(new Vector2((float)mx, (float)mz), (float)my,
+                    (float)TileMath.Mod360(place.Yaw + marker.Yaw)));
+            }
 
             foreach (var t in layout.Tiles)
             {
@@ -817,7 +850,7 @@ public sealed class ClusterTemplate
                     case "namedmarkerpoint" when A("name") is "HellDungeonPlayerSpawnpoint" or "helldungeonkeyspawn" or "helldungeonkeychest":
                         MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = A("name")! });
                         break;
-                    case "helldungeonupwardexit" or "helldungeondownwardexit" or "helldungeosoulexit" or "resurrectionshrine":
+                    case "helldungeonupwardexit" or "helldungeondownwardexit" or "helldungeosoulexit" or "resurrectionshrine" or "helldungeonsoulshrine":
                     case "mistswispspawn" or "unrestrictedpvpzone":
                         MistsSpots.Add(new MistsSpot { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, Kind = c.Name.LocalName });
                         break;
@@ -843,6 +876,13 @@ public sealed class ClusterTemplate
                     case "orb":
                         Orbs.Add(new OrbSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, OrbType = A("type") ?? "" });
                         break;
+                    case "dragonarearunestone":
+                        Runestones.Add(new DragonRunestoneSpawn
+                        {
+                            Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c,
+                            InfoName = A("infouniqueid") ?? CagedObjectData.RunestoneName,
+                        });
+                        break;
                     case "arearestrictionsettings":
                         var (acx, acz) = TileMath.V2((string?)c.Attribute("center")) is { } ac ? (ac.X, ac.Y) : ((float)t.X, (float)t.Z);
                         var (ax, _, az) = place.Apply(acx, t.Y, acz);
@@ -856,6 +896,15 @@ public sealed class ClusterTemplate
                     // StageH bosses (SPEC §4.4): a camp's quest circle (questid, radius), on the same rolled layer as its personal chest.
                     case "localquestarea":
                         QuestAreas.Add(new LocalQuestAreaSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, QuestId = A("questid") ?? "", Radius = TileMath.Float(A("radius")) });
+                        break;
+                    case "localquestmission":
+                        QuestMissions.Add(new LocalQuestMissionSpawn { Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, QuestId = A("questid") ?? "" });
+                        break;
+                    case "localquestrewardspawnlocation":
+                        QuestRewards.Add(new LocalQuestRewardSpawn
+                        {
+                            Key = key, Tile = t.Tile, Position = pos, Height = (float)y, Direction = dir, Component = c, RewardType = A("rewardspawntype") ?? "",
+                        });
                         break;
                     // A ground emblem's zone spell (the Roads' and the cities' speed buffs; Systems/SpellZones).
                     case "spellzone" when A("spell") is { Length: > 0 } zoneSpell:
@@ -965,13 +1014,15 @@ public sealed class ClusterTemplate
                 catch (Exception e) when (e is InvalidDataException or IOException) { Problem($"treasuredistribution.xml or dragonarea.xml not read, no dragon area entrances: {e.Message}"); }
             }
             // StageH bosses: the quest areas bound to localquests.xml, read now when the cluster has any; and the POI chest cap.
-            if (QuestAreas.Count > 0)
+            if (QuestAreas.Count > 0 || QuestMissions.Count > 0)
             {
                 try
                 {
                     var quests = store.LocalQuests;
                     QuestAreas = [.. QuestAreas.Select(a => a with { Quest = quests.Find(a.QuestId) })];
                     foreach (var a in QuestAreas.Where(a => a.Quest is null)) Problem($"local quest {a.QuestId} not in localquests.xml");
+                    QuestMissions = [.. QuestMissions.Select(m => m with { Quest = quests.Find(m.QuestId) })];
+                    foreach (var m in QuestMissions.Where(m => m.Quest is null)) Problem($"local quest mission {m.QuestId} not in localquests.xml");
                 }
                 catch (Exception e) when (e is InvalidDataException or IOException) { Problem($"localquests.xml not read, no camp quests: {e.Message}"); }
             }
@@ -1037,7 +1088,9 @@ public sealed class ClusterTemplate
                 PortalEntrances = PortalEntrances, PortalExits = PortalExits,
                 ExpeditionAgents = Agents, LocationMarkers = Markers, TutorialBlockers = TutorialBlockers, Harvestables = Harvestables, MobSpawnPoints = Mobs, ResourceNodes = Nodes,
                 RealEstates = Estates, FishingZones = Fishing, RespawnPoints = Respawns, Resources = resources, DungeonMarkers = DungeonMarkers, LootChests = ChestPoints,
-                LocalQuestAreas = QuestAreas, PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
+                DragonKeyPedestals = KeyPedestals, DragonRunestones = [.. Runestones, .. resources?.DragonRunestones ?? []],
+                LocalQuestAreas = QuestAreas, LocalQuestMissions = QuestMissions, LocalQuestRewardSpawns = QuestRewards,
+                PoiChestLimit = poiLimit, ExpeditionObjects = ExpeditionObjects, Colliders = Colliders, Roads = Roads, IslandManagements = IslandManagements, HideoutManagements = HideoutManagements, BuildCells = BuildCells,
                 InvaderSpawns = InvaderSpawns, HellgateShrines = HellgateShrines, BuffShrines = BuffShrines, HellgateMarkers = HellgateMarkers,
                 HellgateAreas = HellgateAreas, Warcamps = Warcamps, Orbs = Orbs, SpawnBuffs = spawnBuffs, MistsSpots = MistsSpots,
                 Problems = [.. _problems.Select(p => p.Value == 1 ? p.Key : $"{p.Key} (x{p.Value})")],
@@ -1127,7 +1180,18 @@ public sealed class ClusterTemplate
         var tiles = store.Tiles;
         var placements = new List<PlacedPrefab>();
         var harvestables = new List<HarvestableSpawn>();
+        var runestones = new List<DragonRunestoneSpawn>();
         XElement? HarvestableOf(string tile) => tiles.Components(tile).FirstOrDefault(c => c.Name.LocalName == "harvestable");
+        XElement? RunestoneOf(string tile) => tiles.Components(tile).FirstOrDefault(c => c.Name.LocalName == "dragonarearunestone");
+        void Runestone(XElement c, string tile, float x, float z, float height, double direction, PlacedPrefab prefab)
+        {
+            runestones.Add(new DragonRunestoneSpawn
+            {
+                Key = new SpawnKey(info.Id, "resourcerunestones", runestones.Count), Tile = tile,
+                Position = new Vector2(x, z), Height = height, Direction = (float)direction, Component = c, Prefab = prefab,
+                InfoName = (string?)c.Attribute("infouniqueid") ?? CagedObjectData.RunestoneName,
+            });
+        }
         void Candidate(XElement c, string tile, float x, float z, float height, double direction, PlacedPrefab prefab)
         {
             var type = store.Harvestables.Find((string?)c.Attribute("type") ?? "");
@@ -1176,6 +1240,7 @@ public sealed class ClusterTemplate
                     var placed = new PlacedPrefab(prefab, entry.Resource, entry.Tier, entry.NodeType, false, new Vector2(node.X, node.Z), (float)node.Direction, pos, node.Y);
                     placements.Add(placed);
                     if (HarvestableOf(prefab) is { } c) Candidate(c, prefab, pos.X, pos.Y, node.Y, node.Direction, placed);
+                    if (RunestoneOf(prefab) is { } runestone) Runestone(runestone, prefab, pos.X, pos.Y, node.Y, node.Direction, placed);
                     MobPoints(prefab, pos.X, pos.Y, node.Y, node.Direction, pos.X, pos.Y, node.Direction, placed);
                 }
                 else
@@ -1190,12 +1255,18 @@ public sealed class ClusterTemplate
                         var (dx, dz) = TileMath.Rotate(child.X, child.Z, node.Direction);
                         var (cx, cz) = ((float)Math.Round(px + dx, 4), (float)Math.Round(pz + dz, 4));
                         if (HarvestableOf(child.Name) is { } c) Candidate(c, child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), placed);
+                        if (RunestoneOf(child.Name) is { } runestone)
+                            Runestone(runestone, child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), placed);
                         MobPoints(child.Name, cx, cz, node.Y, TileMath.Mod360(node.Direction + child.Yaw), px, pz, node.Direction, placed);
                     }
                 }
             }
         }
-        return layoutOf with { Counts = counts, Placements = placements, Harvestables = harvestables, MobSpawnPoints = mobPoints, DungeonMarkers = markers };
+        return layoutOf with
+        {
+            Counts = counts, Placements = placements, Harvestables = harvestables, DragonRunestones = runestones,
+            MobSpawnPoints = mobPoints, DungeonMarkers = markers,
+        };
     }
 }
 
@@ -1680,6 +1751,16 @@ public sealed record LootChestSpawn : ClusterObject
     public ChestSpawnBehaviour? Behaviour { get; init; }
 }
 
+/// <summary>A resolved dragon-area key pedestal marker in world coordinates.</summary>
+public sealed record DragonKeyPedestalSpawn(Vector2 Position, float Height, float Direction);
+
+/// <summary>A Spirit Essence statue placed by a template or resource prefab.</summary>
+public sealed record DragonRunestoneSpawn : ClusterObject
+{
+    public string InfoName { get; init; } = CagedObjectData.RunestoneName;
+    public PlacedPrefab? Prefab { get; init; }
+}
+
 /// <summary>
 /// A tile with a localquestarea component (stageH bosses SPEC §4.4): the circle of radius <see cref="Radius"/> around its position in
 /// which a player starts the camp's quest <see cref="QuestId"/>; <see cref="Quest"/> is that localquests.xml entry once bound.
@@ -1689,6 +1770,19 @@ public sealed record LocalQuestAreaSpawn : ClusterObject
     public required string QuestId { get; init; }
     public float Radius { get; init; }
     public LocalQuest? Quest { get; init; }
+}
+
+/// <summary>A `localquestmission` marker: one map objective at this position.</summary>
+public sealed record LocalQuestMissionSpawn : ClusterObject
+{
+    public required string QuestId { get; init; }
+    public LocalQuest? Quest { get; init; }
+}
+
+/// <summary>A `localquestrewardspawnlocation` marker: where a local quest's reward/key appears.</summary>
+public sealed record LocalQuestRewardSpawn : ClusterObject
+{
+    public required string RewardType { get; init; }
 }
 
 /// <summary>

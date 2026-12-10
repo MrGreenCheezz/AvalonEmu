@@ -139,6 +139,18 @@ public sealed class SpellTemplate
     public float? ProjectileSpeed { get; init; }
 
     /// <summary>
+    /// Whether one of its visual children plays on the client's OnSpellHit event. Effects applied without a health or energy
+    /// change still need one CastHit for that event (DMG_BLINK_BUFF's repeating light VFX).
+    /// </summary>
+    public bool HasOnSpellHitVfx { get; init; }
+
+    /// <summary>
+    /// Whether its health/energy changes already produce a CastHit. A visual-only spell needs the extra one instead; a damage
+    /// spell with OnSpellHit must not receive a duplicate from its applyspell parent.
+    /// </summary>
+    public bool EmitsHitDirectly { get; init; }
+
+    /// <summary>
     /// The effect children in document order, detached: exactly the client's effect list (bi1.d4), the children whose tag is
     /// <see cref="Registered"/>, so index i here is the client effect index i (ActiveSpellEffectsUpdate key 7 groups,
     /// NewSpellEffectArea key 5, ForcedMovement key 8). The projectile is read into <see cref="ProjectileSpeed"/> instead.
@@ -190,6 +202,9 @@ public sealed class SpellTemplate
             CastableWhenSilenced = Bool(e, "castablewhensilenced"),
             CastableWhenStunned = Bool(e, "castablewhenstunned"),
             ProjectileSpeed = projectile is not null && Float(projectile, "flyspeed") is > 0 and var speed ? speed : null,
+            HasOnSpellHitVfx = e.Elements("spellvfx").Any(v =>
+                string.Equals((string?)v.Attribute("event"), "OnSpellHit", StringComparison.OrdinalIgnoreCase)),
+            EmitsHitDirectly = e.Elements().Any(c => c.Name.LocalName is "directattributechange" or "attributechangeovertime"),
             HasChannel = e.Element("channelingspell") is not null,
             Channel = kind == "channelingspell" ? ChannelInfo.From(e) : null,
             // A channelling child is a spell of its own (the next id) and not registered: no effect of this one.

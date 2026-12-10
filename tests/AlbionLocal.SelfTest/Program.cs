@@ -61,6 +61,7 @@ tests.AddRange(EffectsTest.All);
 tests.AddRange(EffectsBatch2Test.All);
 tests.AddRange(EffectsBatch3Test.All);
 tests.AddRange(SpellKindsTest.All);
+tests.AddRange(Day6EffectsTest.All);
 tests.AddRange(ConsumablesTest.All);
 tests.AddRange(MountsTest.All);
 tests.AddRange(MobAiTest.All);

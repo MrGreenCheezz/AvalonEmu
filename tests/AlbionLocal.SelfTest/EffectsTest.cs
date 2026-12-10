@@ -31,6 +31,7 @@ public static class EffectsTest
         ("effects: SWORD_SPIN dashes 9 m in 634 ms under 150 % load; overloaded, its pulses hit and it does not move (IfOwnLoadPercent)", SpinLoad),
         ("effects: SWORD_SPIN through the CastStart handler at the ground 6 m away: CastStart {2 aim}, the caster's ForcedMovement of 634 ms, the key-6 echo ends the lock", SpinCast),
         ("effects: BLINK shoes through the CastStart handler 6 m away (stageM): ForcedMovement {1 1, 3 = 2, 5 [P, aim], 7 4065, 8 5} to the caster and the watcher before the list, no Teleport, the key-6 echo; pull is kind 4", BlinkCast),
+        ("effects: DMG_BLINK applies its damage buff and immunity, then sends DMG_BLINK_BUFF's OnSpellHit CastHit for the repeating light VFX", DmgBlinkVisual),
         ("effects: ENERGY_BARRIER shield (DamageShieldUpdate, absorb without HealthUpdate, bare at +3 s), ENRAGE stacks on damage, PARRY channel end and cancel", ShieldsAndChannels),
         ("effects: ENFEEBLEAURA toggle: TerminateToggleSpell takes it off (CastCancel {4 true, 5 slot, cooldown}), castable after the cooldown, ends by itself at +5 s; ChannelingCancel", Toggles),
         ("effects: terrain: a dash ends a radius before a wall and the cluster edge, a blink lands behind a wall or on a lake's shore, a Move deep in blocked ground is corrected with MoveResponse", Terrain),
@@ -53,9 +54,9 @@ public static class EffectsTest
               $"effect lists: FIRESTAFFBOLT2 2, FLAMEDASH {flame.Effects.Count} (dash at 1), THROWINGBLADES {blades.Effects.Count} (areas at 1-3), ACID_BOMB without its 3 projectiles");
         var tags = Client.Spells!.EffectTags();
         var run = tags.Keys.Count(SpellCasts.Supported.Contains);
-        Check(tags.Keys.All(SpellTemplate.Registered.Contains) && SpellTemplate.Registered.Count == 131 && SpellTemplate.Timed.Count == 59 && tags.Count == 125 && run == 114
+        Check(tags.Keys.All(SpellTemplate.Registered.Contains) && SpellTemplate.Registered.Count == 131 && SpellTemplate.Timed.Count == 59 && tags.Count == 125 && run == 123
               && tags.Keys.Count(SpellCasts.NoOps.Contains) == 2,
-              $"only registered tags (131) are listed, 59 timed; the start-up report: {run} of {tags.Count} kinds run (26 + the 3 inventory item tags of stageD consumables + DISMOUNTED's cannotattackplayers + 24 of stageD effects batch 2/3 + 18 of batch 3 + resurrect of stageN + 5 of stageN spells-bosses: learning point books, gathering tomes, fishing fame, repair kits, fame buffs + 4 of stageN spells2: storetargets, removestoredtargets, and activaterandomdungeon and castspellaftermoving, which ran outside the list + 13 of stageR spell-effects: 8 run here, 5 by their own systems + 19 of its second round), the 2 unlocks as no-ops");
+              $"only registered tags (131) are listed, 59 timed; the start-up report: {run} of {tags.Count} kinds run after Day 6, the 2 unlocks as no-ops");
         var e = Client.GameData!.Effects;
         Check(e.CcFactorPlayers == 0.7 && e.CcFactorMobs == 0.5 && e.DiminishingMax == 0.8 && e.Diminishing["stun"] == (0.3, 5) && e.Diminishing["knockback"] == (0.08, 10)
               && e.Diminishing["slow"] == (0.3, 10) && Math.Abs(e.HitPointProgression - 0.663445601) < 1e-12 && e.BaseLoad == 25,
@@ -484,6 +485,41 @@ public static class EffectsTest
         Check(stale && me.Movement is { Speed: 5.5f } m && Vector2.Distance(m.From, aim) < 0.01f && me.Effects.Forced is null
               && SpellMovement.KindOf("pull") == 4 && SpellMovement.KindOf("teleport") == 1,
               "a Move from the old spot without the echo is ignored; the echo Move at the aim is taken and ends the lock; pull is kind 4 (bkg.MovementTypes)");
+    }
+
+    /// <summary>
+    /// The Morgana shoes' F (DMG_BLINK) applies DMG_BLINK_BUFF, whose spellvfx event OnSpellHit is the repeating light VFX. A
+    /// buff with no health/energy change otherwise had no CastHit, so the client never played that visual.
+    /// </summary>
+    private static void DmgBlinkVisual()
+    {
+        using var arena = new Arena();
+        arena.Setup = c => c.Equipment[4] = new InventoryItem("T4_SHOES_LEATHER_MORGANA") { Active = ["DMG_BLINK"] };
+        var world = arena.World;
+        var blink = T("DMG_BLINK");
+        var buff = T("DMG_BLINK_BUFF");
+        var immunity = T("DMG_BLINK_IMMUNITY");
+        var (session, peer, me) = arena.Join("MorganaBlink", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, watcher, _) = arena.Join("Onlooker", new InventoryItem("T4_MAIN_SWORD"));
+        var aim = arena.Stand + new Vector2(6, 0);
+        var (mark, wmark) = (peer.Events.Count, watcher.Events.Count);
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 5, d0 = blink.Id, d2 = aim, d4 = 1 });
+        var own = Since(peer, mark);
+        var seen = Since(watcher, wmark);
+        var moveAt = own.FindIndex(e => e.Code == EventCodes.ForcedMovement && Is(e.P, me.Id));
+        var listAt = own.FindIndex(e => e.Code == EventCodes.ActiveSpellEffectsUpdate && Is(e.P, me.Id));
+        var list = listAt < 0 ? null : own[listAt].P;
+        var hitAt = own.FindIndex(e => e.Code == EventCodes.CastHit && L(e.P, 2) == buff.Id);
+        var hit = hitAt < 0 ? null : own[hitAt].P;
+        var watchedHit = seen.Any(e => e.Code == EventCodes.CastHit && L(e.P, 0) == me.Id && L(e.P, 1) == me.Id
+            && L(e.P, 2) == buff.Id && Convert.ToByte(e.P[4]) == 0);
+        Check(blink.Id == 4087 && buff.Id == 4089 && immunity.Id == 4090 && buff.HasOnSpellHitVfx && !buff.EmitsHitDirectly
+              && !immunity.HasOnSpellHitVfx
+              && Vector2.Distance(SpellMovement.PositionOf(me, world.GameNow), aim) < 0.01f
+              && list?[1] is short[] ids && ids.SequenceEqual([blink.Id, buff.Id, immunity.Id])
+              && hit is not null && L(hit, 0) == me.Id && L(hit, 1) == me.Id && Convert.ToByte(hit[3]) == 1 && Convert.ToByte(hit[4]) == 0
+              && moveAt >= 0 && listAt > moveAt && hitAt > listAt && watchedHit,
+              $"DMG_BLINK 4087 -> buff 4089 + immunity 4090, ForcedMovement, ASEU [4087, 4089, 4090], CastHit {{0 me, 1 me, 2 4089, 3 1, 4 0}} (got {Show(own)})");
     }
 
     private static void ShieldsAndChannels()

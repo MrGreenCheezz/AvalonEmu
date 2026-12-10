@@ -804,11 +804,12 @@ public sealed class WorldChests(World world)
                 {
                     st ??= area.States[p.Character.Id] = new QuestState();
                     (st.Known, st.Inside) = (p, true);
-                    // SPEC §3.7, the captured keys {0, 1, 2, 3, 5, 6, 7}: 1 the localquests.xml index, 3 a done flag per mission,
-                    // 5 the centre, 6 the area type 1, 7 the radius (key 2, 5 undecoded characters, stays out)
+                    // Client a2n/cs5.g: key 2 is the localized title passed through cjg.a, key 4 is the dynamic mission-variable
+                    // dictionary passed through cjg.a(string, ...). Neither may be null or LocalQuestTrackerHudGui.UpdateQuest faults.
                     var started = new LocalQuestStartedEvent
                     {
-                        d86 = area.Id, d87 = area.Quest.Index, d89 = [st.Done], d9b = area.Spawn.Position, d9c = 1, d9d = area.Spawn.Radius,
+                        d86 = area.Id, d87 = area.Quest.Index, d88 = area.Quest.Title, d89 = [st.Done], d9a = "{}",
+                        d9b = area.Spawn.Position, d9c = 1, d9d = area.Spawn.Radius,
                     };
                     if (area.Quest.Index == 0) started.Extra = new() { [1] = 0 }; // index 0 too, which the serializer would leave out
                     p.Session.Send(started);

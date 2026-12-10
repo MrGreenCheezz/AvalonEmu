@@ -19,6 +19,15 @@ public sealed class DragonAreaData
     /// <summary>&lt;globalsettings clustershutdownalerttimer&gt; (60 s): the warning before an instance shuts down (bzm.abw → bzm+0x28).</summary>
     public double ShutdownAlertSeconds { get; private init; } = 60;
 
+    /// <summary>&lt;globalsettings teleporterusagedurationsec&gt;: the island teleporter interaction channel.</summary>
+    public double TeleporterUsageSeconds { get; private init; } = 1.5;
+
+    /// <summary>&lt;globalsettings teleporterusagebuff&gt;: the buff applied while a teleporter interaction runs.</summary>
+    public string TeleporterUsageBuff { get; private init; } = "";
+
+    /// <summary>dragonarea.xml &lt;dragonenergy&gt;: the Spirit Essence gain and stack rules.</summary>
+    public DragonEnergyRules Energy { get; private init; } = DragonEnergyRules.None;
+
     /// <summary>&lt;entrancetype&gt;s in file order.</summary>
     public IReadOnlyList<DragonEntranceType> EntranceTypes { get; private init; } = [];
 
@@ -107,10 +116,14 @@ public sealed class DragonAreaData
                 templates.TryAdd(S(t, "name"), new MistsTemplateMeta(S(t, "name"), S(t, "size"), S(t, "faction"), Layers(t)));
         }
         var g = root.Element("globalsettings");
+        var energy = root.Element("dragonenergy");
         return new DragonAreaData
         {
             EntranceBlockerDebuff = g is not null && S(g, "entranceblockerdebuff") is { Length: > 0 } debuff ? debuff : "DRAGON_AREA_JOINED_FROM_ENTRANCE_DEBUFF",
             ShutdownAlertSeconds = g is null ? 60 : D(g, "clustershutdownalerttimer", 60),
+            TeleporterUsageSeconds = g is null ? 1.5 : Math.Max(0.1, D(g, "teleporterusagedurationsec", 1.5)),
+            TeleporterUsageBuff = g is null ? "" : S(g, "teleporterusagebuff"),
+            Energy = energy is null ? DragonEnergyRules.None : DragonEnergyRules.Load(energy),
             EntranceTypes = types, Modes = modes, MapSets = sets, Pools = pools, Masters = masters, Templates = templates,
             Factions = [.. root.Element("factionweightingtable")?.Elements("faction").Select(f => (S(f, "id"), D(f, "weight", 1))).Where(f => f.Item2 > 0) ?? []],
         };
@@ -128,6 +141,51 @@ public sealed record DragonAreaMode(string Name, string ClusterType, string Disp
     /// <summary>instancerandomdungeondifficultygroup ("dragonarea"): the randomdungeons.xml group the instance's mob level comes from.</summary>
     public string? DifficultyGroup { get; init; }
 }
+
+/// <summary>
+/// The &lt;dragonenergy&gt; block: maximum stacks, the stack spell and the energy payouts. An exact
+/// mob payout wins over a mobtypecategory payout, then the payoutbase.
+/// </summary>
+public sealed record DragonEnergyRules(int MaxCharges, string StackSpell, double LossOnBleedOutFactor,
+    double TransferOnBleedOutFactor, double MinimumTransfer, IReadOnlyList<DragonEnergyPayout> Payouts)
+{
+    public static readonly DragonEnergyRules None =
+        new(15, "DRAGON_AREA_ENERGY_STACK", 1, 0.5, 0.01, []);
+
+    public static DragonEnergyRules Load(XElement root)
+    {
+        static string S(XElement e, string name) => ((string?)e.Attribute(name) ?? "").Trim();
+        static double D(XElement e, string name, double fallback) =>
+            double.TryParse((string?)e.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+        static bool B(XElement e, string name) =>
+            string.Equals((string?)e.Attribute(name), "true", StringComparison.OrdinalIgnoreCase);
+        var payouts = new List<DragonEnergyPayout>();
+        foreach (var e in root.Elements())
+        {
+            if (e.Name.LocalName is not ("energypayout" or "energypayoutbase")) continue;
+            payouts.Add(new DragonEnergyPayout(
+                e.Name.LocalName == "energypayoutbase" ? "" : S(e, "mobid"),
+                e.Name.LocalName == "energypayoutbase" ? "" : S(e, "mobtypecategory"),
+                e.Name.LocalName == "energypayoutbase",
+                D(e, "chance", 0), D(e, "amount", 0), B(e, "splitamountwithparty")));
+        }
+        return new DragonEnergyRules(
+            Math.Max(1, (int)D(root, "stackspellmaxcharges", 15)), S(root, "stackspell") is { Length: > 0 } spell ? spell : "DRAGON_AREA_ENERGY_STACK",
+            D(root, "lossonbleedoutfactor", 1), D(root, "transferonbleedoutfactor", 0.5), D(root, "minimumtransfer", 0.01), payouts);
+    }
+
+    public DragonEnergyPayout? Payout(MobTemplate mob)
+    {
+        var exact = Payouts.FirstOrDefault(p => !p.IsBase && p.MobId.Length > 0 && p.MobId.Equals(mob.Name, StringComparison.Ordinal));
+        if (exact is not null) return exact;
+        var category = Payouts.FirstOrDefault(p => !p.IsBase && p.MobCategory.Length > 0
+            && p.MobCategory.Equals(mob.Category, StringComparison.OrdinalIgnoreCase));
+        return category ?? Payouts.FirstOrDefault(p => p.IsBase);
+    }
+}
+
+/// <summary>One &lt;energypayout&gt; or &lt;energypayoutbase&gt; in dragonarea.xml.</summary>
+public sealed record DragonEnergyPayout(string MobId, string MobCategory, bool IsBase, double Chance, double Amount, bool SplitWithParty);
 
 /// <summary>
 /// A &lt;map&gt; of a map set: the master template (DRAGON_001), its template pool, tier and lifetime (close, shutdown start, shutdown) in seconds; its

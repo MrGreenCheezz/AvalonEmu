@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AlbionLocal.Photon;
 using AlbionLocal.Server.Game;
 
@@ -46,6 +47,10 @@ public sealed class SaveScheduler : IDisposable
     private readonly Thread _writer;
     private bool _stopping, _done;
     private long _giveUpAt; // Environment.TickCount64 from which a stopping writer gives a failing write up
+    private long _attempts, _writeFailures, _lastBatch, _lastWriteTicks;
+
+    /// <summary>A bounded view of the save backlog for .tick; Dirty is read under World.Sync, the queue counts under the short-held writer gate.</summary>
+    public readonly record struct Diagnostics(int Dirty, int Queued, int Retrying, long Attempts, long Failures, int LastBatch, double LastWriteMs);
 
     /// <param name="refresh">
     /// Called on the live character right before each snapshot (under World.Sync), for state kept elsewhere until then:
@@ -57,6 +62,20 @@ public sealed class SaveScheduler : IDisposable
         _refresh = refresh ?? (_ => { });
         _writer = new Thread(Write) { Name = "saves", IsBackground = true };
         _writer.Start();
+    }
+
+    /// <summary>Call under World.Sync (the console's .tick): the dirty, queued and retrying counts and the last writer attempt.</summary>
+    public Diagnostics Snapshot()
+    {
+        int queued, retrying;
+        lock (_gate)
+        {
+            queued = _queued.Count;
+            retrying = _failures.Count;
+        }
+        var ticks = Volatile.Read(ref _lastWriteTicks);
+        return new(_dirty.Count, queued, retrying, Volatile.Read(ref _attempts), Volatile.Read(ref _writeFailures),
+            (int)Volatile.Read(ref _lastBatch), ticks * 1000.0 / Stopwatch.Frequency);
     }
 
     /// <summary>Under World.Sync: <paramref name="c"/> changed in a way the periodic save is soon enough for (Move).</summary>
@@ -233,7 +252,13 @@ public sealed class SaveScheduler : IDisposable
                 batch = [_queued[id], .. _links.GetValueOrDefault(id)?.Where(m => m != id && _queued.ContainsKey(m)).Select(m => _queued[m]) ?? []];
                 failures = _failures.GetValueOrDefault(id);
             }
+            var watch = Stopwatch.StartNew();
             var error = Store(batch);
+            watch.Stop();
+            Interlocked.Increment(ref _attempts);
+            if (error is not null) Interlocked.Increment(ref _writeFailures);
+            Volatile.Write(ref _lastBatch, batch.Count);
+            Volatile.Write(ref _lastWriteTicks, watch.ElapsedTicks);
             var givenUp = false;
             lock (_gate)
             {
@@ -276,6 +301,9 @@ public sealed class SaveScheduler : IDisposable
                 Log.Error("store", $"saving {names} failed: {error}; kept and retried");
             else
                 Log.Debug("store", $"saving {names} failed again (attempt {failures + 1}): {error}");
+            if (watch.Elapsed >= TimeSpan.FromMilliseconds(250))
+                Log.Warn("store", string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"saving {names} took {watch.Elapsed.TotalMilliseconds:0} ms ({batch.Count} snapshot(s), {failures} earlier failure(s))"));
         }
     }
 

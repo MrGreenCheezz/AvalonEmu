@@ -334,10 +334,10 @@ public static class HideoutTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 54, "schema version 54");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 56, "schema version 56");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 
     /// <summary>A built hideout of a new guild "Wolves" (founder Anna, kit placed in 2305, construction finished); Anna stands next to it.</summary>

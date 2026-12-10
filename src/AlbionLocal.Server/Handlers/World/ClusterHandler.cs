@@ -34,6 +34,9 @@ public enum ChangeClusterRefusal : short
 
     /// <summary>A change of this session is being resolved already (no text).</summary>
     AlreadyEnteringExit = 1669,
+
+    /// <summary>A live cannotuseexit spell applies in this cluster (RcOpChangeCluster 1671).</summary>
+    BlockedByObjectBlockerBuff = 1671,
 }
 
 /// <summary>
@@ -77,6 +80,8 @@ public sealed partial class WorldSession
     private ChangeClusterResponse? ChangeCluster(ChangeClusterRequest req)
     {
         if (Player is not { } player) return null;
+        if (Systems.SpellEffects.CannotUseExit(player, world.GameNow))
+            return Refuse(player, req.ee, ChangeClusterRefusal.BlockedByObjectBlockerBuff, "a cannotuseexit effect is active in this cluster");
         if (_changing is not null)
             return Refuse(player, req.ee, ChangeClusterRefusal.AlreadyEnteringExit, _changing.Journey is null
                 ? $"exit object {_changing.ExitId} is being resolved already" : $"a journey from object {_changing.ExitId} is being resolved");

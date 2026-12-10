@@ -66,6 +66,10 @@ public sealed record MightRules(IReadOnlyDictionary<string, MightFameRule> Fame,
 {
     public static readonly MightRules None = new(new Dictionary<string, MightFameRule>(), new Dictionary<string, (string, double)>());
 
+    /// <summary>Standing rewards named by an objective, in whole standing points.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> Standing { get; init; } =
+        new Dictionary<string, IReadOnlyDictionary<string, double>>();
+
     /// <summary>
     /// StageR stats: the personaltype of a fame rule (by its element: gathering GATHERING, fishing FISHING) or an objective (by uniquename:
     /// PVPCHALLENGE_CORRUPTED_SLAYER CORRUPTED_SLAYER); none = the season's category of its type (pve: PVE), as the client's bep.b.ab.
@@ -288,11 +292,17 @@ public sealed class GvgSeasonData
     {
         var fame = new Dictionary<string, MightFameRule>(StringComparer.Ordinal);
         var objectives = new Dictionary<string, (string, double)>(StringComparer.Ordinal);
+        var standing = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
         var personal = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var e in pvpchallenge.Element("pvpchallengeobjectives")?.Elements() ?? [])
         {
             if (e.Name.LocalName == "objective")
+            {
                 objectives[XmlAttr.Str(e, "uniquename")] = (XmlAttr.Str(e, "objectivetype"), D(e, "might", 0));
+                standing[XmlAttr.Str(e, "uniquename")] = e.Elements("standingreward")
+                    .Where(r => XmlAttr.Str(r, "type").Length > 0)
+                    .ToDictionary(r => XmlAttr.Str(r, "type"), r => D(r, "value", 0), StringComparer.OrdinalIgnoreCase);
+            }
             else if (e.Name.LocalName is "pve" or "gathering" or "fishing")
                 fame[e.Name.LocalName] = new MightFameRule(XmlAttr.Str(e, "objectivetype"), D(e, "fametomightfactor", 0), D(e, "solorandomdungeonfactor", 1),
                     e.Elements("dangerbonustypemultiplier").GroupBy(m => XmlAttr.Str(m, "pvpwarningtype"), StringComparer.OrdinalIgnoreCase)
@@ -306,7 +316,7 @@ public sealed class GvgSeasonData
                 [.. w.Elements("reward").Select(r => new WeeklyReward((long)Math.Round(D(r, "mightrequirement", 0) * 10000), (long)Math.Round(D(r, "favor", 0) * 10000),
                     XmlAttr.Str(r, "nonpremium") == "true", XmlAttr.Str(r, "premium") == "true"))])
             : null;
-        return new MightRules(fame, objectives) { Personal = personal, Weekly = weekly };
+        return new MightRules(fame, objectives) { Personal = personal, Standing = standing, Weekly = weekly };
     }
 
     /// <summary>

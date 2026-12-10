@@ -71,6 +71,7 @@ public sealed partial class Hideouts
     {
         if (p.Combat.Down is { } down) return $"knocked down ({down.Kind})";
         if (_channels.ContainsKey(p)) return "already entering";
+        if (target is HideoutObject && SpellEffects.CannotEnterHideout(p, world.GameNow)) return "a spell prevents entering a hideout";
         var at = p.PositionAt(DateTime.UtcNow);
         if (Vector2.Distance(at, target.Position) > EntryReach) return "too far from it";
         string next;

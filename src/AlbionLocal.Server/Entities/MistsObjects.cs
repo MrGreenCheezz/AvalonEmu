@@ -194,6 +194,44 @@ public sealed class MistsWispSpawn(long id, MistsSpot spawn) : WorldObject(id, s
     }
 }
 
+/// <summary>The client's CagedObjectState values.</summary>
+public enum CagedObjectState
+{
+    Protected = 0,
+    Closed = 1,
+    Open = 2,
+}
+
+/// <summary>
+/// A mists caged wisp (NewCagedObject 532): key 1 is the definition's zero-based load order in cagedobjects.bin,
+/// key 4 its uniquename and key 5 its CagedObjectState. Opening sends CagedObjectStateUpdated (533) with state Open.
+/// </summary>
+public sealed class MistsCagedWispObject(long id, MistsSpot spawn, CagedObjectData.Definition definition, CagedObjectState state)
+    : WorldObject(id, spawn)
+{
+    public CagedObjectData.Definition Definition { get; } = definition;
+    public CagedObjectState State { get; set; } = state;
+
+    public override string Kind => "mists caged wisp";
+    public override string TypeName => Definition.Name;
+    public override bool LeaveOnRange => false;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return new NewCagedObjectEvent
+        {
+            eep = Id,                      // [0]
+            eeq = Definition.Index,        // [1] the client's caged-object definition id
+            eer = Position,                // [2]
+            ees = Direction,               // [3]
+            eet = Definition.Name,         // [4]
+            eeu = (int)State,              // [5]
+        };
+    }
+
+    public CagedObjectStateUpdatedEvent BuildState() => new() { ddn = Id, eeo = (int)State };
+}
+
 /// <summary>
 /// Brecilien's static entrance into the mists (SPEC §3.6, §6.7, phase B): 5001's mistsstaticentrance member (MISTS_STATIC_ENTRANCE) as
 /// NewMistsStaticEntrance (522) {0 id, 1 its criticalObjects Guid, 2 position, 3 rotation}. The client's GUI lists the modes and sends

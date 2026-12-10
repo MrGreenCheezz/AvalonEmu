@@ -34,7 +34,8 @@ an older version is imported on the first start with an empty database and renam
 `characters.json.migrated` (kept, not deleted).
 
 At startup the server reads its item, spell, stat and destiny board tables from that client's encrypted GameData
-files (`items.bin`, `spells.bin`, `gamedata.bin`, `characters.bin`, `achievements.bin`, `craftingmodifiers.bin` in `Paths:ClientGameData`, by
+files (`items.bin`, `spells.bin`, `gamedata.bin`, `characters.bin`, `achievements.bin`, `craftingmodifiers.bin`,
+`legendaryitems.bin` and `transformations.bin` in `Paths:ClientGameData`, by
 default `../game-local/Albion-Online_Data/StreamingAssets/GameData`); it does not start without them, and a number it
 cannot read is warned about and taken as 0. It logs the client build (`version.txt` of the client) and a SHA-256 per
 file and keeps both in `data/clientdata.json`, so an official update that reaches `game-local` is warned about at the
@@ -151,11 +152,27 @@ instance off the world thread (the a88 layout of DRAGON_001: the map's rolled mo
 the DRAKE_ISLAND slots; the client builds exactly these templates) and pushes ChangeCluster {0 "@DRAGONAREA@guid", 3 a88, 4 the mode's
 clustertype, 5 the tier}. Inside: the templates' mobs, the exits (NewDragonAreaExit 695, ExitEnterStart 237, 2 s) back in front of the
 entrance, a relog keeps the layout, an instance that is gone sends the character back, the shutdown (clustershutdowntime, an alert
-60 s before) and an empty instance (300 s) push everyone out. A death respawns as elsewhere (the city). Keys: `DragonAreas:Enabled`,
-`DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). GM: `.dragon entrance [type]`, `.dragon list`, `.dragon close`.
-Not done (no capture, no client code that defines them): the main quest (687-691), dragon energy (697), teleporter keys and runestones
-(698), the boss and the treasures, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item power requirement, the exact
-error codes. Not checked in the client yet: the matchmaking window after 699, the instance as the client builds it, the exits.
+60 s before) and an empty instance (300 s) push everyone out. A death respawns as elsewhere (the city). Day 6 adds the first complete
+loop: the mode's boss stands at the fire-drake island, all active loot-chest points are populated, and killing that boss unlocks the
+fire-drake reward chest and the eight `MainQuestLocked` exits. Kills tracked by the instance add dragon energy and key-mob kills add
+teleporter keys per character; `.dragon list` shows both totals. The AlwaysActive way out remains available. Keys:
+`DragonAreas:Enabled`, `DragonAreas:NaturalSpawn`, `DragonAreas:RedrawMinutes` (world.jsonc). Only the current generated
+island's teleporter nodes (normally 3-4) are registered with 677; the full 679 table still carries all 60 connections. The key-bearing Keeper
+Spirit Weaver activates the `DRAGON_KPR_FANATICS_KEY_MARKER_B` pedestal beside the matching outer-island chest when it dies;
+the island key appears there, not on the corpse. The common fanatics, druids and giants do not carry it. If a layout omits
+the authored key camp, the fallback Keeper is placed beside an outer-island chest. GM: `.dragon entrance [type]`,
+`.dragon key` (a test island key next to the GM), `.dragon list`, `.dragon close`.
+On join the instance sends `LocalQuestInfos` (539) for the four `localquestmission` markers, so the minimap has one objective
+per young drake. Each kill completes that objective with 543 and sends `DragonAreaMainQuestStateUpdate` (691) with progress
+1/4 through 4/4; the fourth switches the state to `BossSpawned`. Killing the fire drake switches it to `BossCleared`. The
+`localquestrewardspawnlocation` points are the key pedestals: each outer-island chest is paired with a key-bearing Keeper or
+its camp boss, and that guardian's death creates the key at its own pedestal and announces it with 698.
+Key insertion and retrieval use the carriable channel events and last 1.5 seconds in place; moving more than 1 m cancels
+the channel, keeps the key carried or inserted and closes the client's action progress.
+Still not modelled: the official quest packets (687-691), Dragon Energy and runestone messages (697/698), interactive
+`teleporternode` routing, the party binding (700), DragonAreaPlayerJoinedInfo (690), the item-power requirement and the exact error
+codes. The first loop uses server-side energy/key progress and the existing loot and exit events. Not checked in the client yet:
+the matchmaking window after 699, the instance as the client builds it, the new boss placement and the reward/exit unlock.
 
 **Abyssal Depths** ("hell dungeons" in the client; `../analysis/work/stageR/abyss/SPEC.md`). `helldungeons.xml` and
 `helldungeonstemplatemetadata.xml` are read. The six Hell Dens ("Antiquarian's Den") show their entrance (NewHellDungeonStaticEntrance
@@ -167,21 +184,30 @@ limit), else a new one built off the world thread (the a9c layout: HELLDNG_MASTE
 layers; the client builds exactly these), pushed as ChangeCluster {0 "@HELLDUNGEON@guid", 3 a9c, 4 the mode's clustertype, 5 the tier},
 with the way back and the HELL_DUNGEON_JOINED_FROM_STATIC_ENTRANCE_DEBUFF. Inside: the templates' demons at the mode's difficulty level,
 HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den, 5-8 of
-the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) closed, the
-resurrection shrines (627) standing; at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog
-keeps the layout, a floor that is gone sends the character back. Loot: the mobs' own loot; the boss and miniboss layers' demon chests
-(locked until no boss or miniboss stands within `BossChestRadius`); the mode's treasures (3 coffers, from floor 2 a chest, each appearing
-3-9 min after the start with a PvP circle); the floors' mob camp nodes (the HellDungeon resource presets). Souls: a killed mob drops a
-HELL_DUNGEON_SOUL on the ground by the map's chance (bosses and minibosses always, others 2 %); carried to a resurrection shrine it raises the
-team's dead or knocked-down members and depletes the shrine; carried to a soul exit it opens it for 30 s, and whoever steps in leaves the
-Depths. Keys (floor 3): keys drop on the key markers 5, 8 and 10 min after the start; three delivered unlock the key chest, whose opening
-raises the chest exit (636, 60 s, a 2 s channel out). From the shutdown's damage start (15 min) everyone inside gets HELLDUNGEON_DAMAGE and
-a HELLDUNGEON_STACK each minute (up to 2). Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`, `CheckItemPower`,
-`BossChestRadius`, `ResurrectHealthShare` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den
-you stand in), `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the party binding of
-the entrance (534-536), the real matchmaking, the rankings. Not checked in the client yet: the entrance and its window, the floors as the
-client builds them, the exits, the 622 shutdown display, the souls, keys and chests.
+the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) and the
+resurrection shrines (627); at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog keeps
+the layout, a floor that is gone sends the character back.
 
+The local shrine layer completes the first playable loot/extraction loop. `helldungeonsouldropsetup` gives each mob category its soul chance
+(orange: standard/champion 2%, miniboss/boss 100%), and a kill leaves the real `HELL_DUNGEON_SOUL` carriable. A floor has a
+three-slot `helldungeonsoulshrine`; DEMON guards keep it Protected, then it accepts souls. Event 625 and update 626 carry the
+client's Protected / WaitingForSoul / AllSlotsOccupied / Depleted state, the slot flags, soul Guids and timestamps. The third
+soul creates three `HD_DEMON_SOUL_REWARD` chests at the tile's authored reward positions. A soul delivered to a resurrection
+shrine raises a downed party member at 30%, while a soul delivered to the floor's soul exit opens that exit for the mode's 30 s.
+All these soul and key targets use one delivery queue, one cancel operation and the same `Busy` state; the local shrine file does
+not run a second channel implementation.
+
+The mode's CHEST/COFFER rules use `treasuredistribution.bin`'s `<HellDungeon>` draws and their initial/final block windows;
+`HD_TREASURE_CHEST_*` and `HD_TREASURE_COFFER_*` are real loot chests. Mob-layer boss chests use the normal BossLocked path.
+The floor templates' mob camps also place their resource-shaped loot nodes. From the shutdown's damage start (15 min), everyone
+inside takes `HELLDUNGEON_DAMAGE` and gains one `HELLDUNGEON_STACK` each minute, up to 2.
+On the final floor the keyspawn schedule creates `HELL_DUNGEON_KEY` carriables; the duo key vault needs 3 and the trio vault 5.
+The delivered count is NewLootChest/UpdateLootChest key 29. Opening the vault creates chest exit 636 for 60 s, and both chest and
+soul exits return through the preserved Hell Den arrival. Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`,
+`CheckItemPower` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]`, `.abyss shut`, `.abyss soul`, `.abyss key [count]`.
+Not done: the entrance's official party binding (534-536), real matchmaking and exact official room-level reward composition.
+Not checked in the client yet: the entrance and matchmaking window, soul shrine visuals and update 626, the timed treasure
+placements, chest exit 636 and the 622 shutdown display.
 The character database gets new columns (schema v2: facing, previous cluster, pending transfer) the first time this
 version starts; a server build from before step 13 then refuses the file ("schema version 2 is newer").
 
@@ -221,6 +247,11 @@ The numbers the data leaves open are in `content/dungeons.json` (read at start).
 rules (the boss chest lock below is the stageH radius rule, an [assume]),
 corrupted dungeons and hellgates. The database gets one column (schema v11: the way out of a dungeon
 that is gone).
+
+`RandomExits` and `FixedExits` are read as separate tables. A few names, including `T4_HERETIC`, occur in both; the
+distribution and RandomExitPositionMarker use the former, while a FIXED marker uses the latter. The combined lookup
+gives RandomExit precedence, so event 324 never marks a random marker with the fixed-exit fields (keys 5 and 10) merely
+because a fixed definition shares its name.
 
 PvE changes (PVE-DESIGN step 10, `content/dungeons.json`, each with its own key):
 
@@ -289,6 +320,9 @@ ForcedMovement, so a blink goes to the caster and everyone who sees it as one of
 and the client jumps to the aim point on its next frame. Before, only the onlookers were told (Teleport, event 4), the caster
 stayed put on its own screen and its next step put it back on the server too. A dash's or blink's ForcedMovement now also comes
 before the caster's effect list, in the official order, and a pull goes out as the client's pull kind (4, it was 1 = teleport).
+For DMG_BLINK, the applied `DMG_BLINK_BUFF` (4089) and `DMG_BLINK_IMMUNITY` (4090) are listed before the buff's CastHit. That
+hit triggers the client's `OnSpellHit` repeating light VFX; visual-only applyspell children use the same rule without adding a
+second hit to applied damage spells.
 The info log shows, for every own dash and blink, how far the client's next step was from the path's end and start (`echoes its
 forced move ... m from the path's end`) or that no answer came (`sent no echo`), and every error report the client sends
 (`client error: ...`): if a dash still does not move on screen, that line tells whether the client got it.
@@ -384,7 +418,8 @@ seconds; see Rates).
 Stages 5b and 5c (SPEC §5b, §5c): mobs take damage and die. Auto-attack (AttackStart) swings every 1 / attackspeed and
 hits after characters.xml's attack damage time (melee 0.25 s, ranged 0.32 s, magic 0.36 s, × the weapon's
 attackdamagetimefactor; ranged and magic add the projectile's flight at `AutoAttackProjectileSpeed` of
-`content/combat.json`, 20 m/s); the spells chosen in the item slots are cast with their cast time, charged energy at the
+`content/combat.json`, 20 m/s). Its range check uses both units at the request timestamp and allows the weapon's
+`attackrange` + 1 m plus a 0.5 m movement-interpolation margin; a request beyond that still returns 922. The spells chosen in the item slots are cast with their cast time, charged energy at the
 end (round(energyusage × 1.0918^(IP/100)) of the granting item), and hit after hitdelay and the projectile's flight.
 Damage is attackdamage × attackdamageprogression^(IP/100) for autos and change × abilitypower ×
 abilitypowerprogression^(IP/100) / 100 for spells, times 100 / (100 + armor or magic resistance) of the mob; a T4 axe
@@ -486,7 +521,8 @@ around), the bosses' `<AI>` onDeath effects, the mobs' changeaggro (alarm traps 
 mammoths drop their target) and the tracking mobs' EscapeSpellSequence (`.mob escape`; the hunts that trigger it are not
 there yet). The two-step weapon spells that recast at a stored target work: AFTER_IMAGE's return, the knuckles' punch and
 counter dash, the ice sculpture's explosion, the spider thread's pull, the holy shield's second cast.
-StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the start report now says 114 of 125 kinds run, 82 before):
+StageR spell-effects (analysis/work/stageR/spell-effects/SPEC.md; the merged server runs 123 of 125 kinds, with the two
+avatar/vanity unlocks as intentional no-ops):
 the cloth and leather shoes' FROSTWALK, DEMONWALK and AFTER_IMAGE and the infernal staff's HUMAN_TORCH cast their follow-up
 spell every few metres moved (castspellafterdistancemoved; also every 1 s or 1.5 s standing); the bow's SPEEDARCHER_KITE
 debuffs its archer while enemy players stand within 6 m and the panther form turns invisible after 1 s with no enemy within
@@ -494,6 +530,51 @@ debuffs its archer while enemy players stand within 6 m and the panther form tur
 or interrupt protection with it (removeeffectoneventactive); the faction mounts' spells and the transformation tome
 dismount (with the mount blocked 15 / 5 s); the blocker debuffs of the safe portal, the dragon area entrance and the
 Brecilien static entrance now really hold (cannotuseobject was not listed, so their name checks never saw them);
+DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s.
+
+Day 3 registers the already working lore-scroll and kill-emote awards and adds the carried-object state. A carry buff's
+`playertracking` and `storage` entries are active with no duration, `dropcarriableobject` drops the object at the carrier,
+and `setcarriable` takes a `carriables.xml` type and rarity. Decorative `silverspawn` effects place their configured piles
+without changing the purse. `cannotuseexit` is listed and `ChangeCluster` refuses every exit with 1671 while the effect is
+live; `onlyinclustertype` limits it to HIDEOUT or PLAYERCITY_BLACK_SMUGGLERSDEN.
+
+A `link` entry is active for `connectiontime`, so SOUL_LINK and the linked weapon effects send the state and beam VFX used
+by the client. SOUL_LINK's first cast now holds an unconnected end for 8 s; the multispell cast connects the second target,
+both ends then last 5 s, and the pair breaks beyond 15 m. Two allies copy 50% of damage received and 75% of healing received.
+An ally/enemy pair copies 10% of the ally's damage to the enemy and 50% of the enemy's healing to the ally. Two enemies copy
+50% of damage received, after the source's mitigation, as true damage that ignores the second target's resistance and
+resilience. Hostile, targetable, unmounted mobs are endpoints too: damage and self-healing on a mob follow the same pairings
+and either side of a mixed pair may be a player or a mob. The transfer uses the actual health change, respects the receiving
+target's shield and health floor, and does not recurse through another link.
+
+Day 6 closes the remaining effect kinds: 123 of 125 run and the two unlock effects are explicit no-ops. `TRIPLE_KICK` drags
+hostile players with ForcedMovement kind 6; the dragon turn spells send kind 7 and update facing; summons can be repositioned;
+`killmob`, `destroybuilding` and `hideharvestable` clean up map objects; the dragon reset teleports its boss home. Item spells
+award persisted smuggler/dragon standing, Conqueror objectives and premium days. Hideout entry now honours
+`cannotenterhideout` and `enterobjecttimeoverride`; marker-only targeting checks the attacker's matching marker. Town portals,
+leaving an island and the smart-queue command are accepted. `movefreely` is exposed as the client-side cheat state the data
+declares. `JOIN_SMART_CLUSTER_QUEUE` does not create a cross-cluster queue because this server has no matchmaking queue; it
+logs that limitation and completes. These paths are covered by the self-test but still need in-client visual checks.
+
+The beam itself is driven by `LinkedToObject` (463), sent to each endpoint after its `ActiveSpellEffectsUpdate` with the partner,
+link spell, caster and `RelationShipStatus`; `LinkToObjectBroken` (464) is sent in both directions on distance, timeout or
+manual removal. A client that first sees an already-linked unit receives 463 immediately after that unit's active spell list.
+
+Shapeshift forms now send the protocol's `Transformation` (547) and `TransformationEnd` (548) events in addition to
+the active spell list. Event field 1 is not the spell or entity id: it is the client definition id from the shared
+character/transformation counter. With this build, `characters.bin` contributes two ids first, so the client's
+`transformations.bin` ids are PANTHER 2, ENT 3, BEAR 4, WEREWOLF 5, IMP 6, ROCK_ELEMENTAL 7, AVALONIAN_EAGLE 8 and
+CRYSTAL_COBRA 9. The server derives the offset from `characters.bin` rather than hard-coding it. The equipment slot comes from the item that granted the cast. While transformed, the form's
+Q/W/E/armor/head/shoes abilities cast from CharacterSpellSlot 15-20; the server resolves them from the active
+transformation definition and uses the equipped main hand for item power and energy. Shapeshifter Q/W on-hit events add
+`SHAPE_FEROCITY_STACK`, and the transformation-slot passive applies the matching health bonus when the form starts.
+Multispell names resolve to the same transformation slots: the bear W opens `BEAR_ROAR` for 8 seconds, blocks its holder
+during that window, applies its 7-second timeout cooldown when unused, and carries `BEAR_ROAR`'s recast back to W when cast.
+The events are sent when a form starts
+or changes, when the form ends explicitly, when it times out or is removed by a knockdown, and to a client that first
+sees a player already transformed. The default progress and boolean fields follow the local client's prediction
+until an official capture is available. The server self-test covers PANTHER, BEAR, human-form removal, timeout,
+knockdown and late-observer sync; the resulting appearance still needs an in-client check.
 DISMOUNTED_HOSTILE's cannotlootplayers keeps a player from opening a dead player's bag for its 5 s. Second round (114 of
 125 kinds run): "Buy a round" gives its objective's 750 smugglers standing (awardstanding, triggerpvpchallenge); the noble
 robes' "Make it Rain" costs its 5000 / 15 000 silver and drops 4000 / 12 000 in piles anyone may take
@@ -503,7 +584,6 @@ out gives the hideout shield and a quick way back in, a static dungeon blocks hi
 "Dressage" sends the summons to a spot; the fire dragon turns, teleports home on a reset, clears the mobs and resource nodes
 where it lands. Not done (the SPEC has the reasons): link (SOUL_LINK), drag (TRIPLE_KICK), premium days, the cheats, the
 sea marker, leaveisland, smartclusterqueuejoin, townportal. Not checked in the client yet.
-
 Stage 5e (SPEC §5e): mobs do not kill a player, they knock it down (the PvE knockdown of gamedata DeathSettings). At 0
 health the player falls with the "knocked down by @mob" screen (KnockedDown), out of combat; every mob drops it and
 resets, and it regenerates slowly (max / 600 per second, max / 18 once no mob fights it). While down it cannot walk
@@ -550,6 +630,9 @@ flag 395 and the local quest events 540-543):
   opening it, or 10 min after you left the circle with the quest done and the chest unopened, your chest and quest reset
   (an open chest window closes), so the camp can be done again; the quest restarts as soon as you are in the circle (the
   official 11 s re-arm is left out). A camp chest that no per-player quest unlocks is not spawned.
+  `LocalQuestStarted` (540) carries the quest's localized title from `localquests.bin` in key 2 and the dynamic
+  mission-variable dictionary in key 4; the current fame and marked-mob camps have no extra variables and send `{}`.
+  Leaving both unset leaves the client's quest object incomplete and makes `LocalQuestTrackerHudGui.UpdateQuest` fail.
 
 Chests roll their loot for the cluster's tier, × `Rates:Loot` (no zone loot factor: that is the mobs'). `Rates:ChampionWeight` (1; the PvE
 preset 2) multiplies the weight of the champion, miniboss and boss mobs whenever a RANDOM spawn point picks its mob, so
@@ -1073,6 +1156,15 @@ there, with knockdowns (`Pvp:Mode` `Consensual`, `Pvp:LethalDeath` false); a Blu
   coloured wisps are the way into the rarer zones. In a black solo zone a resource wisp may show up too (`ResourceWispChance` 50 %): its
   portal leads into a **resource zone** (Silken Glade, Misty Wilds, Ironheart Vale, Veiled Crags, …): a small zone of one resource for 7.5
   minutes x `LifetimeFactor`, arriving on its own spawn points, whose way on leads back into the black mists.
+- **Caged wisps** (phase B): an independent `CagedWispChance` roll places the faction's caged wisp at a camp. Its nearby living guards keep it
+  `Protected`; once they are dead it becomes `Closed`. The client's open-cage action channels for 3 s, then sends the open state and awards
+  `PVPCHALLENGE_MISTS_CAGED_WISP`: the data's 1 560 PvE fame / 2 (780 combat fame) and 160 Brecilien standing. Opening is once per cage;
+  moving away, being knocked down, guards returning, cancelling or the instance closing aborts the channel without a reward.
+- **Hurt wisps** (phase B): a zone's `WISPS` treasure roll selects the data's yellow or black `POWER_CRYSTAL_MOB_WISP_R0-R3` static prop
+  and its linked carriable. Pickup takes 0.5 s; carrying prevents mounting and makes the carrier hostile to players outside its party,
+  including under the consensual preset. The carrier alone receives a private `CRYSTAL_DESTINATION`; delivering over 3 s awards the
+  matching `PVPCHALLENGE_POWER_CRYSTAL_WISPS_*` fame, Brecilien standing and, in black mists, might and FAVOR. Knocked-down players keep
+  the wisp; a lethal loss drops it where they stood so another player can pick it up and receive a fresh destination.
 - **Brecilien's static entrance** (phase B, `StaticEntrance`): its gate in the entrance hub (5001) lists the open modes; choose one within
   8 m and after the 3 s countdown you are in a new zone of that mode (mundane), your way back the gate. The gate then stays closed to you for
   5 minutes (the client's debuff). The roads entrance beside it is shown, but its use is refused (the Roads of Avalon have no city link here).
@@ -1098,7 +1190,8 @@ there, with knockdowns (`Pvp:Mode` `Consensual`, `Pvp:LethalDeath` false); a Blu
 `.mists` tells you your zone (mode, rarity, tier, the time left, your way back), `.mists standing` your Brecilien standing. GMs: `.mists portal
 <mode> [rarity]` (a portal of `MISTS_SOLO_YELLOW`, `MISTS_SOLO_BLACK` or `MISTS_DUO_BLACK` on the random dungeon spot nearest you, rarity
 0-4), `.mists list`, `.mists close [id]` (your zone, or that one, closes now: everyone out), `.mists dungeon` (a Knightfall Abbey portal next
-to you), `.mists wisp [rarity]` (a portal wisp next to you), `.mists standing add <points>`.
+to you), `.mists wisp [rarity]` (a portal wisp next to you), `.mists cage` (the zone faction's caged wisp next to you), `.mists hurt
+[rarity]` (a linked hurt wisp and carriable next to you), `.mists standing add <points>`.
 
 ## Faction warfare (PvE side)
 
@@ -1681,7 +1774,7 @@ server build refuses the converted file).
   city's bank). That bank shows the recovery tab ("(Recovered)"); its items can be taken out after the data's wait (7 days) for
   the client's fee (item weight × fast travel factor × 450, whole silver per item); the Asset Overview lists it under that city
   with the recovery info, and its Recover button moves an existing hideout's vault there by hand. `AssetOverview:RecoveryCharge`
-  (true; false = free) and `AssetOverview:RecoveryWaitHours` (-1 = the data's 168 h). Schema v54. Not done: the recovery mail,
+  (true; false = free) and `AssetOverview:RecoveryWaitHours` (-1 = the data's 168 h). Schema v56. Not done: the recovery mail,
   guild recovery vaults. Not checked in the client yet.
 - **Marketplace:** sell orders and buy orders of the players, per city; buying from a sell order pays the seller at once
   (an offline seller at its next login), the bought items wait in the "Finished" tab to be collected; selling into a buy
@@ -3123,9 +3216,9 @@ The statistics windows that had no answer (`../analysis/work/stageR/stats/SPEC.m
 
 - **Kill history** (player menu → Stats): every PvP death and PvP knockdown between two players (not bots) is kept with both
   loadouts, guilds, item powers, the killer's fame and the cluster. Asking a character's stats (GetCharacterStats, before an empty
-  "ack") sends its kills, deaths, knockdowns and times knocked down (the newest 50 each); a row opens the kill details window
-  (GetKillHistoryDetails). The stats totals themselves (event 142) are not sent, so the window's numbers stay empty. `.kills` shows
-  the counts.
+  "ack") sends CharacterStats (142) with the portrait avatar, guild role/name, silver, total and category fame, reputation and
+  the four standing values, then its kills, deaths, knockdowns and times knocked down (the newest 50 each); a row opens the
+  kill details window (GetKillHistoryDetails). `.kills` shows the counts.
 - **Personal might**: the might the client data gives (PvE kill fame × 0.0016, a third in a random dungeon without a party;
   gathering and fishing fame × 0.017; a corrupted dungeon's objective; nothing in orange-warning zones), with or without a guild and
   without `Guild:MightFactor`. It counts for the running client guild season by the client's personal types (PVE, GATHERING,
@@ -3141,7 +3234,7 @@ The statistics windows that had no answer (`../analysis/work/stageR/stats/SPEC.m
   the Armory's builds and usage, a legendary item's history, GetRank (0), the activity chest estimates (0). GetPlayerInfoForStalk
   answers the character's id by name.
 
-Not done: the stats totals (142), PvE deaths in the list, item kill history, the daily might bonus, the season rewards (454-457),
+Not done: PvE deaths in the list, item kill history, the daily might bonus, the season rewards (454-457),
 favor per might and event 496, TrackAchievements. Not checked in the client yet: the kill lists and the details window (the JSON
 layout is read from the client code, not captured), the weekly bar, favor and chest claim, the empty windows.
 
@@ -3333,6 +3426,8 @@ Commands start with a `.` and are typed either into the game's chat or into the 
 | `.mists list` | GameMaster | the live mists zones (mode, map, tier, rarity, players, time left, treasures to come, bosses, private or shared) |
 | `.mists dungeon` | GameMaster | puts a Knightfall Abbey portal (your zone mode's dungeon, a tier by the data's weights) 4 m next to you in your mists zone |
 | `.mists wisp [rarity]` | GameMaster | puts a portal wisp (rarity 0-4, default a roll) 6 m next to you in your mists zone: come near and it bursts into a portal of the zone's next mode |
+| `.mists cage` | GameMaster | puts the zone faction's caged wisp 4 m next to you in your mists zone |
+| `.mists hurt [rarity]` | GameMaster | puts a hurt wisp and its linked carriable (rarity 0-3) 4 m next to you in your mists zone |
 | `.mists standing` | Player | your Brecilien standing, its rank (1-10) and the favour the City Trader takes |
 | `.mists standing add <points>` | GameMaster | gives you that much Brecilien standing (and its favour), as the mists' kills do |
 | `.mists close [id]` | GameMaster | your mists zone (or the one of that id) closes now: everyone inside goes out to the way back |
@@ -3340,7 +3435,7 @@ Commands start with a `.` and are typed either into the game's chat or into the 
 | `.mob respawnscale [scale]` | GameMaster | shows or sets the factor on mob respawn times, the old form of `Rates:Respawn` (= 1 / it; 0.01 = a hundred times faster) |
 | `.mob escape` | GameMaster | the nearest living mob in view flees: its mobs.xml EscapeSpellSequence (a tracking mob's immunity, escape spell and dash away from its threat), then it leaves the map; a mob without one leaves at once |
 | `.mob ai [on\|off]` | GameMaster | switches the mob AI (`World:MobAi`, on); without an argument: whether it is on and what the nearest living mob in view is doing (AI, state, threat, target, walk, home, last reset) |
-| `.tick [reset]` | GameMaster | the world tick's average and peak (ms) by section (mob ai, bots, player systems, ...) since the start or the last `.tick reset`; a tick over 20 ms names its slowest sections in the log |
+| `.tick [reset]` | GameMaster | the world tick's average and peak (ms) by section (mob ai, bots, player systems, instances, saves, ...) since the start or the last `.tick reset`, then the dirty/queued/retrying save backlog and the last writer batch; a tick over 20 ms names its slowest sections and its GC allocations, collections and pause time in the log |
 | `.bot` | GameMaster | the player bots of every loaded cluster: zone class, players, bots by role, slots filled, the walk grid (cells, walkable, lattice, POIs, exits, build time); whether bots are on |
 | `.bot list` | GameMaster | the bots of this cluster, nearest first: name, role, tier, persona, object id, distance, what it does |
 | `.bot spawn <city\|gatherer\|patrol> [count=1] [tier=0]` | GameMaster | puts `count` (1–20) GM city, gatherer or patrol bots 3-8 m around the walkable cell nearest to the player, gear tier `tier` (0 = by the zone; a gatherer takes the tier of the nodes the cluster has when none of its band is there; patrols in groups of up to 3 on the road nearest to the player); refused while the walk grid is being built, with nothing walkable within 6 m, for a gatherer on a cluster with nothing to gather, or for patrols where no Red player can be (a city, a green zone); extra to the population, they never come back once gone |
