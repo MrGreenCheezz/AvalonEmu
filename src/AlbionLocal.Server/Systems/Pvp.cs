@@ -371,13 +371,13 @@ public static class Pvp
             ddn = p.Id, bs0 = start, bs1 = target.Id, bs2 = weapon.AttackType, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = combo },
         });
         Combat.EnterCombat(p, null);
-        SpellEffects.Trigger(p, "AutoAttack", target, start);
         var raw = (weapon.Progression is { } prog ? Combat.AutoAttack(weapon.Damage, prog.AttackDamage, weapon.ItemPower) : weapon.Damage)
             * SpellEffects.DealtFactor(p, spell: false, weapon.Effect, vsPlayer: true, world.GameNow);
         var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo);
         SpellCasts.At(world, map, impact, () =>
         {
             if (p.Map != map || p.Combat.Down is not null) return; // knocked down meanwhile: the swing is lost
+            SpellEffects.Trigger(p, "AutoAttack", target, impact);
             Damage(p, target, raw * factor * Combat.ResistanceOf(target, weapon.Effect), weapon.Effect, weapon.Origin, -1, impact);
         });
     }

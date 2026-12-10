@@ -28,6 +28,7 @@ public static class CombatTest
         ("combat: silver appearance follows premium eligibility without changing pickup ownership", SilverAppearance),
         ("combat: T4 axe at IP 945 on a ghoul: auto 39, AXESMASH 201 after 0.4 s, observer events, refusals, instant spell, kill batch, loot bag, corpse, respawn", AxeFight),
         ("combat: fire staff at IP 1050: FIRESTAFFBOLT2 after 0.8 s with energy 8, projectile hit, 4 ticks over time, CastCancel, combat timeout", FireStaff),
+        ("combat: BURNINGARROWS explodes at the ranged auto-attack impact, not when the arrow leaves the bow", BurningArrowsImpact),
         ("loot: shift+click from a bag into stacks, a full inventory and a freed slot (InventoryMoveGivenItems counts)", LootIntoStacks),
         ("loot: roll rates of the 18 captured kills (loot.xml, total loot factor, black market chance; fixed seed) and the Economy/Loot config", LootRates),
         ("loot balance: a T5 CORRUPTED_HERETIC_CHEST_RARE under the pve preset, 300 rolls: average items and gear, tier sanity, BM soft cap (loot-balance SPEC)", LootBalance),
@@ -681,6 +682,32 @@ public static class CombatTest
         Check(ends.Select(e => e.Code).SequenceEqual([EventCodes.InCombatStateUpdate, EventCodes.RegenerationHealthChanged, EventCodes.InCombatStateUpdate])
               && ends[0].P[2] is true && F(ends[1].P, 5) > 0 && !me.Combat.InCombat && soldier.TargetId == 0,
               $"combat timeout after 20 s: {{2: true}}, RegenerationHealthChanged with key 5, {{}}; the soldier forgets its target (got {Show(ends)})");
+    }
+
+    private static void BurningArrowsImpact()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T4_2H_BOW") { Active = [null, "BURNINGARROWS", null] };
+        var (session, _, me) = arena.Join("BurningArrows", weapon);
+        var map = me.Map!;
+        var target = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(10, 0));
+        var nearby = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(12, 0));
+        var buff = Client.Spells!.Template("BURNINGARROWS")!;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, buff, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow), buff);
+        Check(me.Effects.Find(buff.Id, me.Id) is not null, "BURNINGARROWS is active on the archer");
+
+        var before = nearby.Health.At(world.GameNow);
+        Send(session, new AttackStartRequest { wf = world.GameNow, co = target.Id, cp = 0 });
+        arena.Run(0.1);
+        Check(Math.Abs(nearby.Health.At(world.GameNow) - before) < 0.01f,
+              "the explosion does not damage nearby enemies while the arrow is still in flight");
+
+        arena.Run(1);
+        Check(nearby.Health.At(world.GameNow) < before,
+              "the explosion lands with the arrow impact and damages the nearby enemy");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);

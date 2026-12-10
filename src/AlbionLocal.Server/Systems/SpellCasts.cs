@@ -176,13 +176,13 @@ public static partial class SpellCasts
             ddn = p.Id, bs0 = start, bs1 = target.Id, bs2 = weapon.AttackType, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = combo },
         });
         if (!target.Immune) Combat.EnterCombat(p, target); // a mob running home (spell immunity, 5d) does not fight: no combat with it
-        SpellEffects.Trigger(p, "AutoAttack", target, start);
         var raw = (weapon.Progression is { } prog ? Combat.AutoAttack(weapon.Damage, prog.AttackDamage, weapon.ItemPower) : weapon.Damage)
             * SpellEffects.DealtFactor(p, spell: false, weapon.Effect, vsPlayer: false, world.GameNow);
         var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo);
         At(world, map, impact, () =>
         {
             if (p.Map != map || p.Combat.Down is not null) return; // knocked down meanwhile (5e): the swing is lost
+            SpellEffects.Trigger(p, "AutoAttack", target, impact);
             Combat.Damage(p, target, raw * factor * Combat.ResistanceOf(target, weapon.Effect), weapon.Effect, weapon.Origin, -1, impact);
         });
     }
