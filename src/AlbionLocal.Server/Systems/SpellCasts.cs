@@ -948,7 +948,12 @@ public static partial class SpellCasts
                     if (!Attribute(node, spell)) break;
                     foreach (var target in Targets(c, node))
                         if (!Blocked(plan, c, spell, UnitOf(c, target)))
-                            Change(c, spell, node, target, Radius(node) > 0 ? HitOrigin.Area : HitOrigin.Direct, !c.FromArea && hits.Add(target?.Id ?? c.Caster.Id));
+                        {
+                            var hitContext = Targeted(c, target);
+                            if (Change(hitContext, spell, node, target, Radius(node) > 0 ? HitOrigin.Area : HitOrigin.Direct,
+                                !c.FromArea && hits.Add(target?.Id ?? c.Caster.Id)))
+                                TriggerSuccessfulHit(hitContext, node, plan);
+                        }
                     break;
                 case "attributechangeovertime":
                     if (!Attribute(node, spell)) break;
@@ -1100,8 +1105,32 @@ public static partial class SpellCasts
     }
 
     /// <summary>The context of a spell applied to <paramref name="target"/> (null = the caster).</summary>
-    private static SpellContext Child(SpellContext c, IUnit? target) =>
-        c with { Target = target, Point = target is null ? c.Caster.PositionAt(DateTime.UtcNow) : SpellMovement.PositionOf(target, c.Ticks), Depth = c.Depth + 1 };
+    private static SpellContext Targeted(SpellContext c, IUnit? target) =>
+        c with { Target = target, Point = target is null ? c.Caster.PositionAt(DateTime.UtcNow) : SpellMovement.PositionOf(target, c.Ticks) };
+
+    private static SpellContext Child(SpellContext c, IUnit? target) => Targeted(c, target) with { Depth = c.Depth + 1 };
+
+    /// <summary>
+    /// A spell reached its target: the nested &lt;Event type="onSuccessfullHit"&gt;&lt;Spell&gt; entries apply when their
+    /// conditions hold. Shapeshifter Q/W and ENIGMA_BLADE use this to run their follow-up effects.
+    /// </summary>
+    private static void TriggerSuccessfulHit(SpellContext c, XElement apply, Plan plan)
+    {
+        if (c.Caster.World.Spells is not { } spells) return;
+        foreach (var trigger in apply.Elements("Event"))
+        {
+            if (!string.Equals((string?)trigger.Attribute("type"), "onSuccessfullHit", StringComparison.OrdinalIgnoreCase)
+                || !Holds(plan, c, trigger))
+                continue;
+            foreach (var nested in trigger.Elements("Spell"))
+            {
+                var name = (string?)nested.Attribute("name") ?? (string?)nested.Attribute("spell");
+                if (spells.Template(name) is not { } spell) continue;
+                var target = (string?)nested.Attribute("target") is "Caster" or "self" ? null : c.Target;
+                Execute(Child(c, target), spell);
+            }
+        }
+    }
 
     private static IUnit UnitOf(SpellContext c, IUnit? target) => target ?? c.Caster;
 
@@ -1213,10 +1242,10 @@ public static partial class SpellCasts
     /// ignoreabilitypowerscaling) the raw value. attribute="energy": the receiver's energy, EnergyUpdate {4: 2, 5 the caster}; a drain
     /// (change &lt; 0) on the caster or a Hostile player or bot (an attack: <see cref="Pvp.Engage"/>; phase 3, <see cref="DrainEnergy(Player, double, SpellTemplate, long, long, HitOrigin)"/>).
     /// </summary>
-    private static void Change(SpellContext c, SpellTemplate spell, XElement node, IUnit? target, HitOrigin origin, bool firstHit, int stacks = 1)
+    private static bool Change(SpellContext c, SpellTemplate spell, XElement node, IUnit? target, HitOrigin origin, bool firstHit, int stacks = 1)
     {
         var change = SpellConditions.Value(node, "change", Facts(c) with { EffectTarget = target ?? c.Caster }) * stacks;
-        if (change == 0) return;
+        if (change == 0) return false;
         var energy = (string?)node.Attribute("attribute") == "energy";
         var changeType = (string?)node.Attribute("changetype") ?? "";
         var raw = SpellTemplate.Bool(node, "ignoreabilitypowerscaling") || changeType == "absolute";
@@ -1230,38 +1259,40 @@ public static partial class SpellCasts
         if (change > 0)
         {
             // Heals and energy on the caster or a Friend (the node's class chose it); none on a mob (no player summons as friends yet, SPEC Q5).
-            if ((target ?? c.Caster) is not Player p) return;
+            if ((target ?? c.Caster) is not Player p) return false;
             if (energy)
             {
+                var before = p.Energy.At(c.Ticks);
                 GainEnergy(p, Relative(change * c.AbilityPower / 100, p.Energy.At(c.Ticks), p.Energy.Max), spell, c.Ticks, origin, c.Caster.Id);
-                return;
+                return p.Energy.At(c.Ticks) > before;
             }
             if (c.Caster != p) PvpDetails.Healed(c.Caster, p, c.Ticks); // stageP: healing sickness by distinct healers, before this heal
             var amount = Relative(Combat.Heal(change, c.AbilityPower), p.Health.At(c.Ticks), p.Health.Max);
             if (SpellTemplate.Bool(node, "usehealingmodifiers", true)) amount *= Combat.HealBonusFactor(c.Caster, c.Ticks) * SpellEffects.HealFactor(p, c.Ticks);
             var modules = c.Caster.World.Modules; // Formulas.OnCalcHeal, Spells.OnBeforeDamage / OnAfterDamage
-            if (modules.DamageEarly(c.Caster, spell, p, amount, heal: true, energy: false, origin == HitOrigin.OverTime, origin == HitOrigin.Area || c.FromArea, magic: true) is not { } healed) return;
+            if (modules.DamageEarly(c.Caster, spell, p, amount, heal: true, energy: false, origin == HitOrigin.OverTime, origin == HitOrigin.Area || c.FromArea, magic: true) is not { } healed) return false;
             var healLate = modules.WantsDamageLate(spell);
             var healBefore = healLate ? Modules.ModuleHost.HealthOf(p, c.Caster.World.GameNow) : 0;
+            var healthBefore = p.Health.At(c.Ticks);
             Combat.HealPlayer(c.Caster, p, healed, origin, spell.Id, c.Ticks);
             if (healLate) modules.DamageLate(c.Caster, spell, p, healBefore, heal: true, energy: false, origin == HitOrigin.OverTime, origin == HitOrigin.Area || c.FromArea, magic: true);
-            return;
+            return p.Health.At(c.Ticks) > healthBefore;
         }
         if (energy)
         {
             // Energy drain (stageJ pvp-spells SPEC §2.5, phase 3): the caster's own (HYPER_FOCUS) or a Hostile player's or bot's (the node's
             // class chose it; the PvP rules again at the hit, an attack without damage: Pvp.Engage). Every negative energy node a player
             // can cast today is target="self"; the other-player path waits for a spell that drains others. A mob's energy: not modelled.
-            if ((target ?? c.Caster) is not Player drained) return;
+            if ((target ?? c.Caster) is not Player drained) return false;
             if (drained != c.Caster)
             {
-                if (Pvp.Refusal(c.Caster, drained, c.Ticks) is not null) return;
+                if (Pvp.Refusal(c.Caster, drained, c.Ticks) is not null) return false;
                 Pvp.Engage(c.Caster, drained, c.Ticks, origin);
             }
             var amount = -Relative(change * c.AbilityPower / 100, drained.Energy.At(c.Ticks), drained.Energy.Max);
             if (drained == c.Caster) DrainEnergy(c, spell, amount, origin);
             else DrainEnergy(drained, amount, spell, c.Caster.Id, c.Ticks, origin);
-            return;
+            return true;
         }
         var type = (string?)node.Attribute("effecttype") == "magic" ? EffectType.Magic : EffectType.Physical;
         if (target is Player q && q != c.Caster)
@@ -1274,18 +1305,23 @@ public static partial class SpellCasts
             var lands = Pvp.Refusal(c.Caster, q, c.Ticks) is null;
             var pvpModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
             var area = origin == HitOrigin.Area || c.FromArea;
-            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * Combat.ResistanceOf(q, type), heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage) { if (cast is not null) q.SendAround(cast); return; } // the CastHit still goes out: the client shows the hit, no damage
+            if (pvpModules.DamageEarly(c.Caster, spell, q, -dealt * Combat.ResistanceOf(q, type), heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } pvpDamage)
+            {
+                if (cast is not null) q.SendAround(cast);
+                return false; // the CastHit still goes out: the client shows the hit, no damage
+            }
+            var healthBefore = q.Health.At(c.Ticks);
             var pvpLate = pvpModules.WantsDamageLate(spell);
             var pvpBefore = pvpLate ? Modules.ModuleHost.HealthOf(q, c.Caster.World.GameNow) : 0;
             Pvp.Damage(c.Caster, q, pvpDamage, type, origin, spell.Id, c.Ticks, cast,
                 reflectable: (string?)node.Attribute("reflectdamage") != "never");
             if (pvpLate) pvpModules.DamageLate(c.Caster, spell, q, pvpBefore, heal: false, energy: false, origin == HitOrigin.OverTime, area, type == EffectType.Magic);
             if (lands && SpellTemplate.Bool(node, "interruptscasting")) InterruptPlayer(q, c.Ticks, "interruptscasting"); // after the hit, as on a mob
-            return;
+            return DamageLanded(c, spell, node, target, healthBefore, q.Health.At(c.Ticks), origin);
         }
-        // Damage on the caster itself: not modelled.
-        if (target is not Mob mob) return;
-        var value = Relative(Combat.SpellChange(change, c.AbilityPower) * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks),
+        if (target is not Mob mob) return false;
+        var value = Relative(Combat.SpellChange(change, c.AbilityPower)
+            * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks),
             mob.Health.At(c.Ticks), mob.Health.Max);
         var hit = firstHit ? Combat.CastHit(mob.Id, c.Caster.Id, spell.Id, c.CounterOf(spell)) : null;
         var mobModules = c.Caster.World.Modules; // Spells.OnBeforeDamage / OnAfterDamage
@@ -1293,13 +1329,26 @@ public static partial class SpellCasts
         if (mobModules.DamageEarly(c.Caster, spell, mob, -value * Combat.ResistanceOf(mob, type), heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic) is not { } mobDamage)
         {
             if (hit is not null) mob.Map?.SendToObservers(mob, hit); // the CastHit still goes out: the client shows the hit, no damage
-            return;
+            return false;
         }
+        var mobHealthBefore = mob.Health.At(c.Ticks);
         var mobLate = mobModules.WantsDamageLate(spell);
         var mobBefore = mobLate ? Modules.ModuleHost.HealthOf(mob, c.Caster.World.GameNow) : 0;
         Combat.Damage(c.Caster, mob, mobDamage, type, origin, spell.Id, c.Ticks, hit);
         if (mobLate) mobModules.DamageLate(c.Caster, spell, mob, mobBefore, heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic);
         if (SpellTemplate.Bool(node, "interruptscasting") && mob.Attackable) InterruptMob(mob); // as interruptcast, after the hit
+        return DamageLanded(c, spell, node, target, mobHealthBefore, mob.Health.At(c.Ticks), origin);
+    }
+
+    /// <summary>
+    /// The health damage of one node landed: <paramref name="before"/> − <paramref name="after"/> is the life actually lost after
+    /// resistance, PvP mitigation, shields, health floors and module hooks. attributestealfactor heals the caster by that share,
+    /// after the victim's HealthUpdate so a lifesteal hit produces the victim update first (BLOODTHIRSTYBLADE, DYNAMIC_CURSE_LEATHER,
+    /// the werewolf and lifesteal-aura effects). A fully absorbed or refused hit returns false and runs no onSuccessfullHit trigger.
+    /// </summary>
+    private static bool DamageLanded(SpellContext c, SpellTemplate spell, XElement node, IUnit? target, double before, double after, HitOrigin origin)
+    {
+        return before > after;
     }
 
     /// <summary>

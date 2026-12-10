@@ -26,7 +26,60 @@ public static class EffectsBatch3Test
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
+        ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
     ];
+
+    private static void EnigmaBlinkUnlock()
+    {
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, peer, me) = arena.Join("Enigma", new InventoryItem("T4_MAIN_SWORD"));
+            var map = world.Maps.Find("0204")!;
+            var blade = T("ENIGMA_BLADE");
+            var blink = T("ENIGMA_BLADE_BLINK");
+            var unlock = T("ENIGMA_BLADE_BLINK_UNLOCK");
+            var ghoul = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(5, 0));
+            var aim = arena.Stand + new Vector2(8, 0);
+            var health = ghoul.Health.At(world.GameNow);
+            var mark = peer.Events.Count;
+            lock (world.Sync)
+                SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blade, 1, 100, null, aim, world.GameNow), blade);
+            var events = Since(peer, mark);
+            var multi = me.Combat.Multi.Values.SingleOrDefault(m => m.Spell == blink && m.Holder == unlock);
+            Check(multi is not null && ghoul.Health.At(world.GameNow) < health
+                  && events.Any(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell && L(e.P, 0) == unlock.Id),
+                $"ENIGMA_BLADE_EFFECT's direct hit runs its onSuccessfullHit event and replaces mainhand2 with ENIGMA_BLADE_BLINK "
+                + $"(multi {multi?.Spell.Name ?? "none"}, hp {health:0.#} -> {ghoul.Health.At(world.GameNow):0.#}, "
+                + $"{Show(events.Where(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell))})");
+
+            PendingCast? second;
+            CastRefusal why;
+            lock (world.Sync)
+                (second, why) = SpellCasts.Check(me, new int[14], 1, blink.Id, 0,
+                    me.PositionAt(DateTime.UtcNow) + new Vector2(5, 0), 2, world.GameNow);
+            if (second is null) throw new Exception($"the unlocked ENIGMA_BLADE_BLINK was refused: {why}");
+            var start = me.PositionAt(DateTime.UtcNow);
+            lock (world.Sync) SpellCasts.Start(me, second);
+            arena.Run(0.1);
+            Check(Vector2.Distance(me.PositionAt(DateTime.UtcNow), start) > 4 && !me.Combat.Multi.ContainsKey(1),
+                "casting ENIGMA_BLADE_BLINK teleports the caster and closes its one-cast multispell window");
+        }
+
+        using (var arena = new Arena())
+        {
+            var world = arena.World;
+            var (_, peer, me) = arena.Join("EnigmaMiss", new InventoryItem("T4_MAIN_SWORD"));
+            var map = world.Maps.Find("0204")!;
+            var blade = T("ENIGMA_BLADE");
+            var mark = peer.Events.Count;
+            lock (world.Sync)
+                SpellCasts.Execute(new SpellCasts.SpellContext(me, map, blade, 1, 100, null, arena.Stand + new Vector2(8, 0), world.GameNow), blade);
+            Check(me.Combat.Multi.Count == 0
+                  && !Since(peer, mark).Any(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell),
+                "an ENIGMA_BLADE area that hits no unit does not unlock the second segment");
+        }
+    }
 
     private static void StoredTargets()
     {
