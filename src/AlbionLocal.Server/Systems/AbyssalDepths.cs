@@ -361,6 +361,7 @@ public sealed partial class AbyssalDepths(World world)
                     objects.Add(new AbyssResurrectionShrine(world.ObjectIds.Next(), s));
                     break;
             }
+        objects.AddRange(ShrineObjects(instance, template));
         if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
             map.Difficulty = group.GetValueOrDefault(instance.Level);
         objects.AddRange(FillLoot(map, instance, template)); // AbyssalDepths.Loot.cs: the chests, the treasures and keys planned
@@ -421,6 +422,8 @@ public sealed partial class AbyssalDepths(World world)
     public void Close(AbyssInstance instance, string why)
     {
         if (instance.Closed) return;
+        CloseShrines(instance);
+        CloseChannels(instance);
         instance.Closed = true;
         if (world.Maps.Find(instance.Id) is { } map)
         {
@@ -510,7 +513,11 @@ public sealed partial class AbyssalDepths(World world)
                 Close(instance, "shutdown");
                 continue;
             }
-            if (map is not null) UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
+            if (map is not null)
+            {
+                UpdateSoulShrines(instance, map);
+                UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
+            }
             if (!instance.WarnedShutdown && now >= instance.ShutdownStartAt)
             {
                 instance.WarnedShutdown = true;
