@@ -273,6 +273,7 @@ public sealed partial class WorldSession
         if (equipmentChanged && intoEquipment) SendEquipmentChanged(player, intoEquipment: true);
         if (other is not null) SendEvent(new InventoryPutItemEvent { ckw = other.Id, ckx = req.ru, cky = req.rv, ckz = req.rw }); // into the source: its revision (key 2)
         if (mountSlot && from != to) Systems.Mounts.Unequipped(player); // the mount object goes with it (stageD mounts SPEC §4.4)
+        if (from != to) Systems.TownPortals.StorageWithdrawal(player, from, to);
         player.SaveItems();
         Log.Info(Name, $"moved '{moved.Template.Name}' to {(intoEquipment ? Inventory.SlotNames[req.rx] : $"inventory #{req.rx}")}");
         return null;

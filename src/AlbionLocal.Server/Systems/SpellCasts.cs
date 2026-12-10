@@ -129,6 +129,7 @@ public static partial class SpellCasts
         "addvanityconsumablecharges", "claimloresnippet", "awardstanding", "triggerpvpchallenge", "silverspawn", "setcarriable",
         "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
         "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
+        "townportal",
     };
 
     /// <summary>
@@ -1062,6 +1063,9 @@ public static partial class SpellCasts
                 case "escapedungeon": // stageR: an escape spell run as any spell (BUFFSHRINE_ESCAPE_DUNGEON)
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
+                    break;
+                case "townportal":
+                    TownPortals.Teleport(c.Caster, spell);
                     break;
                 case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
                     foreach (var target in Targets(c, node))

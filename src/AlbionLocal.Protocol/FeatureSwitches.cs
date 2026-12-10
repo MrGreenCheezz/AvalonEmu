@@ -17,6 +17,9 @@ public static class FeatureSwitches
     /// </summary>
     public const int DynamicTemplates = 112;
 
+    /// <summary>Features.TownPortal: the mounted Journey Back slot and its TownPortalUpdateState.</summary>
+    public const int TownPortal = 35;
+
     /// <summary>
     /// Features.PartyFinder: off by default in the client (cdg.a), but on in the official table. Off, PartyFinderGui.OnShow
     /// (0x180f6ba40) shows "@GUILDFINDER_FEATURE_DISABLED" instead of the window and f8n prints the same for every finder error.

@@ -13,6 +13,9 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
+    /// <summary>CharacterSpellSlot.TownPortal: the mounted Journey Back ability.</summary>
+    private const byte TownPortalSlot = 23;
+
     /// <summary>AttackStart refused for a dead, unknown or invisible target: RcGeneric.InvalidState (seen officially).</summary>
     public const short AttackInvalidTarget = -501;
 
@@ -167,9 +170,30 @@ public sealed partial class WorldSession
         }
         var start = SpellCasts.StartOf(world, req.wf);
         var mountSpell = Mounts.IsMountSpell(player, req.dx, req.d0);
+        var townPortal = req.dx == TownPortalSlot;
+        if (townPortal
+            && (!player.IsMounted
+                || world.Spells?.Template(req.d0) is not { Name: "TOWN_PORTAL_SHORT" or "TOWN_PORTAL_LONG" }))
+        {
+            Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: Journey Back needs a mounted player and TOWN_PORTAL_SHORT/LONG");
+            return new CastStartResponse
+            {
+                ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
+            };
+        }
+        if (townPortal && Systems.TownPortals.Refusal(player, start) is { } portalWhy)
+        {
+            player.Session.Send(new SystemMessageEvent { d0p = $"Journey Back unavailable: {portalWhy}", d0q = 1 });
+            Log.Info(Name, $"'{player.Character.Name}' Journey Back refused: {portalWhy}");
+            return new CastStartResponse
+            {
+                ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
+            };
+        }
+        var slots = townPortal ? TownPortalSlots(req.d0) : SpellSlots(player.Inventory);
         var (cast, why) = mountSpell
             ? SpellCasts.Check(player, Mounts.SpellSlots(player)!, req.dx, req.d0, req.d1, req.d2, req.d4, start, Mounts.ItemOf(player))
-            : SpellCasts.Check(player, SpellSlots(player.Inventory), req.dx, req.d0, req.d1, req.d2, req.d4, start);
+            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start);
         if (cast is null)
         {
             Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: {why}");
@@ -191,9 +215,18 @@ public sealed partial class WorldSession
         Knockdown.Acted(player, "casts");
         CancelAction(player, "the player casts", tellClient: true); // a station action (stage 6 SPEC §6a.1)
         if (mountSpell) Mounts.CastsMountSpell(player); // the mount's own ability: still mounted
+        else if (townPortal) Mounts.CastsMountSpell(player); // Journey Back is mounted-only and must not dismount first
         else Mounts.BeforeAction(player, "casts"); // stageD mounts SPEC §4.3 (the client dismounts first itself, LastDismountBySpell)
         SpellCasts.Start(player, cast);
         return null;
+    }
+
+    /// <summary>The fixed CharacterSpellSlot.TownPortal entry (23) for the mounted Journey Back cast.</summary>
+    private static int[] TownPortalSlots(int spell)
+    {
+        var slots = Enumerable.Repeat(-1, 30).ToArray();
+        slots[TownPortalSlot] = spell;
+        return slots;
     }
 
     /// <summary>

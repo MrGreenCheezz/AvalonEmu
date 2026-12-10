@@ -275,6 +275,9 @@ public sealed class Character
     /// </summary>
     public long[] FameCredits { get; set; } = new long[5];
 
+    /// <summary>Server-owned Journey Back block: 0 none, 2 moved items, 3 player trade, 4 marketplace fetch.</summary>
+    public byte TownPortalBlock { get; set; }
+
     /// <summary>A deep copy: what the repository hands out and what a save snapshot holds share nothing with the original.</summary>
     public Character Clone() => new()
     {
@@ -304,7 +307,7 @@ public sealed class Character
         Vanity = Vanity?.Clone(),
         PortalBinding = PortalBinding,
         SafePortal = SafePortal,
-        Overcharge = [.. Overcharge], FameCredits = [.. FameCredits],
+        Overcharge = [.. Overcharge], FameCredits = [.. FameCredits], TownPortalBlock = TownPortalBlock,
     };
 
 }

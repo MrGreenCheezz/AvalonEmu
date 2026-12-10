@@ -720,6 +720,10 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
             PRIMARY KEY (character, tab)
         );
         """,
+        // v55: the server-owned Journey Back block from a recent trade, storage withdrawal or marketplace fetch.
+        """
+        ALTER TABLE characters ADD COLUMN townportal_block INTEGER NOT NULL DEFAULT 0;
+        """,
     ];
 
     private const string AccountColumns = "id, level, name, display_name, password, failed_logins, locked_until, banned_until, ban_reason, created";
@@ -730,7 +734,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         + "flag, faction, reputation, reputation_at, dungeon_return, journal_tracked, expeditions, goals, black_market, "
         + "focus_stamp, learning_points, lp_stamp, use_flags, autolearn, infamy, mist_standing, mist_favor, loadouts, "
         + "faction_standing, faction_points, faction_changed_at, vanity, played_ms, tutorial_opening, portal_binding, avatar_ring, safe_portal, "
-        + "overcharge, fame_credits";
+        + "overcharge, fame_credits, townportal_block";
 
     private readonly object _sync = new();
     private readonly SqliteConnection _db;
@@ -948,7 +952,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                             $direction, $previous, $left, $city, $transfer, $fame, $silver, $gold, $effects, $cooldowns, $focus, $mounted, $mountcd,
                             $flag, $faction, $reputation, $reputationat, $dungeon, $journal, $expeditions, $goals, $bm,
                             $focusstamp, $lp, $lpstamp, $useflags, $autolearn, $infamy, $miststanding, $mistfavor, $loadouts,
-                            $fstanding, $fpoints, $fchanged, $vanity, $played, $tutorial, $portal, $ring, $safeportal, $overcharge, $famecredits)
+                            $fstanding, $fpoints, $fchanged, $vanity, $played, $tutorial, $portal, $ring, $safeportal, $overcharge, $famecredits,
+                            $townportal)
                         """, tx, [("$account", c.Account.ToString()), .. CharacterValues(c)]))
                     insert.ExecuteNonQuery();
                 WriteContents(c, tx);
@@ -1085,7 +1090,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     infamy = $infamy, mist_standing = $miststanding, mist_favor = $mistfavor, loadouts = $loadouts,
                     faction_standing = $fstanding, faction_points = $fpoints, faction_changed_at = $fchanged,
                     vanity = $vanity, played_ms = $played, tutorial_opening = $tutorial,
-                    portal_binding = $portal, avatar_ring = $ring, safe_portal = $safeportal, overcharge = $overcharge, fame_credits = $famecredits
+                    portal_binding = $portal, avatar_ring = $ring, safe_portal = $safeportal, overcharge = $overcharge,
+                    fame_credits = $famecredits, townportal_block = $townportal
                 WHERE id = $id
                 """, tx, CharacterValues(c)))
             if (update.ExecuteNonQuery() == 0) return false;
@@ -1163,6 +1169,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         ("$safeportal", c.SafePortal is { } safe ? JsonSerializer.Serialize(safe) : null),
         ("$overcharge", c.Overcharge.Count > 0 ? JsonSerializer.Serialize(c.Overcharge) : null),
         ("$famecredits", c.FameCredits.Any(x => x != 0) ? JsonSerializer.Serialize(c.FameCredits) : null),
+        ("$townportal", (int)c.TownPortalBlock),
     ];
 
     /// <summary>Inserts the items and the destiny board state of <paramref name="c"/> (the old rows are gone).</summary>
@@ -1346,7 +1353,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     SafePortal = r.IsDBNull(51) ? null : JsonSerializer.Deserialize<SafePortalLog>(r.GetString(51)),
                     Overcharge = r.IsDBNull(52) ? [] : JsonSerializer.Deserialize<List<OverchargeSlot>>(r.GetString(52)) ?? [],
                     FameCredits = Five(r, 53),
-                    Account = Guid.Parse(r.GetString(54)),
+                    TownPortalBlock = (byte)r.GetInt32(54),
+                    Account = Guid.Parse(r.GetString(55)),
 
                 });
             }

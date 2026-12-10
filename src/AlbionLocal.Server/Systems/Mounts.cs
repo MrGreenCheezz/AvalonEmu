@@ -210,6 +210,7 @@ public static class Mounts
         p.Mount.SpeedBuff = false;
         p.Character.MountedSince = t;
         world.Saves.MarkChanged(p.Character);
+        TownPortals.Mounted(p);
         Log.Info("mount", $"'{p.Character.Name}' is mounted on {item.Template.Name}");
         if (world.Modules.Hooks.Mounted.Any) // the modules' Mounts.OnMounted: the gallop buff may be another spell, or none
         {
@@ -297,6 +298,7 @@ public static class Mounts
         if (dismounted is not null && item is not null) Apply(p, dismounted, item, now);
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
+        TownPortals.Dismounted(p);
         Log.Info("mount", $"'{p.Character.Name}' dismounts");
         world.Modules.MountEvent(world.Modules.Hooks.Dismount, p, item?.Template, "dismount"); // Mounts.OnDismount
     }

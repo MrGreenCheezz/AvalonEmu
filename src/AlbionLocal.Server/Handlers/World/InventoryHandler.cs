@@ -239,6 +239,7 @@ public sealed partial class WorldSession
             to.Put(req.sk, part);
             SendEvent(new InventoryPutItemEvent { ckw = part.Id, ckx = req.sk, cky = to.Id, ckz = req.sm });
         }
+        if (from != to) Systems.TownPortals.StorageWithdrawal(player, from, to);
         player.SaveItems();
         return null;
     }
@@ -268,6 +269,7 @@ public sealed partial class WorldSession
         if (Player is not { } player || player.FindContainer(req.re) is not { } from || player.FindContainer(req.rg) is not { } to
             || from == to || from == player.Inventory.Equipment || to == player.Inventory.Equipment) return null;
         var merged = Merge(from, to, req.rf, player, req.rh);
+        if (merged > 0) Systems.TownPortals.StorageWithdrawal(player, from, to);
         if (merged > 0) player.SaveItems();
         return null;
     }

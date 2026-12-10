@@ -130,6 +130,7 @@ public sealed partial class WorldSession
             Facing = facing,
             MoveStamp = nowTicks, // NewCharacter key 18 until the first Move (stage 7 SPEC §2.2)
         };
+        player.Combat.TownPortalBlock = (Systems.TownPortals.BlockState)c.TownPortalBlock;
         // StageE (pvp SPEC §3.1, §3.4): Red is Blue again on joining a blue cluster under Official, anywhere under Off; cities keep it
         // (Flagging.Arrive, its rules known once the cluster is resolved),
         // and the daily recovery of a negative reputation since the last Join; both before anyone gets this player's NewCharacter.

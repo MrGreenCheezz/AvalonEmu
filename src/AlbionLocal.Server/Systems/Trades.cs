@@ -319,6 +319,9 @@ public sealed class Trades(World world)
         {
             var to = t.Other(side.Player).Player;
             foreach (var (item, record) in records[side]) to.Session.GiveItem(to, item.Template, item.Count, item.Quality, saved: record);
+            if (records[side].Count > 0)
+                TownPortals.Block(to, TownPortals.BlockState.PlayerToPlayerTrade,
+                    $"received {records[side].Count} item(s) from '{side.Player.Character.Name}'");
             Wallet.Credit(to, side.Silver, "trade");
         }
         // 6. Both saved together: a crash keeps both characters as after the trade, or both as before it.
