@@ -1063,6 +1063,9 @@ public static partial class SpellCasts
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !Blocked(plan, c, spell, q)) EscapeBy(q, spell);
                     break;
+                case "drag":
+                    Drag(plan, c, spell, node, i);
+                    break;
                 case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
                     foreach (var target in Targets(c, node))
                         if (UnitOf(c, target) is Player q && !q.IsBot && !Blocked(plan, c, spell, q))
@@ -1395,6 +1398,11 @@ public static partial class SpellCasts
         var first = SpellTemplate.Float(node, "initialinterval");
         var interval = SpellTemplate.Float(node, "interval", 1);
         var self = (string?)node.Attribute("target") == "self";
+        // TRIPLE_KICK's self pulses carry the aimed impact; its root drag is what makes the pulse an aimed ground hit.
+        // Other ground roots with self pulses (SWORD_SPIN, SPINNING_SMASH) are centred on or follow the caster.
+        var selfAtAim = self && SpellTargets.Parse(c.Root.Target) == SpellTargets.Cls.Ground
+            && (c.Root.Name is "TRIPLE_KICK" or "MOB_ANNIVERSARY_TRIPLE_KICK"
+                || c.Root.Effects.Any(e => e.Name.LocalName == "drag" && (string?)e.Attribute("target") == "enemyplayers"));
         for (var k = 0; k < count; k++)
         {
             var ticks = c.Ticks + Seconds(first + k * interval);
@@ -1402,7 +1410,7 @@ public static partial class SpellCasts
             {
                 if (c.Caster.Map != c.Map || c.ToggledOff) return;
                 if (!self && !Pulsed(c, node, pulsed, ticks)) return;
-                var point = self ? c.Caster.PositionAt(DateTime.UtcNow) : c.Center;
+                var point = selfAtAim ? c.Point : self ? c.Caster.PositionAt(DateTime.UtcNow) : c.Center;
                 Execute(c with { Target = self ? null : c.Target, Point = point, Ticks = ticks, Depth = c.Depth + 1 }, pulsed);
             });
         }

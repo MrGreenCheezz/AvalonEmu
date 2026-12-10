@@ -288,6 +288,28 @@ public static class SpellMovement
         Start(p.World, p, new ForcedMove(TeleportKind, c.Ticks, c.Ticks, here, to, 0, spell.Id, (byte)index), p.Id, null);
     }
 
+    /// <summary>The victim half of a drag (kind 6): the hostile player follows a forced path stopped by terrain.</summary>
+    public static void DragVictim(World world, IUnit unit, Vector2 to, float speed, short spell, int index, long start, double seconds)
+    {
+        if (unit.Map is not { } map || speed <= 0 || seconds <= 0) return;
+        var from = PositionOf(unit, start);
+        to = Stopped(world, map, from, to);
+        if (Vector2.DistanceSquared(from, to) < 0.0001f) return;
+        var end = start + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
+        Start(world, unit, new ForcedMove(6, start, end, from, to, speed, spell, (byte)index), unit.Id, null);
+    }
+
+    /// <summary>The dragger half of a drag (kind 5): the caster advances along the same line and duration as the victims.</summary>
+    public static void DragCaster(World world, Player p, Vector2 to, float speed, short spell, int index, long start, double seconds)
+    {
+        if (p.Map is not { } map || speed <= 0 || seconds <= 0) return;
+        var from = PositionOf(p, start);
+        to = Stopped(world, map, from, to);
+        if (Vector2.DistanceSquared(from, to) < 0.0001f) return;
+        var end = start + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
+        Start(world, p, new ForcedMove(5, start, end, from, to, speed, spell, (byte)index), p.Id, null);
+    }
+
     /// <summary>
     /// A module's forced move of <paramref name="unit"/> (docs/modules/README.md "Actions"): kind 0 dash, 1 teleport, 2 knockback, 4 pull to
     /// <paramref name="to"/> at <paramref name="speed"/> from now, stopped by the walls (<see cref="Stopped"/>), sent as ForcedMovement with
