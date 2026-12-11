@@ -21,7 +21,7 @@ public static class RepositoryContractTest
     [
         ("repository contract: SQLite accounts, snapshots and reopen", () => RoundTrip(new SqliteRepositoryFactory())),
         ("repository contract: SQLite joint saves and market batches roll back", () => AtomicWrites(new SqliteRepositoryFactory())),
-        ("repository contract: SQLite narrow reads (CharacterCounts, Summaries, FactionRows) equal what List gives", () => NarrowReads(new SqliteRepositoryFactory())),
+        ("repository contract: SQLite narrow reads (CharacterCounts, Summaries, FactionRows, Profiles) equal what List gives", () => NarrowReads(new SqliteRepositoryFactory())),
         ("repository composition: host uses the injected backend and releases it", HostBackend),
         ("repository composition: failed legacy import releases the backend", FailedImport),
     ];
@@ -50,6 +50,9 @@ public static class RepositoryContractTest
             Check(repository.FactionRows().Select(r => (r.Id, r.Name, r.Faction, string.Join(",", r.FactionStanding), string.Join(",", r.FactionPoints)))
                   .SequenceEqual(full.FactionRows().Select(r => (r.Id, r.Name, r.Faction, string.Join(",", r.FactionStanding), string.Join(",", r.FactionPoints)))),
                   "FactionRows: as List");
+            var ids = repository.List().Select(c => c.Id).Append(Guid.NewGuid()).ToList();
+            Check(repository.Profiles(ids).OrderBy(x => x.Key).SequenceEqual(full.Profiles(ids).OrderBy(x => x.Key)) && repository.Profiles(ids).Count == ids.Count - 1,
+                  "Profiles: as Find, an id without a row left out");
         }
         finally
         {

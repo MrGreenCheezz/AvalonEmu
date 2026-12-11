@@ -918,6 +918,26 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         }
     }
 
+    public IReadOnlyDictionary<Guid, SocialProfile> Profiles(IReadOnlyCollection<Guid> ids)
+    {
+        var profiles = new Dictionary<Guid, SocialProfile>();
+        if (ids.Count == 0) return profiles;
+        lock (_sync)
+            foreach (var chunk in ids.Distinct().Chunk(500)) // well under SQLite's parameter limit
+            {
+                var names = chunk.Select((_, i) => $"$p{i}").ToArray();
+                using var select = Command($"""
+                    SELECT id, name, statement, template, avatar_ring, appearance, faction, last_left_at FROM characters
+                    WHERE id IN ({string.Join(", ", names)})
+                    """, null, [.. chunk.Select((id, i) => (names[i], (object?)id.ToString()))]);
+                using var r = select.ExecuteReader();
+                while (r.Read())
+                    profiles[Guid.Parse(r.GetString(0))] = new SocialProfile(
+                        r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), (byte)r.GetInt32(5), (byte)r.GetInt32(6), r.GetInt64(7));
+            }
+        return profiles;
+    }
+
     public IReadOnlyList<Character> List(Guid account)
     {
         lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters WHERE account = $account ORDER BY rowid", ("$account", account.ToString()));

@@ -134,7 +134,7 @@ public sealed partial class Parties(World world)
     }
 
     /// <summary>The joined player called <paramref name="name"/> (case-insensitive), the newest one; null when none.</summary>
-    private Player? OnlineByName(string? name)
+    public Player? OnlineByName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         Player? found = null;

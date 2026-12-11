@@ -27,7 +27,6 @@ public sealed partial class WorldSession
         {
             // The own-character window uses an empty name for "me"; a named lookup is another character.
             var name = string.IsNullOrWhiteSpace(req.mf) ? player.Character.Name : req.mf;
-            Log.Info(Name, $"GetCharacterStats '{name}', entity type {req.mg}");
             foreach (var e in world.KillHistory.StatsEvents(player, name)) SendEvent(e);
         }
         return new GenericResponse();

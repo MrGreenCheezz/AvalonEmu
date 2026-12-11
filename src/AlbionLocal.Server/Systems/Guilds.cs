@@ -159,14 +159,17 @@ public sealed partial class Guilds
         world.Social.Updated(character);
     }
 
-    /// <summary>The visible guild portrait and the character body type (characters.xml: HUMAN_MALE = 0, HUMAN_FEMALE = 1).</summary>
-    private (int Avatar, int Ring, int Body) Portrait(Character? character)
+    /// <summary>
+    /// The visible guild portrait and the character body type (characters.xml: HUMAN_MALE = 0, HUMAN_FEMALE = 1) of a member: the live
+    /// character of <paramref name="online"/>, else the stored profile (<see cref="Social.StoredProfiles"/>, never a whole-character
+    /// load); zeros without either (a bot).
+    /// </summary>
+    private (int Avatar, int Ring, int Body) Portrait(Player? online, SocialProfile? stored)
     {
-        if (character is null) return (0, 0, 0);
+        var (template, ring, body) = online?.Character is { } c ? (c.Template, c.AvatarRing, c.Appearance)
+            : stored is { } s ? (s.Avatar, s.AvatarRing, s.Appearance) : (0, 0, (byte)0);
         var catalog = world.Vanity.Catalog;
-        var avatar = character.Template >= 0 && character.Template < catalog.Avatars.Count ? character.Template : 0;
-        var ring = character.AvatarRing >= 0 && character.AvatarRing < catalog.Rings.Count ? character.AvatarRing : 0;
-        return (avatar, ring, character.Appearance);
+        return (template >= 0 && template < catalog.Avatars.Count ? template : 0, ring >= 0 && ring < catalog.Rings.Count ? ring : 0, body);
     }
 
     // ---- events (SPEC §2) ----
@@ -182,12 +185,11 @@ public sealed partial class Guilds
     public GuildUpdateEvent FullUpdate(Guild g, bool tutorial)
     {
         var now = world.GameNow;
-        var rows = g.Members.Select(m =>
-        {
-            var p = Online(m.Id);
-            return (m, p, c: p?.Character ?? world.Characters.Find(m.Id));
-        }).OrderBy(x => x.p is null).ToList();
-        var n = rows.Count;
+        var players = g.Members.Select(m => (m, p: Online(m.Id))).ToList();
+        // The offline members' portraits: the social profile cache, the uncached ones in one narrow read (no character loads).
+        var stored = world.Social.StoredProfiles([.. players.Where(x => x.p is null).Select(x => x.m.Id)]);
+        var rows = players.Select(x => (x.m, x.p, portrait: Portrait(x.p, stored.GetValueOrDefault(x.m.Id))))
+            .OrderBy(x => x.p is null).ToList();
         var logo = g.Logo;
         var alliance = world.Alliances.OfGuild(g.Id);
         return new GuildUpdateEvent
@@ -198,9 +200,9 @@ public sealed partial class Guilds
             cf4 = [.. rows.Select(x => x.p is not null)],                          // [3]
             cf5 = [.. rows.Select(x => x.p is not null ? now : x.m.LastSeen.Ticks)], // [4] GameTimeStamp[]
             cf6 = [.. rows.Select(x => (byte)x.m.Role)],                           // [5] GuildRole[]
-            cf7 = [.. rows.Select(x => Portrait(x.c).Body)],                         // [6] the character body
-            cf8 = [.. rows.Select(x => Portrait(x.c).Avatar)],                       // [7] the avatar
-            cf9 = [.. rows.Select(x => Portrait(x.c).Ring)],                         // [8] the avatar ring
+            cf7 = [.. rows.Select(x => x.portrait.Body)],                          // [6] the character body
+            cf8 = [.. rows.Select(x => x.portrait.Avatar)],                        // [7] the avatar
+            cf9 = [.. rows.Select(x => x.portrait.Ring)],                          // [8] the avatar ring
             cga = [.. rows.Select(x => x.p?.Flag ?? (byte)0)],                       // [9] FlaggingStatus[]
             cgc = g.SilverA7m, cgf = TaxOf(g),                                      // [11] [14]
             cgg = g.Name, cgh = world.Alliances.PlateOf(alliance), cgi = alliance?.Id ?? Guid.Empty, // [15] [16] [17]
@@ -240,7 +242,7 @@ public sealed partial class Guilds
     {
         var p = Online(m.Id);
         var on = online ?? p is not null;
-        var portrait = Portrait(p?.Character ?? world.Characters.Find(m.Id));
+        var portrait = Portrait(p, p is null ? world.Social.StoredProfiles([m.Id]).GetValueOrDefault(m.Id) : null);
         return new GuildPlayerUpdatedEvent
         {
             cfr = m.Id, cfs = m.Name, cft = on, cfu = on ? world.GameNow : m.LastSeen.Ticks, cfv = (byte)m.Role,

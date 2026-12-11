@@ -29,6 +29,7 @@ public sealed class Social
     private readonly Dictionary<Guid, HashSet<Guid>> _incoming = []; // to → from
     private readonly Dictionary<Guid, List<MuteEntry>> _mutes = []; // by owner
     private readonly Dictionary<Guid, SocialProfile> _profiles = [];
+    private readonly HashSet<Guid> _noRow = []; // ids the repository has no character of (bots): not read again (StoredProfiles)
     private readonly HashSet<Guid> _online = [];
     private readonly HashSet<Guid> _missed = [];
     private readonly Dictionary<Guid, TimeSpan> _awaySince = []; // online without a joined player (a cluster change) since
@@ -113,8 +114,29 @@ public sealed class Social
     private SocialProfile? Profile(Guid character)
     {
         if (Playing(character) is { } p) return _profiles[character] = ProfileOf(p.Character);
-        if (_profiles.TryGetValue(character, out var known)) return known;
-        return world.Characters.Find(character) is { } c ? _profiles[character] = ProfileOf(c) : null;
+        return StoredProfiles([character]).GetValueOrDefault(character);
+    }
+
+    /// <summary>
+    /// The last known profile of each of <paramref name="ids"/> that has one, without looking for a playing character (the caller
+    /// uses a live one itself; the guild roster's offline members, <see cref="Guilds.FullUpdate"/>): from <see cref="_profiles"/>
+    /// (loaded at the start, set at every Join, avatar / customization / message change and logout), the rest in ONE narrow
+    /// repository read (<see cref="ICharacterRepository.Profiles"/>: those columns only, never the whole character). An id without a
+    /// row (a bot, a deleted character) is remembered in <see cref="_noRow"/> and not read again.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, SocialProfile> StoredProfiles(IReadOnlyCollection<Guid> ids)
+    {
+        var found = new Dictionary<Guid, SocialProfile>();
+        List<Guid>? missing = null;
+        foreach (var id in ids)
+            if (_profiles.TryGetValue(id, out var known)) found[id] = known;
+            else if (!_noRow.Contains(id)) (missing ??= []).Add(id);
+        if (missing is null) return found;
+        var read = world.Characters.Profiles(missing);
+        foreach (var id in missing)
+            if (read.TryGetValue(id, out var p)) found[id] = _profiles[id] = p;
+            else _noRow.Add(id);
+        return found;
     }
 
     /// <summary>FriendInfos key 9 / 296 key 9: now for an online character, else when it last left.</summary>
@@ -132,6 +154,7 @@ public sealed class Social
     /// </summary>
     public FriendInfosEvent FriendInfos(Guid me)
     {
+        StoredProfiles([.. FriendsOf(me)]); // the uncached ones in one read, not one per friend
         var rows = FriendsOf(me).Select(id => (id, p: Profile(id))).Where(x => x.p is not null).ToList();
         var n = rows.Count;
         return new FriendInfosEvent
@@ -147,6 +170,7 @@ public sealed class Social
     public FriendRequestInfosEvent RequestInfos(Guid me, bool incoming)
     {
         IEnumerable<Guid> ids = incoming ? _incoming.GetValueOrDefault(me) ?? [] : _outgoing.GetValueOrDefault(me)?.Keys ?? (IEnumerable<Guid>)[];
+        StoredProfiles([.. ids]); // the uncached ones in one read
         var rows = ids.Select(id => (id, p: Profile(id))).Where(x => x.p is not null).ToList();
         var n = rows.Count;
         return new FriendRequestInfosEvent
@@ -200,6 +224,7 @@ public sealed class Social
         login |= _timedOut.Remove(me); // its friends saw it go offline: announced again, with its lists
         _online.Add(me);
         _profiles[me] = ProfileOf(p.Character);
+        _noRow.Remove(me);
         if (!login && !_missed.Remove(me)) return;
         if (login)
         {
@@ -260,10 +285,12 @@ public sealed class Social
 
     /// <summary>
     /// The character's entry changed (avatar, customization, personal message, guild): FriendUpdated (300) to the character and its
-    /// online friends.
+    /// online friends. The cached profile follows first, friends or not: the guild roster reads it once the character is offline
+    /// (<see cref="StoredProfiles"/>).
     /// </summary>
     public void Updated(Guid character)
     {
+        if (Playing(character) is { } live) _profiles[character] = ProfileOf(live.Character);
         if (!_friends.TryGetValue(character, out var friends) || friends.Count == 0 || Profile(character) is not { } p) return;
         var e = new FriendUpdatedEvent
         {
