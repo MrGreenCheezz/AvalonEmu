@@ -1330,6 +1330,28 @@ public static partial class SpellCasts
             if (lands && SpellTemplate.Bool(node, "interruptscasting")) InterruptPlayer(q, c.Ticks, "interruptscasting"); // after the hit, as on a mob
             return DamageLanded(c, spell, node, target, healthBefore, q.Health.At(c.Ticks), origin);
         }
+        if ((target ?? c.Caster) is Player self && self == c.Caster)
+        {
+            var amount = Relative(Combat.SpellChange(change, c.AbilityPower), self.Health.At(c.Ticks), self.Health.Max);
+            if (!ignoreArmor) amount *= Combat.ResistanceOf(self, type);
+            var cast = firstHit ? Combat.CastHit(self.Id, self.Id, spell.Id, c.CounterOf(spell)) : null;
+            var modules = c.Caster.World.Modules;
+            var area = origin == HitOrigin.Area || c.FromArea;
+            if (modules.DamageEarly(c.Caster, spell, self, -amount, heal: false, energy: false,
+                    origin == HitOrigin.OverTime, area, type == EffectType.Magic) is not { } selfDamage)
+            {
+                if (cast is not null) self.SendAround(cast);
+                return false;
+            }
+            var healthBefore = self.Health.At(c.Ticks);
+            var late = modules.WantsDamageLate(spell);
+            var before = late ? Modules.ModuleHost.HealthOf(self, c.Caster.World.GameNow) : 0;
+            Combat.DamageSelf(self, selfDamage, type, origin, spell.Id, c.Ticks, cast);
+            if (late)
+                modules.DamageLate(c.Caster, spell, self, before, heal: false, energy: false,
+                    origin == HitOrigin.OverTime, area, type == EffectType.Magic);
+            return DamageLanded(c, spell, node, target, healthBefore, self.Health.At(c.Ticks), origin);
+        }
         if (target is not Mob mob) return false;
         var value = Relative(Combat.SpellChange(change, c.AbilityPower)
             * SpellEffects.DealtFactor(c.Caster, spell: true, type, vsPlayer: false, c.Ticks),
