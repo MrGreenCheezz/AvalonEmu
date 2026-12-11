@@ -1035,7 +1035,7 @@ public static partial class SpellCasts
                         SpellAreas.RemoveAffecting(c.Caster, UnitOf(c, target), node);
                     break;
                 case "chainspell": // the first target as the other per-unit tags: a spellimmunity for this spell skips it
-                    Chain(c, node, unit => !Blocked(plan, c, spell, unit));
+                    Chain(c, node, i, unit => !Blocked(plan, c, spell, unit));
                     break;
                 case "applyrandomspell":
                     foreach (var target in Targets(c, node))
