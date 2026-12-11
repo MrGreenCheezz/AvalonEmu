@@ -27,6 +27,7 @@ public static class EffectsBatch3Test
         ("equipment lifesteal cap: DUALAXE_CRAWLER_LIFESTEAL is limited to 25% maximum health per one-second update interval", LifestealCap),
         ("equipment follow-ups: KNUCKLE_COUNTER stores its attacker, ends the channel, and unlocks the W2 dash", KnuckleCounter),
         ("equipment motion: TRIPLE_KICK keeps its aimed point for all three hits and moves the caster with a drag", TripleKick),
+        ("equipment motion: BACKHAND_KNOCKBACK runs its collision spell when terrain stops the victim", BackhandCollision),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -350,6 +351,34 @@ public static class EffectsBatch3Test
         var moved = Vector2.Distance(start, me.PositionAt(DateTime.UtcNow));
         Check(hits == 3 && victim.Effects.Forced is { Kind: 6 } && moved > 2 && me.Effects.Forced is { Kind: 5 },
               $"TRIPLE_KICK lands 3 pulses, drags the victim with kind 6, and moves the caster with kind 5 (hits {hits}, moved {moved:0.#} m)");
+    }
+
+    private static void BackhandCollision()
+    {
+        using var arena = new Arena(config: new ServerConfig
+        {
+            JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None,
+        });
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Backhand", new InventoryItem("T8_2H_KNUCKLES_SET1"));
+        var map = me.Map!;
+        var p = me.PositionAt(DateTime.UtcNow);
+        var (sx, sz) = ((int)Math.Floor(p.X), (int)Math.Floor(p.Y));
+        var wall = Enumerable.Range(sz - 10, 21).Select(z => (sx + 3, z));
+        var grid = WalkGrid.FromCells(sx - 10, sz - 10, sx + 10, sz + 10, wall, [p]);
+        AlbionLocal.Server.AI.MobNav.Use(map, grid);
+        var target = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(1, 0));
+        var collision = T("BACKHAND_KNOCKBACK_COLLISION");
+        var before = target.Health.At(world.GameNow);
+        var hit = T("BACKHAND_KNOCKBACK");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, hit, 1, 100, target, target.Position, world.GameNow), hit);
+        arena.Run(0.4);
+        var after = target.Health.At(world.GameNow);
+        Check(after < before && target.Position.X < sx + 3 - WalkGrid.UnitRadius + 0.01f
+              && target.Effects.Find(collision.Id, me.Id) is { } collisionEffect
+              && collisionEffect.Subs.Any(s => s is { Tag: "buffovertime", Active: true }),
+              $"BACKHAND_KNOCKBACK stops at the wall and applies collision damage ({before:0.#} -> {after:0.#})");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
