@@ -63,9 +63,10 @@ public sealed class PlayerCombat
     internal (int Level, long Until) FocusFire { get; set; }
 
     /// <summary>
-    /// The cooldowns per CharacterSpellSlot (stageD consumables SPEC §2.2, the client's a48[30]): so far the potion (12) and food
-    /// (13) slots, whose spell changes with the item in them; a swapped potion does not skip the slot's cooldown. Saved with
-    /// the character (<see cref="Game.Character.Cooldowns"/>) and sent at Join as SpellCooldownUpdate (249).
+    /// The cooldowns per CharacterSpellSlot (the client's a48[30]): potion/food slots whose spell changes with the item in them,
+    /// and multispell slots whose copied spell must not share the cooldown of the same spell in its native slot (MIMIC's MAGICSHOCK).
+    /// A swapped potion or copied ability does not skip the slot's cooldown. Saved with the character (<see cref="Game.Character.Cooldowns"/>)
+    /// and sent at Join as SpellCooldownUpdate (249).
     /// </summary>
     public Dictionary<byte, SlotCooldown> SlotCooldowns { get; } = [];
 

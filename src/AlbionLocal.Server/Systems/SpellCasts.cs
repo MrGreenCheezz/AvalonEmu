@@ -220,7 +220,8 @@ public static partial class SpellCasts
         if (!spell.CastableWhenStunned && SpellEffects.Stunned(p, start)) return (null, CastRefusal.Stunned);
         if (!spell.CastableWhenSilenced && SpellEffects.Silenced(p, start)) return (null, CastRefusal.Silenced);
         if (!spell.UsableInCombat && (p.Combat.InCombat || p.Bot is { Fight.Active: true })) return (null, CastRefusal.InCombat);
-        if ((slot >= slots.Length || slots[slot] != spellId) && !MultiAllows(p, slot, spellId, start)) return (null, CastRefusal.NotInSlot);
+        var copied = MultiAllows(p, slot, spellId, start);
+        if ((slot >= slots.Length || slots[slot] != spellId) && !copied) return (null, CastRefusal.NotInSlot);
         var here = p.IsBot ? SpellMovement.PositionOf(p, start) : p.PositionAt(DateTime.UtcNow); // a bot's samples are on the game clock (phase 4)
         IUnit? target = null;
         var point = here;
@@ -244,7 +245,7 @@ public static partial class SpellCasts
             target = unit;
             if (unit is not null) point = SpellMovement.PositionOf(unit, start);
         }
-        if (p.Combat.Cooldowns.TryGetValue(spell.Id, out var ready) && start < ready - Early.Ticks) return (null, CastRefusal.Cooldown);
+        if (!copied && p.Combat.Cooldowns.TryGetValue(spell.Id, out var ready) && start < ready - Early.Ticks) return (null, CastRefusal.Cooldown);
         // The potion and food slots keep their own cooldown (stageD consumables SPEC §2.2): a swapped potion does not skip it.
         if (p.Combat.SlotCooldowns.TryGetValue(slot, out var slotReady) && start < slotReady.End - Early.Ticks) return (null, CastRefusal.Cooldown);
         var source = mount ?? Combat.SpellSource(p.Inventory, slot);
@@ -405,7 +406,12 @@ public static partial class SpellCasts
         });
         // A toggle's cooldown runs from its end (TerminateToggleSpell, its effects running out, …), not from the cast (EndToggle).
         var toggle = !consumable && spell.Kind == "togglespell" ? StartToggle(p, cast, hit) : null;
-        if (toggle is null) p.Combat.Cooldowns[spell.Id] = cast.End + Seconds(spell.RecastDelay * cooldown);
+        var copied = MultiAllows(p, cast.Slot, spell.Id, cast.Start);
+        if (toggle is null)
+        {
+            if (copied) p.Combat.SlotCooldowns[cast.Slot] = new SlotCooldown(cast.End, cast.End + Seconds(spell.RecastDelay * cooldown), Seconds(spell.RecastDelay));
+            else p.Combat.Cooldowns[spell.Id] = cast.End + Seconds(spell.RecastDelay * cooldown);
+        }
         if (consumable) p.Combat.SlotCooldowns[cast.Slot] = new SlotCooldown(cast.End, cast.End + Seconds(spell.RecastDelay * cooldown), Seconds(spell.RecastDelay));
         MultiCast(p, cast);
         world.Modules.CastDone(p, cast, point, cast.AbilityPower); // the modules' Spells.OnCast, Mounts.OnMountSpell, a scripted spell's OnCast
@@ -758,6 +764,7 @@ public static partial class SpellCasts
         /// buff, stageD consumables SPEC §4.2): run before the new entries are listed, so they never take the spell's own entry.
         /// </summary>
         public readonly List<(SpellContext Context, XElement Node, IUnit Unit)> Removals = [];
+
     }
 
     /// <summary>A spell to list on a unit with its sub-effects by client index (null = inactive).</summary>
