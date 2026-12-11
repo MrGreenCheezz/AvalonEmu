@@ -501,8 +501,18 @@ robes' "Make it Rain" costs its 5000 / 15 000 silver and drops 4000 / 12 000 in 
 the hideout spawn buffs are given (`Hideouts:SpawnBuffs`): repeated respawns in a hideout block its exit 30-240 s, the way
 out gives the hideout shield and a quick way back in, a static dungeon blocks hideouts for 120 s; the fox crop's
 "Dressage" sends the summons to a spot; the fire dragon turns, teleports home on a reset, clears the mobs and resource nodes
-where it lands. Not done (the SPEC has the reasons): link (SOUL_LINK), drag (TRIPLE_KICK), premium days, the cheats, the
-sea marker, leaveisland, smartclusterqueuejoin, townportal. Not checked in the client yet.
+where it lands. Community pull requests of 2026-12-11 (122 of 125 kinds run): SOUL_LINK (the Avalonian nature staff) shares
+damage and healing between its two ends by the data's factors (Systems.SoulLinks: a share follows the caster's PvP rules, is
+credited to the player who struck and stops at 1 health when there is nobody to credit; with no link in the world a hit pays
+one comparison); TRIPLE_KICK's drag; the premium items give their days (awardpremiumdays: premium until the bought days end,
+kept with the character; they never shorten what `Premium:Mode` Free gives and do not count while the character is offline);
+IMMUNEAREA_SEA's marker pair (its caster can be attacked only by units inside its area); LEAVE_ISLAND leads to the island's
+home point; the cluster queue spell only tells the player that this server has no queue; the mounted Journey Back
+(townportal, Systems.TownPortals) teleports to the home city for its silver cost after the 15 s channel and is blocked
+after a trade, a bank withdrawal or a market fetch until the next arrival in a city or hideout (the recovery vault and loot
+bags do not set the block). A health cost a spell takes from its own caster (SACRIFICE_HEAL, the Abyssal Depths' shutdown
+damage) never takes the last health point [a local rule]. Not done: the developer cheats (movefreely is only listed). Not
+checked in the client yet.
 
 Stage 5e (SPEC §5e): mobs do not kill a player, they knock it down (the PvE knockdown of gamedata DeathSettings). At 0
 health the player falls with the "knocked down by @mob" screen (KnockedDown), out of combat; every mob drops it and
