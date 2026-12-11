@@ -126,9 +126,7 @@ public sealed class KillHistory(World world)
     public IEnumerable<AlbionEvent> StatsEvents(Player asker, string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) yield break;
-        var online = world.Maps.Maps.SelectMany(m => m.Players.Values)
-            .FirstOrDefault(p => p.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        var character = online?.Character ?? world.Characters.Find(name);
+        var character = world.Parties.OnlineByName(name)?.Character ?? world.Characters.Find(name.Trim());
         if (character is null) yield break;
         var id = character.Id;
         var kills = Of(id, true, false);

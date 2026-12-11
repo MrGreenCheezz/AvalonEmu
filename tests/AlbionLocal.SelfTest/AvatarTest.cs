@@ -83,6 +83,8 @@ public static class AvatarTest
         var buyable = Enumerable.Range(0, female[hair].Meshes.Length).First(m => !female[hair].FreeMeshes.Contains(m));
         int[] meshes = [1, 0, 20, 5], colors = [0, 4, 14, 3];
         Check(female.Count == 4 && hair == 2 && female[hair].FreeMeshes.Contains(20), "HUMAN_FEMALE: FACE, SKIN, HAIR, UNDERWEAR; hair 20 is free");
+        Check(z.World.Social.Invite(a, "Bob").ReturnCode == 0 && z.World.Social.Answer(z.B.S.Player!, a.Character.Id, true).arm,
+              "Ann and Bob are friends before Ann changes her look");
 
         int am = z.A.P.Events.Count, bm = z.B.P.Events.Count;
         static bool Is(Dictionary<byte, object?> p, long id, int[] m, int[] c) =>

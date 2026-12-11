@@ -345,6 +345,26 @@ public static class GuildTest
               && offline.cf7![offAi] == 1 && offline.cf8![offAi] == 4 && offline.cf9![offAi] == 2
               && offline.cf7[offBi] == 1 && offline.cf8[offBi] == 138 && offline.cf9[offBi] == 58,
               "offline GuildUpdate rows keep body, visible avatar and avatar ring");
+
+        // A restart: nothing cached, both members offline. Boris's whole-character load would now throw (a broken JSON column only it
+        // parses), so his portrait can only come from the narrow profile read, as Anna's.
+        world.Saves.Flush();
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(arena.Dir, "albionlocal.db")};Pooling=False"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE characters SET effects = 'not json' WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", b.Character.Id.ToString());
+            Check(cmd.ExecuteNonQuery() == 1, "Boris's effects column broken");
+        }
+        using var restarted = new World(world.Config, arena.Characters, Client.Items, Client.GameData, Client.Spells) { Sync = new object(), Clock = arena.Clock, Clusters = world.Clusters };
+        var cold = restarted.Guilds.FullUpdate(restarted.Guilds.Find("Portraits")!, tutorial: false);
+        Check(Row(cold.cf2, a.Character.Id) is var coldA && Row(cold.cf2, b.Character.Id) is var coldB
+              && cold.cf7![coldA] == 1 && cold.cf8![coldA] == 4 && cold.cf9![coldA] == 2
+              && cold.cf7[coldB] == 1 && cold.cf8[coldB] == 138 && cold.cf9[coldB] == 58
+              && restarted.Guilds.PlayerUpdate(restarted.Guilds.Find("Portraits")!.Find(b.Character.Id)!, Guilds.KindUpdate) is { cfw: 138, cfx: 58, cfz: 1 },
+              "after a restart the roster's portraits come from the narrow profile read, not from a whole-character load"
+              + $" (got {string.Join(",", cold.cf7!)} / {string.Join(",", cold.cf8!)} / {string.Join(",", cold.cf9!)})");
     }
 
     private static void Perks()

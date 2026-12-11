@@ -131,6 +131,15 @@ public interface ICharacterRepository : IDisposable
     IReadOnlyList<CharacterSummary> Summaries(Guid account) =>
         [.. List(account).Select(c => new CharacterSummary(c.Id, c.Name, c.Silver, c.Fame, c.Cluster))];
 
+    /// <summary>
+    /// The social profile (name, statement, avatar, ring, body, faction, last left) of each of <paramref name="ids"/> that has a row (the
+    /// friends list's and the guild roster's offline entries, <see cref="Systems.Social.ProfilesOf"/>): what <see cref="Find(Guid)"/> gives
+    /// for them, in one read of those columns only, without the rest of each character and its items. Ids without a row are left out.
+    /// </summary>
+    IReadOnlyDictionary<Guid, SocialProfile> Profiles(IReadOnlyCollection<Guid> ids) =>
+        ids.Distinct().Select(Find).OfType<Character>().ToDictionary(
+            c => c.Id, c => new SocialProfile(c.Name, c.Statement, c.Template, c.AvatarRing, c.Appearance, c.Faction, c.LastLeftAt));
+
     Character? Find(Guid id);
 
     /// <summary>By name, ignoring case (names are unique that way, over all accounts).</summary>
