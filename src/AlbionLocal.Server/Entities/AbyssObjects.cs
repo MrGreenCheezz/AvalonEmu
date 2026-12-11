@@ -158,3 +158,103 @@ public sealed class AbyssChestExit(long id, ClusterObject spawn, string target, 
         yield return new NewHellDungeonChestExitEvent { d9u = Id, d9v = Position, d9w = Target, d9p = Until, d9q = Tile };
     }
 }
+
+/// <summary>The four client states of a Hell Dungeon treasure shrine.</summary>
+public enum AbyssSoulShrineState
+{
+    Protected = 0,
+    WaitingForSoul = 1,
+    AllSlotsOccupied = 2,
+    Depleted = 3,
+}
+
+/// <summary>
+/// A Hell Dungeon treasure shrine (625/626): a helldungeonsoulshrine tile with one slot and one reward position per
+/// rewardspawnpositions entry. Souls fill its slots; the last one completes it and its reward chests are created.
+/// </summary>
+public sealed class AbyssSoulShrine : WorldObject
+{
+    private readonly string[] _positions;
+    private readonly string[] _rotations;
+
+    public AbyssSoulShrine(long id, MistsSpot spawn) : base(id, spawn)
+    {
+        Spot = spawn;
+        _positions = (spawn.Attr("rewardspawnpositions") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _rotations = (spawn.Attr("rewardspawnrotations") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Active = new bool[Math.Max(1, _positions.Length)];
+        Souls = Enumerable.Repeat(Guid.Empty, Active.Length).ToArray();
+        OfferedAt = new long[Active.Length];
+    }
+
+    public MistsSpot Spot { get; }
+
+    public AbyssSoulShrineState State { get; set; } = AbyssSoulShrineState.Protected;
+    public string ShrineType => Spot.Attr("type") is { Length: > 0 } type ? type : "HELL_DUNGEON_SHRINE";
+
+    public int MaxSlots => Math.Max(1, RewardPositions.Count);
+    public bool[] Active { get; }
+    public Guid[] Souls { get; }
+    public long[] OfferedAt { get; }
+    public int Used => Active.Count(x => x);
+
+    public IReadOnlyList<Vector2> RewardPositions => RewardAt;
+    public IReadOnlyList<float> RewardDirections => RewardRotation;
+
+    private Vector2[] RewardAt
+    {
+        get
+        {
+            var frame = new Placement(Position.X, Spot.Height, Position.Y, Direction);
+            return [.. _positions.Select(p =>
+            {
+                var (vx, vy, vz) = TileMath.V3(p);
+                var (x, _, z) = frame.Apply(vx, vy, vz);
+                return new Vector2((float)x, (float)z);
+            })];
+        }
+    }
+
+    private float[] RewardRotation
+    {
+        get
+        {
+            var result = new float[_positions.Length];
+            for (var i = 0; i < result.Length; i++)
+                result[i] = float.TryParse(_rotations.ElementAtOrDefault(i), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var turn) ? (float)TileMath.Mod360(Direction + turn) : Direction;
+            return result;
+        }
+    }
+
+    public int Offer(Guid soul, long now)
+    {
+        var slot = Array.IndexOf(Active, false);
+        if (slot < 0) return -1;
+        Active[slot] = true;
+        Souls[slot] = soul;
+        OfferedAt[slot] = now;
+        State = Used >= MaxSlots ? AbyssSoulShrineState.AllSlotsOccupied : AbyssSoulShrineState.WaitingForSoul;
+        return slot;
+    }
+
+    public void Depleted() => State = AbyssSoulShrineState.Depleted;
+
+    public override string Kind => "abyss soul shrine";
+    public override string TypeName => $"{ShrineType} ({Used}/{MaxSlots}, {State})";
+    public override bool LeaveOnRange => false;
+
+    public override IEnumerable<AlbionEvent> BuildCreate(Player viewer)
+    {
+        yield return new NewHellDungeonSoulShrineObjectEvent
+        {
+            d72 = Id, d73 = 0, d74 = Position, d75 = Direction, d7w = ShrineType, d7x = (int)State,
+            d7y = MaxSlots, d7z = Active, d70 = Souls, d71 = OfferedAt,
+        };
+    }
+
+    public HellDungeonSoulShrineStateUpdateEvent BuildUpdate() => new()
+    {
+        ddn = Id, d7o = (int)State, d7p = MaxSlots, d7q = Active, d7r = Souls, d7s = OfferedAt,
+    };
+}
