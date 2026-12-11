@@ -23,6 +23,7 @@ public static class EffectsBatch3Test
     [
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
         ("equipment carrier auras: ARCANE_METEOR_EFFECT follows an enemy carrier while preserving the original caster", MeteorCarrierAura),
+        ("equipment carrier auras: DYNAMIC_CURSE_PLATE follows an enemy carrier while preserving the original caster", DynamicCursePlateCarrier),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -231,6 +232,22 @@ public static class EffectsBatch3Test
         arena.Run(0.1);
         Check(victim.Effects.Find(aura.Id, me.Id) is null,
               "ARCANE_METEOR_AURA's removeonleave takes the aura off a target that leaves its carrier radius");
+    }
+
+    private static void DynamicCursePlateCarrier()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("CurseCaster", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var carrier = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(-5, 0));
+        var victim = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(-8, 0));
+        var curse = T("DYNAMIC_CURSE_PLATE");
+        var slow = T("DYNAMIC_CURSE_PLATE_SLOW");
+        lock (world.Sync) SpellCasts.Execute(Ctx(me, map, curse, carrier, world), curse);
+        arena.Run(0.1);
+        Check(carrier.Effects.Find(curse.Id, me.Id) is not null && victim.Effects.Find(slow.Id, me.Id) is not null,
+              "DYNAMIC_CURSE_PLATE's all-target aura follows its enemy carrier and reaches the nearby hostile unit");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
