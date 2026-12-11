@@ -26,6 +26,7 @@ public static class CombatTest
     [
         ("combat: formulas (resistance, IP and AP scaling, heal exponent, rounding, energy, fame) and their data (spells.xml, gamedata, danger type)", Formulas),
         ("combat: silver appearance follows premium eligibility without changing pickup ownership", SilverAppearance),
+        ("combat: target circles use attackcollisionradius, not physical collisionradius", AttackTargetCircle),
         ("combat: T4 axe at IP 945 on a ghoul: auto 39, AXESMASH 201 after 0.4 s, observer events, refusals, instant spell, kill batch, loot bag, corpse, respawn", AxeFight),
         ("combat: fire staff at IP 1050: FIRESTAFFBOLT2 after 0.8 s with energy 8, projectile hit, 4 ticks over time, CastCancel, combat timeout", FireStaff),
         ("loot: shift+click from a bag into stacks, a full inventory and a freed slot (InventoryMoveGivenItems counts)", LootIntoStacks),
@@ -34,6 +35,34 @@ public static class CombatTest
     ];
 
     private static ClusterStore Store => Client.Clusters!;
+
+    private static void AttackTargetCircle()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = arena.Join("CircleTester", new InventoryItem("T8_MAIN_NATURESTAFF_AVALON"));
+        var weapon = Combat.WeaponOf(me);
+        var bossType = Store.Mobs.Find("T6_MOB_DA_KEEPER_FIRE_DRAKE_BOSS")!;
+        Check(bossType.AttackCollisionRadius > bossType.CollisionRadius
+              && bossType.TargetRadius == bossType.AttackCollisionRadius,
+            $"fire drake target circle {bossType.AttackCollisionRadius:0.##} m is separate from physical collision {bossType.CollisionRadius:0.##} m");
+
+        var boss = arena.Spawn(bossType.Name, new Vector2((float)(weapon.Range + bossType.TargetRadius - 0.25), 0));
+        var responses = peer.Responses.Count;
+        var mark = peer.Events.Count;
+        Send(session, new AttackStartRequest { wf = world.GameNow, co = boss.Id, cp = 0 });
+        arena.Run(3);
+        Check(peer.Responses.Count == responses
+              && Since(peer, mark).Any(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == boss.Id),
+            $"an attack whose range arc touches the boss attack circle is accepted and produces damage "
+            + $"(responses {responses}->{peer.Responses.Count}; events {Show(Since(peer, mark))})");
+
+        var far = arena.Spawn(bossType.Name, new Vector2((float)(weapon.Range + bossType.TargetRadius + 1.6), 0));
+        responses = peer.Responses.Count;
+        Send(session, new AttackStartRequest { wf = world.GameNow, co = far.Id, cp = 0 });
+        Check(peer.Responses.Count == responses + 1 && peer.Responses[^1].ReturnCode == WorldSession.AttackOutOfRange,
+            "an attack beyond the boss attack circle still returns 922");
+    }
 
     private static void SilverAppearance()
     {
