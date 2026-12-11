@@ -323,22 +323,19 @@ public static class SpellAreas
     // ---- aura (SPEC §3.5) ----
 
     /// <summary>
-    /// An aura sub-effect of <paramref name="entry"/> on <paramref name="unit"/> (its caster's own: FLAMEDASH, HAMMER_SHOVE,
-    /// LANCE_CHARGE): while it is in force, every world tick each unit within auraradius (+ its collision radius) of the owner's
+    /// An aura sub-effect of <paramref name="entry"/> on <paramref name="unit"/> (the caster itself, or a hostile/other carrier such as
+    /// ARCANE_METEOR_EFFECT): while it is in force, every world tick each unit within auraradius (+ its collision radius) of the carrier's
     /// current position (on its dash path) that matches the class of the aura's spell (stageJ pvp-spells SPEC §2.6: its spell-level target;
     /// enemy, all and none the attackable mobs, friendall the owner and its Friends, as MOUNTSPELL_CHARIOT_DEFENSESTATION) and has just come in gets
-    /// the aura's spell, with the entry's Ap (at most once per target with applyeffectonlyoncepertarget, at most maxauratargets). A
+    /// the aura's spell, with the original caster's AP and target relations (at most once per target with applyeffectonlyoncepertarget, at most maxauratargets). A
     /// re-application starts it anew.
     /// </summary>
     public static void Aura(SpellCasts.SpellContext c, ActiveSpell entry, SubEffect sub, IUnit unit)
     {
         var node = sub.Node;
-        if (unit is not Player owner || entry.Caster != owner.Id || owner.Map is not { } map)
-        {
-            Combat.LogOnce("aura:" + entry.Spell.Name, $"the aura of {entry.Spell.Name} on another unit than its caster is not supported yet");
-            return;
-        }
-        var world = owner.World;
+        if (unit.Map is not { } map || unit is Player { Combat.Down: not null } || unit is Mob { Dead: true }) return;
+        if (map.FindPlayer(entry.Caster) is not { } caster || caster.Map != map) return;
+        var world = caster.World;
         if (world.Spells?.Template((string?)node.Attribute("spell")) is not { } spell)
         {
             Combat.LogOnce("spell:" + (string?)node.Attribute("spell"), $"aura spell {(string?)node.Attribute("spell")} of {entry.Spell.Name} is not in spells.xml");
@@ -347,6 +344,7 @@ public static class SpellAreas
         var generation = ++sub.Generation;
         var radius = SpellTemplate.Float(node, "auraradius");
         var once = SpellTemplate.Bool(node, "applyeffectonlyoncepertarget");
+        var removeOnLeave = SpellTemplate.Bool(node, "removeonleave");
         var max = (int)SpellTemplate.Float(node, "maxauratargets");
         var applied = new HashSet<long>();
         var last = new HashSet<long>();
@@ -358,22 +356,30 @@ public static class SpellAreas
         void Tick()
         {
             var now = world.GameNow;
-            if (owner.Map != map || owner.Combat.Down is not null || sub.Generation != generation || !owner.Effects.Contains(entry) || !entry.On(sub, now)) return;
-            var here = SpellMovement.PositionOf(owner, now);
+            if (unit.Map != map || unit is Player { Combat.Down: not null } || unit is Mob { Dead: true }
+                || sub.Generation != generation || !unit.Effects.Contains(entry) || !entry.On(sub, now)) return;
+            var here = SpellMovement.PositionOf(unit, now);
             var inside = new HashSet<long>();
             IEnumerable<(IUnit Unit, Vector2 At, float Radius)> near = [
                 .. map.Objects.Values.OfType<Mob>().Select(m => ((IUnit)m, m.Position, m.Template.CollisionRadius)),
                 .. map.Characters.Select(q => ((IUnit)q, SpellMovement.PositionOf(q, now), world.CollisionRadius))];
             foreach (var (u, at, size) in near.ToList())
             {
-                if (Vector2.Distance(here, at) > radius + size || !SpellTargets.Effect(cls, SpellTargets.Of(owner, u, now))) continue;
+                if (Vector2.Distance(here, at) > radius + size || !SpellTargets.Effect(cls, SpellTargets.Of(caster, u, now))) continue;
                 inside.Add(u.Id);
                 if (last.Contains(u.Id) || (once && applied.Contains(u.Id)) || (max > 0 && applied.Count >= max)) continue;
                 applied.Add(u.Id);
-                var target = u == owner ? null : u;
-                SpellCasts.Execute(new SpellCasts.SpellContext(owner, map, entry.Spell, 0, entry.Ap, target, at, now)
+                var target = u == caster ? null : u;
+                SpellCasts.Execute(new SpellCasts.SpellContext(caster, map, entry.Spell, 0, entry.Ap, target, at, now)
                     { CcAbilityPower = entry.CcAp, Source = here, Depth = c.Depth + 1 }, spell);
             }
+            if (removeOnLeave)
+                foreach (var id in last.Except(inside))
+                {
+                    var left = map.Objects.GetValueOrDefault(id) as IUnit ?? map.Characters.FirstOrDefault(q => q.Id == id);
+                    if (left is not null && SpellEffects.Remove(world, left, s => s.Spell == spell && s.Caster == caster.Id))
+                        SpellEffects.Send(world, left);
+                }
             last = inside;
             map.Timers.At(world.Clock.Now + world.Config.TickTime, Tick);
         }
