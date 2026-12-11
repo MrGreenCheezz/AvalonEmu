@@ -29,6 +29,7 @@ public static class IslandTest
         ("islands: animals: a grown T3 horse and ox baby (480 nutrition) show 0 s left through the client's keys 1/2 on enter, op 74 gives them (public issue #24)", GrownBaby),
         ("islands phase 5: plots 1 (level 0) / 16 (level 5); a player builds a T1_PASTURE (op 68) for 100 silver + 30 wood/rock/planks/blocks, the plot then refused, gives it up (op 64)", Construction),
         ("islands phase 5: a placed animal is picked up again (op 71: the baby back, the object gone); a seed cannot be", Pickup),
+        ("islands: house upgrade persists consumed materials", HouseUpgradePersistence),
         ("islands: labourers: a T2 house (op 68), a bed and a table in it (op 69), a wood labourer from its contract, a full T2 wood journal after settling in (op 257), its loot after 22 h (op 258)", Labourers),
         ("islands: guild island (issue #20): op 220 refused without ISLAND_MANAGEMENT / with too little in the guild account, bought for 5,000,000 from the account, stored, listed, visited by a member, upgraded (op 222)", GuildIsland),
     ];
@@ -47,6 +48,46 @@ public static class IslandTest
     }
 
     private static readonly Guid CityBank = new("0e860295-bb5c-4be1-89d0-9b1bbcba0b99");
+
+    private static void HouseUpgradePersistence()
+    {
+        var (world, island, s, _, call, _) = OnIsland(
+            ("T1_WOOD", 999), ("T1_ROCK", 999),
+            ("T2_STONEBLOCK", 180), ("T3_STONEBLOCK", 999));
+        var me = s.Player!;
+        var house = Store.Buildings.Find("T2_PLAYERHOUSE")!;
+        var cell = me.Map!.Template!.BuildCells.OrderBy(c => c.X).ThenBy(c => c.Y).First();
+
+        var built = call(new ConstructionSiteCreateRequest
+        {
+            g3 = house.Id, g4 = [cell.X + 5, cell.Y + 5], g5 = 0
+        }, 3);
+        Check(built.ReturnCode == 0, "house constructed");
+
+        var building = me.Map.Objects.Values.OfType<PlayerBuilding>().Single();
+        var (checkedHouse, next, _, cost, why) = world.Islands.CheckHouseUpgrade(me, building.Id);
+        Check(checkedHouse is not null && next is not null && cost.Count > 0,
+              $"house can be upgraded: {why}");
+
+        var expected = cost.ToDictionary(c => c.Item.Name,
+            c => me.Inventory.Bag.Items.Where(i => i.Template == c.Item).Sum(i => i.Count) - c.Count);
+
+        var upgraded = call(new BuildingChangeRenovationStateRequest
+        {
+            cy = building.Id, cz = 2
+        }, 4);
+
+        world.Saves.Flush();
+        var saved = world.Characters.Find(me.Character.Id);
+
+        Check(upgraded.ReturnCode == 0
+              && world.Islands.BuildingsOf(island.Id).Single().Name == next!.Name
+              && saved is not null
+              && expected.All(c => saved.Inventory.Where(i => i is not null && i.Name == c.Key).Sum(i => i!.Count) == c.Value),
+              "house upgrade: the upgraded house and consumed materials are persisted");
+
+        world.Dispose();
+    }
 
     private static void Data()
     {
@@ -521,6 +562,12 @@ public static class IslandTest
         var cell = me.Map!.Template!.BuildCells.OrderBy(c => c.X).ThenBy(c => c.Y).First();
         var at = cell + new Vector2(5.4f, 4.6f);
         var built = call(new ConstructionSiteCreateRequest { g3 = pasture.Id, g4 = [at.X, at.Y], g5 = 0 }, 3);
+
+        world.Saves.Flush();
+        var savedInventory = world.Characters.Find(me.Character.Id);
+        Check(savedInventory is not null && savedInventory.Inventory.All(
+                  item => item is not { Name: "T1_WOOD" or "T1_ROCK" or "T3_PLANKS" or "T3_STONEBLOCK" }),
+              "island construction: consumed resources are absent from the saved inventory");
         var building = me.Map.Objects.Values.OfType<PlayerBuilding>().SingleOrDefault();
         var again = call(new ConstructionSiteCreateRequest { g3 = pasture.Id, g4 = [at.X, at.Y], g5 = 0 }, 4);
         var off = call(new ConstructionSiteCreateRequest { g3 = pasture.Id, g4 = [20, 20], g5 = 0 }, 5);
@@ -557,6 +604,12 @@ public static class IslandTest
         call(new PlaceableObjectPlaceRequest { x7 = Stack(table.Name), x8 = world.Islands.ItemBuildingId(table), x9 = centre + new Vector2(-4, 4) }, 5);
         var type = world.Islands.LabourerTypes["T2_LABOURER_WOOD"];
         var hired = call(new PlaceableObjectPlaceRequest { x7 = Stack("T2_LABOURER_CONTRACT_WOOD"), x8 = type.Id, x9 = centre + new Vector2(0, -4) }, 6);
+
+        world.Saves.Flush();
+        var savedHire = world.Characters.Find(me.Character.Id);
+        Check(savedHire is not null && savedHire.Inventory.All(
+                  item => item is not { Name: "T2_LABOURER_CONTRACT_WOOD" }),
+              "labourer hiring: the consumed contract is absent from the saved inventory");
         var labourer = me.Map.Objects.Values.OfType<LabourerObject>().SingleOrDefault();
         var target = labourer is null ? -1 : world.Islands.HappinessTarget(labourer.Labourer);
         Check(built.ReturnCode == 0 && hired.ReturnCode == 0 && labourer is not null && me.Map.Objects.Values.OfType<FurnitureObject>().Count() == 2 && target == 200
@@ -567,6 +620,12 @@ public static class IslandTest
         var early = call(new LaborerStartJobRequest { tb = labourer.Id, tc = Stack("T2_JOURNAL_WOOD_FULL") }, 7);
         tick(TimeSpan.FromSeconds(1800));
         var started = call(new LaborerStartJobRequest { tb = labourer.Id, tc = Stack("T2_JOURNAL_WOOD_FULL") }, 8);
+
+        world.Saves.Flush();
+        var savedJob = world.Characters.Find(me.Character.Id);
+        Check(savedJob is not null && savedJob.Inventory.All(
+                  item => item is not { Name: "T2_JOURNAL_WOOD_FULL" }),
+              "labourer job: the consumed journal is absent from the saved inventory");
         tick(TimeSpan.FromSeconds(79199));
         var soon = call(new LaborerTakeJobLootRequest { td = labourer.Id }, 9);
         tick(TimeSpan.FromSeconds(1));

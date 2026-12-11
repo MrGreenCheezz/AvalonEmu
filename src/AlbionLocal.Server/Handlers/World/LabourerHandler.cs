@@ -33,6 +33,7 @@ public sealed partial class WorldSession
                 Systems.Mounts.BeforeAction(p, "hires");
                 if (contract is not null) TakeItems(p, contract.Template, 1);
                 else Systems.Wallet.TrySpend(p, silver, $"hiring {type.Name}");
+                p.SaveItems();
                 world.Saves.SaveNow(p.Character); // the labourer's row went at once: so do the silver or the contract
                 return new PlaceableObjectPlaceResponse { bgv = req.x6, bgw = hired.Id };
             }
@@ -105,6 +106,7 @@ public sealed partial class WorldSession
         if (refused.Length > 0) return LabourerRefused(p, "job start", refused);
         TakeItems(p, journal.Template, 1);
         world.Islands.StartJob(o, journal.Template, yield);
+        p.SaveItems();
         world.Saves.SaveNow(p.Character);
         return new GenericResponse();
     }
@@ -212,6 +214,7 @@ public sealed partial class WorldSession
         Systems.Wallet.TrySpend(p, silver, $"upgrading to {next.Name}");
         foreach (var (item, count) in cost) TakeItems(p, item, count);
         world.Islands.UpgradeHouse(house, next);
+        p.SaveItems();
         world.Saves.SaveNow(p.Character);
         return new GenericResponse();
     }

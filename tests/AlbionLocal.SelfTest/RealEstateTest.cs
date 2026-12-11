@@ -119,6 +119,12 @@ public static class RealEstateTest
         // A station on the won plot (the build menu's op 68), with B as its owner.
         var smelter = store.Buildings.Find("T2_SMELTER")!;
         var built = Call(sb, pb, new ConstructionSiteCreateRequest { g3 = smelter.Id, g4 = [plot.Position.X + 3, plot.Position.Y - 2], g5 = 0 });
+
+        world.Saves.Flush();
+        var savedInventory = characters.Find(b.Id);
+        Check(savedInventory is not null && savedInventory.Inventory.All(
+                  item => item is not { Name: "T1_WOOD" or "T1_ROCK" or "T2_STONEBLOCK" }),
+              "city construction: consumed resources are absent from the saved inventory");
         var station = map.Objects.Values.OfType<Building>().SingleOrDefault(o => o.PlotBuilding?.Plot == plot.Guid);
         var refused = Call(sa, pa, new ConstructionSiteCreateRequest { g3 = smelter.Id, g4 = [plot.Position.X, plot.Position.Y], g5 = 0 });
         Check(built.ReturnCode == 0 && station is { Template.Name: "T2_SMELTER" } && station.Position == plot.Position && station.NewBuilding().cto == b.Id
