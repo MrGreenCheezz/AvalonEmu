@@ -192,12 +192,20 @@ public sealed partial class Parties(World world)
         new() { dj9 = party.Id, dka = m.Id, dkb = m.Name, dkc = m.Frame, dkh = true, dki = (short)m.Role };
 
     /// <summary>
-    /// PartyInvitation (228, awc) from <paramref name="inviter"/>: 0 its Guid, 1 name, 5 frame; 2-4 and 7-11 0, 6 no guild. Keys 12-16
+    /// PartyInvitation (228, awc) from <paramref name="inviter"/>: 0 Guid, 1 name, 2 avatar, 3 ring, 4 faction, 5 body, 6 guild,
+    /// 7 average item power. Keys 12-16
     /// (the inviter's party for the flyout) only for a party of two or more; left out for a solo inviter.
     /// </summary>
     private static PartyInvitationEvent Invitation(Player inviter, Party? party)
     {
-        var e = new PartyInvitationEvent { dhl = inviter.Character.Id, dhm = inviter.Character.Name, dhq = (byte)inviter.Character.Template };
+        var c = inviter.Character;
+        var e = new PartyInvitationEvent
+        {
+            dhl = c.Id, dhm = c.Name,
+            dhn = (short)c.Template, dho = (short)c.AvatarRing, dhp = c.Faction, dhq = c.Appearance,
+            dhr = inviter.World.Guilds.Of(c.Id)?.Name ?? "",
+            dhs = (int)Math.Round(Expeditions.AverageItemPower(inviter)),
+        };
         if (party is { Members.Count: >= 2 } p)
         {
             var n = p.Members.Count;

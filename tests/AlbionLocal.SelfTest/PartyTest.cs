@@ -44,7 +44,7 @@ public static class PartyTest
         public Town(int maxSize = 20)
         {
             Characters = Repository(Dir);
-            World = new World(new ServerConfig { JoinByCharacterId = true, PartyMaxSize = maxSize }, Characters, Items()) { Sync = new object(), Clock = Clock };
+            World = new World(new ServerConfig { JoinByCharacterId = true, PartyMaxSize = maxSize, GuildCreateCost = 0 }, Characters, Items()) { Sync = new object(), Clock = Clock };
         }
 
         /// <summary>A character in <paramref name="cluster"/> at <paramref name="x"/>, joined.</summary>
@@ -118,13 +118,19 @@ public static class PartyTest
         using var town = new Town(maxSize: 3);
         var (a, b, c, d) = (town.Join("Anna", 5), town.Join("Boris", 10), town.Join("Carl", 300), town.Join("Dora", 310));
         var parties = town.World.Parties;
+        (a.Player.Character.Template, a.Player.Character.AvatarRing, a.Player.Character.Appearance) = (4, 2, 1);
+        Check(town.World.Guilds.Create(a.Player, "Hunters", GuildLogo.Default, "", out _) == 0, "Anna founds Hunters");
 
-        // 1. A invites B by Guid: exactly {253, 255, 0 "Boris"} rc 0; B gets 228 {0 A, 1 "Anna"} without key 12; C nothing.
+        // 1. A invites B by Guid: exactly {253, 255, 0 "Boris"} rc 0; B gets the inviter's full identity without key 12; C nothing.
         var (bm, cm) = (b.Peer.Events.Count, c.Peer.Events.Count);
         var r = Call(a, new PartyInvitePlayerRequest { xp = b.Id });
         Check(r.ReturnCode == 0 && r.Parameters.Keys.Order().SequenceEqual(new byte[] { 0, 253, 255 }) && r.Parameters[0] is "Boris" && r.Parameters[255] is 7,
               $"A: {{253, 255, rc 0, 0 \"Boris\"}} (got {string.Join(",", r.Parameters.Keys)})");
-        Check(Of(b, EventCodes.PartyInvitation, bm) is [var inv] && G(inv[0]) == a.Id && inv[1] is "Anna" && !inv.ContainsKey(12), "B: PartyInvitation {0 A, 1 Anna}, no key 12 (solo inviter)");
+        Check(Of(b, EventCodes.PartyInvitation, bm) is [var inv] && G(inv[0]) == a.Id && inv[1] is "Anna"
+              && Convert.ToInt16(inv[2]) == 4 && Convert.ToInt16(inv[3]) == 2
+              && Convert.ToByte(inv.GetValueOrDefault((byte)4)) == a.Player.Character.Faction && Convert.ToByte(inv[5]) == 1
+              && inv[6] is "Hunters" && Convert.ToInt32(inv.GetValueOrDefault((byte)7)) >= 0 && !inv.ContainsKey(12),
+              "B: PartyInvitation carries A's avatar, ring, faction, body, guild and item power, with no key 12 for a solo inviter");
         Check(c.Peer.Events.Count == cm, "C: nothing");
 
         // 2. Errors.

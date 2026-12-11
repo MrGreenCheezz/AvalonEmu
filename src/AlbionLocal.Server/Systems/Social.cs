@@ -175,7 +175,7 @@ public sealed class Social
         var n = rows.Count;
         return new FriendRequestInfosEvent
         {
-            ccg = incoming, cch = [.. rows.Select(x => x.id)], cci = [.. rows.Select(x => x.p!.Name)], ccj = [.. rows.Select(x => x.p!.Statement)],
+            ccg = incoming, cch = [.. rows.Select(x => x.id)], cci = [.. rows.Select(x => x.p!.Name)], ccj = [.. rows.Select(x => GuildName(x.id))],
             cck = [.. rows.Select(x => (short)x.p!.Avatar)], ccl = [.. rows.Select(x => (short)x.p!.AvatarRing)],
             ccm = [.. rows.Select(x => x.p!.Faction)], ccn = [.. rows.Select(x => x.p!.Appearance)],
         };
@@ -204,10 +204,10 @@ public sealed class Social
         };
     }
 
-    /// <summary>FriendRequest (293, ape) of <paramref name="from"/>: 0 Guid, 1 name, 2 "", 3/4 avatar and ring, 5 faction, 6 body type.</summary>
+    /// <summary>FriendRequest (293, ape) of <paramref name="from"/>: 0 Guid, 1 name, 2 guild, 3/4 avatar and ring, 5 faction, 6 body type.</summary>
     private FriendRequestEvent RequestEvent(Guid from, SocialProfile p) => new()
     {
-        cb9 = from, cca = p.Name, ccb = p.Statement, ccc = (short)p.Avatar, ccd = (short)p.AvatarRing, cce = p.Faction, ccf = p.Appearance,
+        cb9 = from, cca = p.Name, ccb = GuildName(from), ccc = (short)p.Avatar, ccd = (short)p.AvatarRing, cce = p.Faction, ccf = p.Appearance,
     };
 
     // ---- the game's hooks ----
