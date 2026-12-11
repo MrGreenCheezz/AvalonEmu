@@ -596,7 +596,12 @@ public static class Mounts
         }
         if (p.Map is null || p.Mount.Speed is not { } buff || ItemOf(p) is not { } item) return;
         var now = p.World.GameNow;
-        var moving = p.Movement is { } m && m.Speed >= buff.MinMoveSpeed && m.PositionAt(DateTime.UtcNow) != m.Target;
+        // A short Move sample can reach its target between client packets. Keep treating a fresh sample
+        // that spans a distance as moving, otherwise every step restarts movetimetocast.
+        var moving = p.Movement is { } m
+            && m.Speed >= buff.MinMoveSpeed
+            && Vector2.DistanceSquared(m.From, m.Target) > 0.0025f
+            && DateTime.UtcNow - m.At <= TimeSpan.FromSeconds(1);
         var mount = p.Mount;
         if (moving)
         {

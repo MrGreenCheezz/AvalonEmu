@@ -35,6 +35,7 @@ public static class MountsTest
         ("mounts: the speed emblems' zone spells: on Caerleon's SPELLZONE_CITY_SPEEDBUFF emblem a player gets its effect each second, 10 m away not", SpeedEmblems),
         ("mounts: a selected skin is sent as ChangeMountSkin after the first Mounted, on a mounted rejoin, and to a new observer", MountSkinRestored),
         ("mounts: a dismounted mount object sends the mount and mount-skin item indices in NewMountObject", MountSkinAfterDismount),
+        ("mounts: continuous short Move samples accumulate gallop timing instead of resetting when each sample reaches its target", GallopShortMoveSamples),
         ("mounts: damage removes ordinary gallop and resets its timer, while the fire drake keeps its damage-proof gallop", GallopDamageRules),
         ("town portal: mounted Journey Back uses fixed slot 23, publishes availability and honors the server block", JourneyBack),
     ];
@@ -398,6 +399,46 @@ public static class MountsTest
             Check(me.IsMounted && me.Effects.Find(speed.Spell.Id, me.Id) is not null,
                   "damage neither removes nor resets the fire drake's gallop");
         }
+    }
+
+    private static void GallopShortMoveSamples()
+    {
+        using var arena = new Arena();
+        var (session, peer, me) = Join(arena, "ShortSampleGallop");
+        Ride(session, me);
+        arena.Run(3.1);
+        var speed = me.Mount.Speed?.Spell ?? throw new InvalidOperationException("the ox has no speed spell");
+        var mark = peer.Events.Count;
+
+        // A real client sends many short Move samples. Wait past each sample's arrival so
+        // PositionAt has reached its target before the next world tick.
+        var from = arena.Stand;
+        for (var i = 0; i < 20; i++)
+        {
+            var to = from + new Vector2(1, 0);
+            Send(session, new MoveRequest
+            {
+                wf = GameTime.Now,
+                v6 = [from.X, from.Y],
+                v8 = [to.X, to.Y],
+                v7 = 0,
+                v9 = 6,
+            });
+            Thread.Sleep(TimeSpan.FromMilliseconds(220));
+            arena.Run(0.25);
+            from = to;
+        }
+        Check(me.IsMounted && me.Effects.Find(speed.Id, me.Id) is not null
+              && Of(peer, mark).Any(e => e.Code == EventCodes.CastHit && L(e.P, 0) == me.Id && L(e.P, 1) == me.Id && L(e.P, 2) == speed.Id),
+              $"short Move samples for the move time grant {speed.Name}: CastHit and the speed buff");
+
+        mark = peer.Events.Count;
+        Stop(session, from);
+        arena.Run(2.2);
+        Check(me.IsMounted && me.Effects.Find(speed.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.ActiveSpellEffectsUpdate
+                  && e.P.GetValueOrDefault((byte)1) is short[] ids && !ids.Contains(speed.Id)),
+              "standing for its stand time removes the gallop buff");
     }
 
     private static void CancelsAndRefusals()
