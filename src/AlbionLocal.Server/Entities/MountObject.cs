@@ -59,9 +59,11 @@ public sealed record PendingMount(long Start, long End, bool Remount, Item Item)
 
 /// <summary>
 /// The mounted buff's castspellaftermoving (stageD mounts SPEC §4.7), read once when the player mounts: the speed buff, minmovespeed
-/// (m/s) and movetimetocast, cooldownafterdamage and standtimetoendspell as ticks.
+/// (m/s) and movetimetocast, cooldownafterdamage and standtimetoendspell as ticks, and whether damage resets the move timer or removes
+/// the gallop effect.
 /// </summary>
-public sealed record MountSpeedBuff(SpellTemplate Spell, float MinMoveSpeed, long MoveTime, long DamageCooldown, long StandTime);
+public sealed record MountSpeedBuff(SpellTemplate Spell, float MinMoveSpeed, long MoveTime, long DamageCooldown, long StandTime,
+    bool DamageResetsMoveTime, bool DamageBreaks);
 
 /// <summary>
 /// A player's mount (stageD mounts SPEC §3; <see cref="Systems.Mounts"/> holds the rules): the state, the mount under way, the
