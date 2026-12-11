@@ -24,6 +24,7 @@ public static class EffectsBatch3Test
         ("effects batch 3: ARCANE_CHAIN_MISSILE's chain marks 3 mobs 0.25 s apart (unique, 7 m); removespelleffectareasoftarget / affectingtarget take a FIREWALL off", ChainsAndAreas),
         ("equipment carrier auras: ARCANE_METEOR_EFFECT follows an enemy carrier while preserving the original caster", MeteorCarrierAura),
         ("equipment carrier auras: DYNAMIC_CURSE_PLATE follows an enemy carrier while preserving the original caster", DynamicCursePlateCarrier),
+        ("equipment lifesteal cap: DUALAXE_CRAWLER_LIFESTEAL is limited to 25% maximum health per one-second update interval", LifestealCap),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -248,6 +249,34 @@ public static class EffectsBatch3Test
         arena.Run(0.1);
         Check(carrier.Effects.Find(curse.Id, me.Id) is not null && victim.Effects.Find(slow.Id, me.Id) is not null,
               "DYNAMIC_CURSE_PLATE's all-target aura follows its enemy carrier and reaches the nearby hostile unit");
+    }
+
+    private static void LifestealCap()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Crawler", new InventoryItem("T4_2H_DUALAXE_KEEPER"));
+        var passive = Client.Spells!.Template("DUALAXE_CRAWLER_LIFESTEAL")!;
+        var node = passive.Effects.Single();
+        Check(Math.Abs(SpellTemplate.Float(node, "updateinterval") - 1) < 0.001
+              && Math.Abs(SpellTemplate.Float(node, "maxhealpercentageperinterval") - 0.25) < 0.001,
+              "DUALAXE_CRAWLER_LIFESTEAL declares a one-second 25% maximum-health window");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, passive, 1, 100, null,
+                SpellMovement.PositionOf(me, world.GameNow), world.GameNow), passive);
+        lock (world.Sync) me.Health.Set(me.Health.Max * 0.1f, world.GameNow);
+        var before = me.Health.At(world.GameNow);
+        for (var i = 0; i < 10; i++)
+            lock (world.Sync) Passives.OnHit(me, me.Health.Max * 10, HitOrigin.MeleeAutoAttack, world.GameNow);
+        var healed = me.Health.At(world.GameNow) - before;
+        var cap = Combat.Rounded(me.Health.Max * 0.25f);
+        Check(Math.Abs(healed - cap) <= 1,
+              $"ten hits in one interval heal {healed:0.#}, capped at {cap:0.#} rather than the full 150% share");
+        arena.Run(1.1);
+        before = me.Health.At(world.GameNow);
+        lock (world.Sync) Passives.OnHit(me, me.Health.Max * 10, HitOrigin.MeleeAutoAttack, world.GameNow);
+        var next = me.Health.At(world.GameNow) - before;
+        Check(next > 0 && Math.Abs(next - cap) <= 1, $"the next interval starts a fresh window and heals {next:0.#}");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
