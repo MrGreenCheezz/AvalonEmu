@@ -17,6 +17,9 @@ public sealed class PlayerCombat
     /// <summary>A mob has hit it in this combat (stage 5d): InCombatStateUpdate {1 true, 2 true} sent.</summary>
     public bool Hit { get; internal set; }
 
+    /// <summary>The server-owned Journey Back block reflected by TownPortalState 2-4.</summary>
+    public Systems.TownPortals.BlockState TownPortalBlock { get; internal set; }
+
     /// <summary><see cref="World.Clock"/> time of the last own hit or swing: combat ends gamedata InCombat activetimeoutseconds (20 s) later.</summary>
     public TimeSpan LastAction { get; internal set; }
 

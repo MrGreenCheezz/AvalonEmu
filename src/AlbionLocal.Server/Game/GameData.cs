@@ -166,6 +166,13 @@ public sealed record WearBonus(
     [property: JsonPropertyName("hi")] int MaxTier,
     [property: JsonPropertyName("b")] double Bonus);
 
+/// <summary>gamedata.xml &lt;TownPortalSettings&gt;: Journey Back's load cap and cost inputs.</summary>
+public sealed record TownPortalSettings(double MaxLoad, double DistanceCostCap, double DistanceModifier, double CostModifier, double BaseCost,
+    double FailedSlotSeconds)
+{
+    public static TownPortalSettings Default { get; } = new(1, 10, 0.5, 0.225, 100, 2);
+}
+
 /// <summary>
 /// One destiny board node. Id = 0-based order of top-level &lt;achievement&gt;/&lt;templateachievement&gt;
 /// in achievements.xml (b74.v 0x180822ad0 numbers them while loading).
@@ -222,6 +229,9 @@ public sealed class GameData
     /// portal window counts them from Join key 63, PortalInfoModule.Update 0x1810f57a0); 7 when the element is missing.
     /// </summary>
     [JsonIgnore] public double PortalBindingResetDays { get; init; } = 7;
+
+    /// <summary>gamedata.xml &lt;TownPortalSettings&gt;: Journey Back's load cap and cost inputs.</summary>
+    [JsonIgnore] public TownPortalSettings TownPortal { get; init; } = TownPortalSettings.Default;
 
     /// <summary>characters.xml's value when it has no collisionradius.</summary>
     public const double DefaultCollisionRadius = 0.75;
@@ -595,6 +605,16 @@ public sealed class GameData
                 "cooldownseconds", "<ClusterChange>", 10),
             PortalBindingResetDays = gd.Num(Attr(gamedata.Descendants("PortalSettings").FirstOrDefault() ?? new XElement("none"), "bindingresetdays"),
                 "bindingresetdays", "<PortalSettings>", 7),
+            TownPortal = gamedata.Descendants("TownPortalSettings").FirstOrDefault() is { } portal
+                ? new TownPortalSettings(
+                    gd.Num(Attr(portal, "maxLoad"), "maxLoad", "<TownPortalSettings>", TownPortalSettings.Default.MaxLoad),
+                    gd.Num(Attr(portal, "distanceCostCap"), "distanceCostCap", "<TownPortalSettings>", TownPortalSettings.Default.DistanceCostCap),
+                    gd.Num(Attr(portal, "distanceModifier"), "distanceModifier", "<TownPortalSettings>", TownPortalSettings.Default.DistanceModifier),
+                    gd.Num(Attr(portal, "costModifier"), "costModifier", "<TownPortalSettings>", TownPortalSettings.Default.CostModifier),
+                    gd.Num(Attr(portal, "baseCost"), "baseCost", "<TownPortalSettings>", TownPortalSettings.Default.BaseCost),
+                    gd.Num(Attr(portal, "slotDisabledTimeAfterTownPortalFailedByServerInSec"),
+                        "slotDisabledTimeAfterTownPortalFailedByServerInSec", "<TownPortalSettings>", TownPortalSettings.Default.FailedSlotSeconds))
+                : TownPortalSettings.Default,
             CollisionRadius = chars.Num(Attr(dv, "collisionradius"), "collisionradius", "<DefaultValues>", DefaultCollisionRadius),
             Looks = CharacterLooks.Read(characters),
             HarvestRange = chars.Num(Attr(dv, "harvestrange"), "harvestrange", "<DefaultValues>", DefaultHarvestRange),

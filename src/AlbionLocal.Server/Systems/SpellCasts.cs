@@ -130,6 +130,7 @@ public static partial class SpellCasts
         "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
         "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
         "awardpremiumdays", "marker", "targetableonlyfrommarker", "movefreely", "leaveisland", "smartclusterqueuejoin",
+        "townportal",
     };
 
     /// <summary>
@@ -1077,6 +1078,9 @@ public static partial class SpellCasts
                     break;
                 case "drag":
                     Drag(plan, c, spell, node, i);
+                    break;
+                case "townportal":
+                    TownPortals.Teleport(c.Caster, spell);
                     break;
                 case "awardstanding" or "triggerpvpchallenge" or "awardpremiumdays": // stageR item spells and Day 6 premium buys
                     foreach (var target in Targets(c, node))

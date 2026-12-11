@@ -38,6 +38,15 @@ public static class LoginWorld
     /// <summary>The table this config sends (<see cref="Features(bool, IReadOnlyDictionary{int, bool}?)"/>).</summary>
     public static bool[] Features(ServerConfig config) => Features(config.PartyFinderEnabled, config.FeatureSwitchOverrides);
 
+    /// <summary>This server's default table, built once (read only, never handed out).</summary>
+    private static readonly bool[] ServerTable = FeatureSwitches.ServerDefaults();
+
+    /// <summary>One switch of the table this config sends (<see cref="Features(ServerConfig)"/>) without building the whole table: for per-event checks.</summary>
+    public static bool Feature(ServerConfig config, int index) =>
+        config.FeatureSwitchOverrides.TryGetValue(index, out var on) ? on
+        : index == FeatureSwitches.PartyFinder ? config.PartyFinderEnabled
+        : ServerTable[index];
+
     /// <summary>
     /// FeatureSwitchInfo (event 503) as the official server sends it after every Join response: key 0 the table, key 4 the VFX
     /// limit overrides (<see cref="FeatureSwitches.OfficialVfxLimits"/>); keys 1-3 and 5 left out (none in the captures).
