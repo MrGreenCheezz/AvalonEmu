@@ -485,6 +485,9 @@ public sealed class GoalLog
     /// </summary>
     public HashSet<string> Lore { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>UTC ticks bought by awardpremiumdays spells; kept in the goals JSON, so no schema step.</summary>
+    public long PremiumUntil { get; set; }
+
     public GoalLog Clone() => new()
     {
         Journal = new(Journal, StringComparer.Ordinal), Done = new(Done, StringComparer.Ordinal), Claimed = new(Claimed, StringComparer.Ordinal),
@@ -498,6 +501,7 @@ public sealed class GoalLog
         Conqueror = Conqueror?.Clone(),
         Gold = Gold?.Clone(),
         Lore = new(Lore ?? [], StringComparer.Ordinal),
+        PremiumUntil = PremiumUntil,
     };
 }
 

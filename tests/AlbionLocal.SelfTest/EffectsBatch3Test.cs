@@ -29,6 +29,7 @@ public static class EffectsBatch3Test
         ("equipment motion: TRIPLE_KICK keeps its aimed point for all three hits and moves the caster with a drag", TripleKick),
         ("equipment motion: BACKHAND_KNOCKBACK runs its collision spell when terrain stops the victim", BackhandCollision),
         ("effects batch 3: ARMORCHAIN pulls the enemy carrying its dummy to enddistance 2 two seconds after the hit", ArmorChainPull),
+        ("day 6 effects: awardpremiumdays persists its end and marker effects gate targetability", PremiumAndMarkers),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -446,6 +447,42 @@ public static class EffectsBatch3Test
         Check(Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)) <= 2.2f
               && Since(peer, mark).Any(e => e.Code == EventCodes.ForcedMovement && L(e.P, 0) == ghoul.Id),
               $"ARMORCHAIN_EFFECT pulls the tagged enemy to 2 m after 2 s ({Vector2.Distance(ghoul.Position, me.PositionAt(DateTime.UtcNow)):0.##} m)");
+    }
+
+    private static void PremiumAndMarkers()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("PremiumSpell", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, viewer) = arena.Join("MarkerOwner", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, target) = arena.Join("MarkedTarget", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var premium = T("T3_PREMIUMITEM_3_NONTRADABLE_SPELL");
+        lock (world.Sync) SpellCasts.Execute(Ctx(caster, map, premium, null, world), premium);
+        var until = caster.Character.Goals?.PremiumUntil ?? 0;
+        Check(until > world.GameNow + TimeSpan.FromDays(2).Ticks
+              && arena.Characters.Save(caster.Character.Clone())
+              && arena.Characters.Find(caster.Character.Id)?.Goals?.PremiumUntil == until,
+              "awardpremiumdays writes a persistent premium end");
+
+        var marker = SpellTemplate.From(T("TEST_REFLECTACTIVE1").Id, "TEST_MARKER", "activespell",
+            new XElement("activespell", new XAttribute("target", "self"),
+                new XElement("marker", new XAttribute("id", "raid-marker"))));
+        var gated = SpellTemplate.From(T("TEST_REFLECTACTIVE2").Id, "TEST_MARKED_TARGET", "activespell",
+            new XElement("activespell", new XAttribute("target", "self"),
+                new XElement("targetableonlyfrommarker", new XAttribute("marker", "raid-marker"))));
+        lock (world.Sync)
+        {
+            foreach (var (owner, spell) in new[] { (viewer, marker), (target, gated) })
+            {
+                var subs = spell.Effects.Select((node, i) => SpellEffects.Make(world, owner, 100, 100, node, i, owner, world.GameNow)).ToArray();
+                SpellEffects.Apply(world, owner, spell, owner.Id, 100, 100, world.GameNow, subs);
+            }
+        }
+        var hiddenFromViewer = SpellEffects.NotTargetable(target, world.GameNow, viewer);
+        var hiddenFromCaster = SpellEffects.NotTargetable(target, world.GameNow, caster);
+        Check(!hiddenFromViewer && hiddenFromCaster,
+              "targetableonlyfrommarker admits the marker owner and hides the target from others");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
