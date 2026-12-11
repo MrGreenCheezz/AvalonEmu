@@ -423,23 +423,43 @@ public static class Pvp
     /// health is kept for the death's attackers (<see cref="Death.Hit"/>).
     /// </summary>
     public static void Damage(Player attacker, Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks,
-        AlbionEvent? hit = null, bool reflectable = true)
+        AlbionEvent? hit = null, bool reflectable = true) =>
+        DamageCore(attacker, target, amount, type, origin, spell, ticks, hit, reflectable, linked: false, credit: attacker);
+
+    /// <summary>
+    /// A SOUL_LINK share of <paramref name="caster"/>'s link on player <paramref name="target"/> (<see cref="SoulLinks"/>, which has
+    /// judged the PvP rules already): no resilience or target mitigation; shields and the ordinary health/knockdown/death path still
+    /// apply, and the share never chains into another link. <paramref name="credit"/> is the player a defeat is credited to (never the
+    /// target); without one the share stops at 1 health.
+    /// </summary>
+    public static void LinkDamage(Player caster, Player? credit, Player target, double amount, EffectType type, short spell, long ticks) =>
+        DamageCore(caster, target, amount, type, HitOrigin.Reflected, spell, ticks, null, reflectable: false, linked: true, credit: credit == target ? null : credit);
+
+    private static void DamageCore(Player attacker, Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks,
+        AlbionEvent? hit, bool reflectable, bool linked, Player? credit)
     {
         if (target.Map is not { } map || attacker.Map != map) return;
         var world = attacker.World;
-        if (Refusal(attacker, target, ticks) is { } why)
+        if (!linked && Refusal(attacker, target, ticks) is { } why)
         {
             Log.Debug("combat", $"'{attacker.Character.Name}' hit on '{target.Character.Name}' dropped: {why}");
             world.Modules.HitAvoided(attacker, target, amount, origin, spell, ticks, why); // Combat.OnHitAvoided
             return;
         }
+        // A link share skips Refusal (SoulLinks judged the relation) but still never lands on a downed, invulnerable or unhittable player.
+        if (linked && (target.Combat.Untouchable || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks))) return;
         var before = target.Health.At(ticks);
         if (before <= 0) return;
         if (world.Modules.BeforeDamage(attacker, target, ref amount, ticks, type, origin, spell, hit)) return; // the modules' Combat.OnBeforeDamage
-        var crime = Engage(attacker, target, ticks, origin); // judged before the hit (a knockdown, a flag change)
-        if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower: Bots:Difficulty // stage I: Bots:Combat:DamageFactor, the bots' difficulty (stageL: an invader's own)
-        amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection) under Pvp:Resilience
-        var damage = Math.Max(0, Combat.Rounded(amount * DefenseFactor(target, ticks)));
+        var crime = false;
+        if (linked) Combat.EnterCombat(target, null, hit: true);
+        else
+        {
+            crime = Engage(attacker, target, ticks, origin); // judged before the hit (a knockdown, a flag change)
+            if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower: Bots:Difficulty // stage I: Bots:Combat:DamageFactor, the bots' difficulty (stageL: an invader's own)
+            amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection) under Pvp:Resilience
+        }
+        var damage = Math.Max(0, Combat.Rounded(linked ? amount : amount * DefenseFactor(target, ticks)));
         if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
             SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
         if (hit is not null) target.SendAround(hit); // a spell's CastHit before its HealthUpdate, as against mobs
@@ -453,6 +473,8 @@ public static class Pvp
         damage = Combat.Rounded(SpellEffects.Absorb(world, target, damage, ticks, attacker, origin, spell));
         var health = target.Health.At(ticks);
         var left = (float)SpellEffects.Clamp(world, target, health, Math.Max(0, health - damage), ticks);
+        // A link share no other player can be credited with never defeats (Death.Kill would credit the victim with its own kill fame).
+        if (credit is null && left <= 0) left = Math.Min(health, 1);
         if (left > Math.Max(0, health - damage)) damage = health - left;
         if (damage > 0) Mounts.Cancel(target, "damage");
         HealthUpdateEvent? update = null;
@@ -462,47 +484,53 @@ public static class Pvp
             if (damage > 0) SpellEffects.Damaged(target, type, ticks);
             update = Combat.HealthUpdate(target.Id, ticks, -damage, left, type, origin, attacker.Id, spell);
             world.Modules.HealthChanged(target, health, left, attacker.Id, spell, origin); // Units.OnHealthChange
-            Death.Hit(attacker, target, damage);
+            if (credit is not null) Death.Hit(credit, target, damage); // a link share counts for the player it is credited to
             DeathRecaps.Hit(target, attacker, spell, origin, -damage, ticks); // stageP: the death recap's player rows
             if (damage > 0) world.Arenas.Damaged(target); // stageP: a hit breaks an arena orb channel
-            if (target.IsBot) world.Bots.Hurt(target, attacker, damage, ticks); // stage I: the bot's retarget measure
+            if (target.IsBot && credit is not null) world.Bots.Hurt(target, credit, damage, ticks); // stage I: the bot's retarget measure
+            // A share is never shared again (linked), so damage cannot bounce between the two ends.
+            if (damage > 0 && !linked) SoulLinks.DamageTaken(world, target, attacker, damage, type, origin, ticks);
         }
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
         SpellEffects.Break(world, target, "damage", ticks);
-        if (left > 0 || update is null)
+        if (left > 0 || update is null || credit is not { } killer)
         {
             if (update is not null) target.SendAround(update);
             // reflectdamageactive, not back and forth, nor a reflectdamage="never" spell hit
-            if (origin != HitOrigin.Reflected && reflectable) SpellEffects.Reflect(target, attacker, raw, ticks);
+            if (!linked && origin != HitOrigin.Reflected && reflectable) SpellEffects.Reflect(target, attacker, raw, ticks);
             SpellEffects.Trigger(target, "ReceiveDamage", attacker, ticks);
             if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", attacker, ticks);
         }
         // Stage N arena (SPEC §4.3): a defeat in an arena match is the arena's alone: no loot, wear or death, a ticket of the team.
-        else if (target.IsBot ? world.Arenas.BotDown(attacker, target, update) : world.Duels.OpponentOf(target) != attacker && world.Arenas.Down(attacker, target, update, ticks)) { }
+        // The defeat is the credited player's: the attacker's own, or for a link share the player who struck its other end.
+        else if (target.IsBot ? world.Arenas.BotDown(killer, target, update) : world.Duels.OpponentOf(target) != killer && world.Arenas.Down(killer, target, update, ticks)) { }
         else if (target.IsBot)
         {
             // Stage I (bots SPEC §1.10): a bot's defeat is the bot manager's alone (its knockdown or death show, the despawn, the slot's respawn).
             target.SendAround(update);
-            world.Bots.Defeated(target, attacker, crime, ticks);
+            world.Bots.Defeated(target, killer, crime, ticks);
         }
         else
         {
-            var duel = world.Duels.OpponentOf(target) == attacker;
+            var duel = world.Duels.OpponentOf(target) == killer;
             if (!duel) target.SendAround(update); // the PvE order: the lethal HealthUpdate, then the knockdown
             // E3 (SPEC §4.1): a lethal cluster's lethal hit kills, no knockdown (not with Pvp:LethalDeath false); a bot's hit knocks down
             // (stage I) unless Bots:Pvp:LethalToPlayers.
-            if (!duel && Lethal(world, map) && (!attacker.IsBot || world.Config.Bots.LethalToPlayers))
-                Death.Kill(target, attacker, attacker.Id, attacker.Character.Name, Death.Cause.AliveToDead, crime, ticks);
+            if (!duel && Lethal(world, map) && (!killer.IsBot || world.Config.Bots.LethalToPlayers))
+                Death.Kill(target, killer, killer.Id, killer.Character.Name, Death.Cause.AliveToDead, crime, ticks);
             else
             {
-                Knockdown.Start(target, attacker.Id, attacker.Character.Name, ticks, duel ? KnockdownKind.Duel : KnockdownKind.Pvp);
+                Knockdown.Start(target, killer.Id, killer.Character.Name, ticks, duel ? KnockdownKind.Duel : KnockdownKind.Pvp);
                 if (duel) target.SendAround(update); // a duel's: last, after DuelEnded and the post's Leave (SPEC §2.5 step 6)
-                else KnockedDown(attacker, target, crime, ticks);
+                else KnockedDown(killer, target, crime, ticks);
             }
         }
         // The attacker's triggers and healonhit, as against mobs (Combat.Damage): after the hit, the knocking-down one too.
-        SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
-        if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
-        Passives.OnHit(attacker, raw, origin, ticks);
+        if (!linked)
+        {
+            SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
+            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
+            Passives.OnHit(attacker, raw, origin, ticks);
+        }
     }
 }

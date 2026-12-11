@@ -478,6 +478,12 @@ public sealed class World : IDisposable
     /// <summary>Now as a GameTimeStamp (<see cref="GameTicks"/>).</summary>
     public long GameNow => GameTicks();
 
+    /// <summary>
+    /// SOUL_LINK's gate (<see cref="Systems.SoulLinks"/>): no link end is in force at or after this GameTimeStamp (0 = none ever was).
+    /// Only ever raised, to the latest end of a link entry applied, restored or connected, so it errs only towards a needless lookup.
+    /// </summary>
+    internal long SoulLinksUntil { get; set; }
+
     /// <summary>The <see cref="Clock"/> time of GameTimeStamp <paramref name="ticks"/>: when a map timer for it is due.</summary>
     public TimeSpan ClockAt(long ticks) => Clock.Now + TimeSpan.FromTicks(ticks - GameNow);
 

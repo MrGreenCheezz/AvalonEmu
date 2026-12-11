@@ -287,6 +287,7 @@ public sealed class VisibilityTracker(Player player)
         }
         viewer.Session.Send(about.BuildCreate(now));
         if (Systems.SpellEffects.ForNewObserver(about, about.World.GameNow) is { } effects) viewer.Session.Send(effects);
+        foreach (var link in Systems.SoulLinks.ForNewObserver(about, about.World.GameNow)) viewer.Session.Send(link);
         if (Systems.Mounts.ForNewObserver(about) is { } mounted) viewer.Session.Send(mounted); // stageD mounts SPEC §4.8
         about.World.Duels.ForNewObserver(about, viewer); // stageE pvp SPEC §2.4: a duelist's post and DuelStarted
         if (Systems.Fishing.ForNewObserver(about) is { } fishing) viewer.Session.Send(fishing); // stageG fishing SPEC §10
