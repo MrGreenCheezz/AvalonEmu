@@ -156,6 +156,17 @@ public static class EffectsBatch3Test
               && allyGain > 0 && casterHit >= 0 && allyHit > casterHit,
             $"SACRIFICE_HEAL pays {casterLoss:0.#} self damage (want {expectedLoss:0.#}) and heals the ally "
             + $"{allyGain:0.#} afterward");
+
+        // The cost never takes the last health point: no knockdown or death by one's own spell (a self-kill would be paid as a kill).
+        lock (world.Sync)
+        {
+            me.Health.Set(me.Health.Max * 0.05f, world.GameNow);
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, sacrifice, 2, 100, ally,
+                ally.PositionAt(DateTime.UtcNow), world.GameNow), sacrifice);
+        }
+        Check(me.Combat.Down is null && me.Health.At(world.GameNow) is var low && low >= Combat.SelfDamageFloor && low < me.Health.Max * 0.05f,
+            $"SACRIFICE_HEAL at 5 % health leaves {Combat.SelfDamageFloor:0} health and the caster standing "
+            + $"(got {me.Health.At(world.GameNow):0.##}, down {me.Combat.Down?.Kind.ToString() ?? "no"})");
     }
 
     private static void PunchComboIgnoresArmor()

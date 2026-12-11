@@ -489,11 +489,14 @@ public static class Combat
 
     /// <summary>
     /// Damage or health cost a player applies to itself: shields and the health floor still apply, then the
-    /// normal HealthUpdate and lethal handling. There is no PvP relation, crime, resilience or reflect.
+    /// normal HealthUpdate. There is no PvP relation, crime, resilience or reflect. It never takes the last health point
+    /// (<see cref="SelfDamageFloor"/>): one's own spell neither knocks down nor kills. A death here would have the caster as its
+    /// own killer, and a kill pays the fame of the victim's gear, a kill history row and the PvP goals to the killer
+    /// (<see cref="Death.Kill"/>) [a local rule: what the official server does at 0 is not captured].
     /// </summary>
     public static void DamageSelf(Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks, AlbionEvent? hit = null)
     {
-        if (target.Map is not { } map || target.Combat.Down is not null || target.Combat.Untouchable
+        if (target.Map is null || target.Combat.Down is not null || target.Combat.Untouchable
             || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks)) return;
         var world = target.World;
         var health = target.Health.At(ticks);
@@ -508,6 +511,7 @@ public static class Combat
         var raw = damage;
         damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, target, origin, spell));
         var left = (float)SpellEffects.Clamp(world, target, health, Math.Max(0, health - damage), ticks);
+        left = Math.Max(left, Math.Min(health, SelfDamageFloor)); // never the last health point (see the summary)
         if (left > Math.Max(0, health - damage)) damage = health - left;
         if (damage > 0) Mounts.Cancel(target, "damage");
         if (damage > 0 || raw <= 0)
@@ -522,17 +526,12 @@ public static class Combat
         }
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
         SpellEffects.Break(world, target, "damage", ticks);
-        if (left > 0)
-        {
-            SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
-            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
-            return;
-        }
-        if (Pvp.Lethal(world, map))
-            Death.Kill(target, target, target.Id, target.Character.Name, Death.Cause.AliveToDead, false, ticks);
-        else
-            Knockdown.Start(target, target.Id, target.Character.Name, ticks, KnockdownKind.Pve);
+        SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
+        if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
     }
+
+    /// <summary>The health a self-inflicted cost leaves at least (<see cref="DamageSelf"/>).</summary>
+    public const float SelfDamageFloor = 1;
 
     /// <summary>
     /// <paramref name="mob"/> stops fighting (its reset, SPEC §5d.3): it leaves the enemies of every player on its map, and
