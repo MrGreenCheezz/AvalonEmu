@@ -396,6 +396,7 @@ public static class Combat
             if (left <= 0)
             {
                 target.Health.Set(0, stamp);
+                if (damage > 0) SoulLinks.DamageTaken(world, target, credit, damage, type, origin, ticks);
                 world.Modules.HealthChanged(target, had, 0, attacker.Id, spell, origin); // Units.OnHealthChange, before the kill's handling
                 // StageN companions: a companion's kill is its owner's (fame, silver, the loot bag's rights), the owner on the map.
                 Kill(world, credit, target, ticks, hit is null ? [update] : [hit, update]);
@@ -407,6 +408,7 @@ public static class Combat
                 map.SendToObservers(target, update);
                 world.Modules.HealthChanged(target, had, left, attacker.Id, spell, origin); // Units.OnHealthChange
                 if (damage > 0) SpellEffects.Break(world, target, "damage", ticks); // a stun or root with damagebreakseffect ends with the hit
+                if (damage > 0) SoulLinks.DamageTaken(world, target, credit, damage, type, origin, ticks);
                 if (world.MobAi && attacker.Map == map)
                 {
                     target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage)); // Formulas.OnCalcThreat
@@ -418,6 +420,46 @@ public static class Combat
         SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
         if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
         Passives.OnHit(attacker, raw, origin, ticks); // healonhit(passive), stageD effects batch 2
+    }
+
+    /// <summary>
+    /// The mob half of a SOUL_LINK transfer: <paramref name="amount"/> reaches the mob without resistances or player-relation
+    /// checks, while shields, spell immunity, threat and the ordinary death path still apply. It never starts another link.
+    /// </summary>
+    public static void LinkDamageMob(Player attacker, Mob target, double amount, EffectType type, short spell, long ticks)
+    {
+        // The copy is the caster's own hit: only on a mob the caster may attack now, never by a world bot (bots never fight mobs).
+        if (attacker.Map is not { } map || target.Map != map || !target.AttackableBy(attacker) || target.Immune || attacker.IsBot && !attacker.IsCompanion
+            || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks)) return;
+        var had = target.Health.At(ticks);
+        if (had <= 0) return;
+        var world = attacker.World;
+        var damage = Math.Max(0, Rounded(amount));
+        if (world.Modules.BeforeDamage(attacker, target, ref damage, type, HitOrigin.Reflected, spell, null)) return;
+        if (target.TargetId == 0) target.TargetId = attacker.Id;
+        EnterCombat(attacker, target);
+        var raw = damage;
+        damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, attacker, HitOrigin.Reflected, spell));
+        var left = Math.Max(0, had - damage);
+        if (damage > 0 || raw <= 0)
+        {
+            var stamp = Math.Max(ticks, target.Health.Stamp);
+            var update = HealthUpdate(target.Id, ticks, -damage, left, type, HitOrigin.Reflected, attacker.Id, spell);
+            target.Health.Set(left, stamp);
+            if (damage > 0) SpellEffects.Damaged(target, type, ticks);
+            if (target.Event is { } run && !attacker.IsBot) WorldEvents.Damaged(run, attacker, Math.Min(damage, had));
+            world.Modules.HealthChanged(target, had, left, attacker.Id, spell, HitOrigin.Reflected);
+            if (left <= 0)
+            {
+                Kill(world, attacker, target, ticks, [update]);
+            }
+            else
+            {
+                map.SendToObservers(target, update);
+                SpellEffects.Break(world, target, "damage", ticks);
+                if (world.MobAi) target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage));
+            }
+        }
     }
 
     /// <summary>
@@ -470,6 +512,7 @@ public static class Combat
             target.SendToObservers(e);
             world.Modules.HealthChanged(target, health, left, attacker.Id, spell, origin); // Units.OnHealthChange
             DeathRecaps.Hit(target, attacker, spell, origin, -damage, ticks); // stageP: the death recap's mob rows
+            if (damage > 0) SoulLinks.DamageTaken(world, target, null, damage, type, origin, ticks); // a mob's hit: no player to credit
         }
         if (reflectable) SpellEffects.Reflect(target, attacker, raw, ticks); // reflectdamageactive (batch 2); not a reflectdamage="never" hit
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks); // gainenergyondamage (batch 3), a hit on a shield too
@@ -557,7 +600,7 @@ public static class Combat
     /// Nothing on a knocked-down player (it gets up by itself, SPEC §5e.2). An over-time tick is not rounded (stageD consumables
     /// SPEC §8.1, as the captured over-time energy 18.126; a heal potion's 0.013 × max), a direct heal is.
     /// </summary>
-    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks)
+    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks, bool linked = false)
     {
         if (target.Map is null || target.Combat.Down is not null || SpellEffects.CannotBeHealed(target, ticks)) return;
         if (target.World.Modules.BeforeHeal(caster, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
@@ -569,6 +612,7 @@ public static class Combat
         target.SendToObservers(e);
         target.World.Modules.HealthChanged(target, before, after, caster.Id, spell, origin); // Units.OnHealthChange
         DeathRecaps.Hit(target, caster, spell, origin, after - before, ticks); // stageP: heals in the death recap
+        if (!linked && after > before) SoulLinks.HealReceived(target.World, target, after - before, ticks); // a share is never shared again
         if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, after - before);
     }
 

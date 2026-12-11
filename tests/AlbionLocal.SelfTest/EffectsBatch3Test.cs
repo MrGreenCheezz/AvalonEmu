@@ -30,6 +30,8 @@ public static class EffectsBatch3Test
         ("equipment motion: BACKHAND_KNOCKBACK runs its collision spell when terrain stops the victim", BackhandCollision),
         ("effects batch 3: ARMORCHAIN pulls the enemy carrying its dummy to enddistance 2 two seconds after the hit", ArmorChainPull),
         ("day 6 effects: awardpremiumdays persists its end and marker effects gate targetability", PremiumAndMarkers),
+        ("day 5: SOUL_LINK connects two targets and copies damage and healing by the client's pair rules", SoulLink),
+        ("SOUL_LINK rework: without a link a hit's link check makes no effect list; a self-link's share never defeats its own caster", SoulLinkGateAndCredit),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -491,6 +493,103 @@ public static class EffectsBatch3Test
         Check(!hiddenFromViewer && hiddenFromCaster,
               "targetableonlyfrommarker admits the marker owner and hides the target from others");
     }
+
+    private static void SoulLink()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("Linker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, a) = arena.Join("LinkA", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, b) = arena.Join("LinkB", new InventoryItem("T4_MAIN_SWORD"));
+        Link(arena, caster, a, "SOUL_LINK");
+        Link(arena, caster, b, "SOUL_LINK_MULTISPELL2");
+        var first = LinkEnd(a, caster.Id);
+        var second = LinkEnd(b, caster.Id);
+        Check(first?.LinkPartner == b.Id && second?.LinkPartner == a.Id,
+              "SOUL_LINK's first and second casts connect their two targets");
+
+        a.Health.Set(a.Health.Max * 0.7f, world.GameNow);
+        b.Health.Set(b.Health.Max * 0.7f, world.GameNow);
+        var (beforeA, beforeB) = (a.Health.At(world.GameNow), b.Health.At(world.GameNow));
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
+        var (lostA, lostB) = (beforeA - a.Health.At(world.GameNow), beforeB - b.Health.At(world.GameNow));
+        Check(lostA > 0 && Math.Abs(lostB - Combat.Rounded(lostA * 0.5)) <= 1,
+              $"SOUL_LINK copies 50% of an ally's damage ({lostA:0.#} -> {lostB:0.#})");
+
+        a.Health.Set(100, world.GameNow);
+        b.Health.Set(100, world.GameNow);
+        var healA = a.Health.At(world.GameNow);
+        var healB = b.Health.At(world.GameNow);
+        lock (world.Sync) Combat.HealPlayer(caster, a, 200, HitOrigin.Direct, T("SOUL_LINK").Id, world.GameNow);
+        Check(a.Health.At(world.GameNow) > healA && Math.Abs((b.Health.At(world.GameNow) - healB) - Combat.Rounded((a.Health.At(world.GameNow) - healA) * 0.75)) <= 1,
+              "SOUL_LINK copies 75% of an ally's healing");
+
+        using var hostile = new Arena();
+        var hostileWorld = hostile.World;
+        var (_, casterPeer, mobLinker) = hostile.Join("MobLinker", new InventoryItem("T4_MAIN_SWORD"));
+        var ma = hostile.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(4, 0));
+        var mb = hostile.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(7, 0));
+        var mark = casterPeer.Events.Count;
+        Link(hostile, mobLinker, ma, "SOUL_LINK");
+        Link(hostile, mobLinker, mb, "SOUL_LINK_MULTISPELL2");
+        var links = Since(casterPeer, mark).Where(e => e.Code == EventCodes.LinkedToObject).ToList();
+        Check(LinkEnd(ma, mobLinker.Id)?.LinkPartner == mb.Id && LinkEnd(mb, mobLinker.Id)?.LinkPartner == ma.Id
+              && links.Count(e => L(e.P, 0) == ma.Id && L(e.P, 1) == mb.Id && Convert.ToInt32(e.P[4]) == 2) == 1
+              && links.Count(e => L(e.P, 0) == mb.Id && L(e.P, 1) == ma.Id && Convert.ToInt32(e.P[4]) == 2) == 1,
+              "two hostile mobs connect and both linked-object events carry relation 2");
+        ma.Health.Set(ma.Health.Max * 0.7f, hostileWorld.GameNow);
+        mb.Health.Set(mb.Health.Max * 0.7f, hostileWorld.GameNow);
+        var beforeMobA = ma.Health.At(hostileWorld.GameNow);
+        var beforeMobB = mb.Health.At(hostileWorld.GameNow);
+        lock (hostileWorld.Sync) Combat.Damage(mobLinker, ma, 200, EffectType.Physical, HitOrigin.Direct, -1, hostileWorld.GameNow);
+        var lostMobA = beforeMobA - ma.Health.At(hostileWorld.GameNow);
+        var lostMobB = beforeMobB - mb.Health.At(hostileWorld.GameNow);
+        Check(lostMobA > 0 && Math.Abs(lostMobB - Combat.Rounded(lostMobA * 0.5)) <= 1,
+              $"a hostile mob pair copies 50% as true damage ({lostMobA:0.#} -> {lostMobB:0.#})");
+    }
+
+    private static void SoulLinkGateAndCredit()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, caster) = arena.Join("SelfLinker", new InventoryItem("T4_MAIN_SWORD"));
+        var far = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(0, 150)); // out of sight: no observer has made its effect list
+        var hadNone = far.ExistingEffects is null;
+        lock (world.Sync) SoulLinks.DamageTaken(world, far, caster, 100, EffectType.Physical, HitOrigin.Direct, world.GameNow);
+        Check(hadNone && !SoulLinks.MayBeLive(world, world.GameNow) && far.ExistingEffects is null,
+              $"SOUL_LINK's gate is shut with no link in the world and a hit's link check leaves the mob without an effect list ({hadNone})");
+        var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(3, 0));
+
+        var (_, _, ally) = arena.Join("SelfLinkAlly", new InventoryItem("T4_MAIN_SWORD"));
+        Link(arena, caster, caster, "SOUL_LINK");
+        Link(arena, caster, ally, "SOUL_LINK_MULTISPELL2");
+        Check(LinkEnd(caster, caster.Id)?.LinkPartner == ally.Id && SoulLinks.MayBeLive(world, world.GameNow),
+              "a caster links itself to an ally and the gate opens");
+        var now = world.GameNow;
+        caster.Health.Set(10, now);
+        lock (world.Sync) Combat.DamagePlayer(mob, ally, ally.Health.Max * 0.6, EffectType.Physical, HitOrigin.Direct, -1, now);
+        var left = caster.Health.At(world.GameNow);
+        Check(ally.Health.At(world.GameNow) < ally.Health.Max && caster.Combat.Down is null && left is >= 0.99f and < 10,
+              $"a mob's hit shared onto the linked caster stops at 1 health: nobody is credited with defeating itself ({left:0.##})");
+    }
+
+    private static void Link(Arena arena, Player caster, IUnit target, string spellName)
+    {
+        var spell = T(spellName);
+        var at = target switch
+        {
+            Player player => player.PositionAt(DateTime.UtcNow),
+            Mob mob => mob.Position,
+            _ => caster.PositionAt(DateTime.UtcNow),
+        };
+        lock (arena.World.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(caster, target.Map!, spell, 1, 100, target,
+                at, arena.World.GameNow), spell);
+    }
+
+    private static ActiveSpell? LinkEnd(IUnit owner, long caster) =>
+        owner.Effects.Spells.FirstOrDefault(s => s.Caster == caster && s.Spell.Name is "SOUL_LINK" or "SOUL_LINK_MULTISPELL2");
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
 

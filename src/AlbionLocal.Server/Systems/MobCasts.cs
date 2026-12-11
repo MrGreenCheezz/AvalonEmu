@@ -691,14 +691,16 @@ public static partial class MobCasts
     /// A heal of <paramref name="mob"/> by itself: up to the maximum, rounded; HealthUpdate {0 mob, 1 ticks, 2 +gain, 3 health,
     /// 4 2, 5 origin, 6 mob, 7 spell} to its observers (the bite's +19, SPEC §3).
     /// </summary>
-    public static void Heal(Mob mob, double amount, HitOrigin origin, short spell, long ticks)
+    public static void Heal(Mob mob, double amount, HitOrigin origin, short spell, long ticks, long source = 0, bool linked = false)
     {
         if (!mob.Attackable || mob.Map is not { } map) return;
+        var sourceId = source == 0 ? mob.Id : source;
         var before = mob.Health.At(ticks);
         var after = Math.Min(mob.Health.Max, before + Math.Max(0, origin == HitOrigin.OverTime ? (float)amount : Combat.Rounded(amount)));
         mob.Health.Set(after, Math.Max(ticks, mob.Health.Stamp));
-        map.SendToObservers(mob, Combat.HealthUpdate(mob.Id, ticks, after - before, after, EffectType.Magic, origin, mob.Id, spell));
-        mob.World?.Modules.HealthChanged(mob, before, after, mob.Id, spell, origin); // Units.OnHealthChange
+        map.SendToObservers(mob, Combat.HealthUpdate(mob.Id, ticks, after - before, after, EffectType.Magic, origin, sourceId, spell));
+        mob.World?.Modules.HealthChanged(mob, before, after, sourceId, spell, origin); // Units.OnHealthChange
+        if (!linked && after > before && mob.World is { } world) SoulLinks.HealReceived(world, mob, after - before, ticks); // a share is never shared again
     }
 
     /// <summary>attributechangeovertime: count ticks from initialinterval after the hit, every interval, origin 5, while its entry on the unit stays (removeonleave, a reset, a death end it).</summary>

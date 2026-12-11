@@ -95,6 +95,9 @@ public sealed class ActiveSpell
     /// <summary>Taken off the list before its end (a removal, a death, a reset): its over-time ticks stop. A plain end does not set it.</summary>
     internal bool Cancelled { get; set; }
 
+    /// <summary>For a SOUL_LINK end: the other target's object id; null until the multispell cast connects it.</summary>
+    public long? LinkPartner { get; internal set; }
+
     /// <summary>GameTimeStamp a sub-effect ends at; long.MaxValue for one without a duration.</summary>
     public long EndOf(SubEffect s) => s.DurationMs <= 0 ? long.MaxValue : Start + s.DurationMs * TimeSpan.TicksPerMillisecond;
 
@@ -322,7 +325,7 @@ public static class SpellEffects
         "castspellafterdistancemoved", "targetsinarea", "removeeffectoneventactive", "cannotuseobject", "cannotlootplayers", "transparency",
         // StageR spell-effects, second round (SPEC §2.4): the carry buffs' tracking and storage (the client's; Systems.Carriables lists them
         // itself), the hideout debuffs Systems.Hideouts checks (CannotUseExit, CannotEnterHideout, EnterDurationOverride), the zerg debuff's flag.
-        "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff",
+        "playertracking", "storage", "link", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride", "useamplifiedzergdebuff",
         "marker", "targetableonlyfrommarker", "movefreely",
     };
 
@@ -394,6 +397,7 @@ public static class SpellEffects
         var now = world.GameNow;
         unit.Effects.Prune(now);
         unit.SendAround(Update(unit.Id, unit.Effects.Spells, now));
+        SoulLinks.SendLinks(world, unit);
     }
 
     /// <summary>The list of <paramref name="unit"/> for a client that has just got its NewCharacter / NewMob; null when it is empty.</summary>
@@ -418,9 +422,13 @@ public static class SpellEffects
     {
         var tag = node.Name.LocalName;
         if (!Listed.Contains(tag)) return null;
-        double seconds = tag is "attributechangeovertime" or "pulsingspell"
-            ? SpellTemplate.Float(node, "initialinterval") + (Math.Max(1, (int)SpellTemplate.Float(node, "count", 1)) - 1) * SpellTemplate.Float(node, "interval", 1)
-            : SpellTemplate.Float(node, "time");
+        double seconds = tag switch
+        {
+            "attributechangeovertime" or "pulsingspell" =>
+                SpellTemplate.Float(node, "initialinterval") + (Math.Max(1, (int)SpellTemplate.Float(node, "count", 1)) - 1) * SpellTemplate.Float(node, "interval", 1),
+            "link" => SoulLinks.IdleSeconds(node),
+            _ => SpellTemplate.Float(node, "time"),
+        };
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
         var moved = tag is "knockback" or "pull";
         if (moved) seconds = SpellMovement.Seconds(node, caster, target, now); // the path's time, not scaled
@@ -462,6 +470,7 @@ public static class SpellEffects
         var list = unit.Effects;
         list.Prune(world.GameNow);
         var entry = list.Find(spell.Id, caster);
+        if (entry is not null) SoulLinks.Disconnect(world, unit, entry, start, send: false);
         var isNew = entry is null;
         var before = entry?.Stacks ?? 0;
         if (entry is null)
@@ -487,9 +496,10 @@ public static class SpellEffects
             if (i < planned.Length && planned[i] is { } plannedSub) entry.Subs[i].Take(plannedSub);
             else entry.Subs[i].Active = false;
         }
+        if (SoulLinks.IsLink(spell)) SoulLinks.Connect(world, unit, entry, start);
         if (unit.Map is { } map)
             foreach (var end in entry.Subs.Where(s => s.Active && s.DurationMs > 0).Select(entry.EndOf).Distinct())
-                SpellCasts.At(world, map, end, () => Expired(world, unit));
+                WatchExpiry(world, unit, end);
         if (unit is Player victim && entry.Subs.Any(s => s.Active)) DeathRecaps.Effect(victim, entry, start); // stageP: crowd control and debuffs in the death recap
         if (!entry.Pending) Interrupt(unit, world.GameNow);
         world.Modules.BuffApplied(unit, entry, isNew, before); // the modules' Buffs.OnApply / OnStackChange
@@ -525,7 +535,11 @@ public static class SpellEffects
                 s.Stacks -= (byte)charges;
                 world.Modules.BuffStacks(unit, s, before); // the modules' Buffs.OnStackChange
             }
-            else list.Remove(s);
+            else
+            {
+                if (SoulLinks.IsLink(s.Spell)) SoulLinks.Disconnect(world, unit, s, world.GameNow, send: false);
+                list.Remove(s);
+            }
         }
         if (changed && unit is Player { Combat.Toggles.Count: > 0 } owner) SpellCasts.ToggleEntriesGone(owner);
         return changed;
@@ -541,6 +555,12 @@ public static class SpellEffects
         if (unit.Map is null) return;
         unit.Effects.Prune(world.GameNow);
         Refresh(world, unit);
+    }
+
+    /// <summary>Prunes an entry at its possibly restarted end; SOUL_LINK re-arms both ends when they connect.</summary>
+    internal static void WatchExpiry(World world, IUnit unit, long end)
+    {
+        if (unit.Map is { } map) SpellCasts.At(world, map, end, () => Expired(world, unit));
     }
 
     /// <summary>

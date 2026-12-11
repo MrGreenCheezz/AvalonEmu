@@ -129,8 +129,11 @@ public static partial class SpellCasts
         "addvanityconsumablecharges", "claimloresnippet", "awardstanding", "triggerpvpchallenge", "silverspawn", "setcarriable",
         "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
         "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
+        // Community pull requests #54, #55 and #57: the premium items' days (Premium.GrantDays), IMMUNEAREA_SEA's marker pair
+        // (SpellEffects.OnlyFromMarker), the cheat spells' movefreely (listed only), LEAVE_ISLAND, the cluster queue's notice (this server
+        // has no queue), the mounted Journey Back's teleport (Systems.TownPortals) and SOUL_LINK's link (Systems.SoulLinks).
         "awardpremiumdays", "marker", "targetableonlyfrommarker", "movefreely", "leaveisland", "smartclusterqueuejoin",
-        "townportal",
+        "townportal", "link",
     };
 
     /// <summary>
