@@ -26,6 +26,7 @@ public static class EffectsBatch3Test
         ("equipment carrier auras: DYNAMIC_CURSE_PLATE follows an enemy carrier while preserving the original caster", DynamicCursePlateCarrier),
         ("equipment lifesteal cap: DUALAXE_CRAWLER_LIFESTEAL is limited to 25% maximum health per one-second update interval", LifestealCap),
         ("equipment follow-ups: KNUCKLE_COUNTER stores its attacker, ends the channel, and unlocks the W2 dash", KnuckleCounter),
+        ("equipment motion: TRIPLE_KICK keeps its aimed point for all three hits and moves the caster with a drag", TripleKick),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
@@ -323,6 +324,32 @@ public static class EffectsBatch3Test
         var damage = health - attacker.Health.At(world.GameNow);
         Check(Vector2.Distance(from, me.PositionAt(DateTime.UtcNow)) > 5 && damage > 0 && !me.Combat.Multi.ContainsKey(1),
               $"the stored-target dash reaches the marked attacker and lands KNUCKLE_COUNTER_HIT (damage {damage:0.#})");
+    }
+
+    private static void TripleKick()
+    {
+        using var arena = new Arena(config: new ServerConfig
+        {
+            JoinByCharacterId = true, PvpSpells = true, PremiumMode = PremiumMode.None,
+        }, pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false));
+        arena.Setup = c => c.Flag = Pvp.Red;
+        var world = arena.World;
+        var (_, victimPeer, me) = arena.Join("Kicker", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, _, victim) = arena.Join("Dragged", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        lock (world.Sync) victim.Teleport(arena.Stand + new Vector2(3, 0), 0, DateTime.UtcNow);
+        var start = me.PositionAt(DateTime.UtcNow);
+        var mark = victimPeer.Events.Count;
+        var kick = T("TRIPLE_KICK");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, kick, 1, 100, victim,
+                victim.PositionAt(DateTime.UtcNow), world.GameNow), kick);
+        arena.Run(0.6);
+        var hits = Since(victimPeer, mark).Count(e =>
+            e.Code == EventCodes.HealthUpdate && e.P.TryGetValue(0, out var id) && Convert.ToInt64(id) == victim.Id);
+        var moved = Vector2.Distance(start, me.PositionAt(DateTime.UtcNow));
+        Check(hits == 3 && victim.Effects.Forced is { Kind: 6 } && moved > 2 && me.Effects.Forced is { Kind: 5 },
+              $"TRIPLE_KICK lands 3 pulses, drags the victim with kind 6, and moves the caster with kind 5 (hits {hits}, moved {moved:0.#} m)");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);

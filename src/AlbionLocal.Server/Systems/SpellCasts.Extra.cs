@@ -31,6 +31,49 @@ public sealed record StoredTarget(string? Tag, IUnit? Unit, Vector2 Point, long 
 /// </summary>
 public static partial class SpellCasts
 {
+    /// <summary>TRIPLE_KICK's hostile-player drag: enemies in the area go along the cast direction after the damage pulses.</summary>
+    private static void Drag(Plan plan, SpellContext c, SpellTemplate spell, XElement node, int index)
+    {
+        var p = c.Caster;
+        if (p.Map is not { } map) return;
+        var here = SpellMovement.PositionOf(p, c.Ticks);
+        var line = c.Point - here;
+        var dir = line.LengthSquared() > 0.0001f
+            ? Vector2.Normalize(line)
+            : new Vector2(MathF.Sin(p.Facing * MathF.PI / 180), MathF.Cos(p.Facing * MathF.PI / 180));
+        var distance = Math.Max(SpellTemplate.Float(node, "mindistance"), line.Length()) + SpellTemplate.Float(node, "dragpositionoffset");
+        distance = Math.Min(distance, spell.CastRange > 0 ? spell.CastRange : distance);
+        var to = here + dir * distance;
+        var speed = SpellTemplate.Float(node, "movespeed", 10);
+        var seconds = (string?)node.Attribute("ruleset") == "constanttime"
+            ? Math.Max(0.05, SpellTemplate.Float(node, "mindistance", distance) / Math.Max(0.01f, speed))
+            : Vector2.Distance(here, to) / Math.Max(0.01f, speed);
+        var victims = Targets(c, node).OfType<Player>()
+            .Where(q => q != p && !Blocked(plan, c, spell, q))
+            .Distinct()
+            .ToList();
+        var delay = spell.Effects
+            .Where(e => e.Name.LocalName == "pulsingspell" && (string?)e.Attribute("target") == "self")
+            .Select(e => SpellTemplate.Float(e, "initialinterval")
+                + (Math.Max(1, (int)SpellTemplate.Float(e, "count", 1)) - 1) * SpellTemplate.Float(e, "interval"))
+            .DefaultIfEmpty(0)
+            .Max();
+        var start = c.Ticks + Seconds(delay);
+        SpellMovement.DragCaster(c.Caster.World, p, to, speed, spell.Id, index, c.Ticks, seconds);
+        void Apply()
+        {
+            if (p.Map != map) return;
+            foreach (var victim in victims.Where(q => q.Map == map))
+            {
+                if (Pvp.Refusal(p, victim, start) is not null) continue;
+                Pvp.Engage(p, victim, start);
+                SpellMovement.DragVictim(c.Caster.World, victim, to, speed, spell.Id, index, start, seconds);
+            }
+        }
+        if (delay <= 0) Apply();
+        else At(c.Caster.World, map, start, Apply);
+    }
+
     /// <summary>The passivespell tags: they act through the worn items (<see cref="Passives"/>), never in an effect tree.</summary>
     public static readonly IReadOnlySet<string> PassiveTags = new HashSet<string>(StringComparer.Ordinal)
     {
