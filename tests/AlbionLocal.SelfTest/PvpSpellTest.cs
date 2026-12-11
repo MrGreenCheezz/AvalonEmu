@@ -36,6 +36,7 @@ public static class PvpSpellTest
         ("pvp spells T0.4: a plate caster's worn bonusccdurationvsmobs 0.4 makes HOWL_SLOW on a mob 1.4 times as long", WornCcBonus),
         ("pvp spells T0.6: stunned, HOLYTOUCH (castablewhenstunned) is accepted and FIRESTAFFBOLT2 refused", CastableStunned),
         ("pvp spells T0.7: a friendall radius buff reaches the caster, not the attackable mob beside it", FriendlyRadius),
+        ("pvp spells: EMPOWERBEAM reaches a friendly healing dummy, not a hostile training dummy", FriendlyHealingDummy),
         ("pvp spells T0.8: a self cast names the caster in CastStart key 7, an all cast on oneself in CastFinished / CastSpell key 1 (an observer's)", SelfCastKey),
         ("pvp spells: an aura of class all (DASHDMG_EFFECT) skips its owner: the SPIRITSPEAR penalty stays after a dash that hits nothing", AuraOwner),
         ("pvp spells T1.1/T1.5: HOLYTOUCH on a Blue friend heals it, × the healer's healbonus, HealthUpdate {6 healer} to both, CastStart without key 2", HealFriend),
@@ -227,6 +228,28 @@ public static class PvpSpellTest
         Hit(arena, me, song, null);
         Check(me.Effects.Find(song.Id, me.Id) is not null && mob.Effects.Count == 0,
               $"a friendall radius buff: on the caster, the soldier 2 m away has none (caster {me.Effects.Count}, mob {mob.Effects.Count})");
+    }
+
+    private static void FriendlyHealingDummy()
+    {
+        using var arena = new Arena(config: Config(), pvp: Yellow);
+        var (_, _, me) = arena.Join("Mage", new InventoryItem("T4_MAIN_ARCANESTAFF"));
+        var friendly = arena.Spawn("MOB_TUTORIAL_DUMMY_FRIENDLY", new Vector2(3, 0));
+        var hostile = arena.Spawn("MOB_TUTORIAL_DUMMY", new Vector2(-3, 0));
+        var now = arena.World.GameNow;
+        var facts = SpellTargets.Of(me, friendly, now);
+        Check(friendly.Template.Hostility == NpcHostility.Friendly && !friendly.Attackable
+              && facts is { Hostile: false, Friend: true, Targetable: true },
+              $"the healing dummy is a selectable Friend without being attackable (facts {facts})");
+
+        var (cast, why) = Cast(arena, me, T("EMPOWERBEAM"), friendly.Id);
+        arena.Run(0.6);
+        Check(cast is not null && friendly.Effects.Spells.Any(s => s.Spell.Name == "EMPOWERBEAM_EFFECT"),
+              $"EMPOWERBEAM starts on the healing dummy and applies its effect ({why})");
+
+        var (bad, refused) = Cast(arena, me, T("EMPOWERBEAM"), hostile.Id);
+        Check(bad is null && refused == CastRefusal.NotFriend,
+              $"the hostile training dummy is still not a friendly EMPOWERBEAM target (got {refused})");
     }
 
     private static void SelfCastKey()
