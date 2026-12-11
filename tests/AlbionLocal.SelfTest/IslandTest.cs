@@ -22,7 +22,7 @@ public static class IslandTest
     public static IEnumerable<(string, Action)> All =>
     [
         ("islands: 13 types (2 Lymhurst personal, 9 guild), level templates, FOREST 0001c/0001d: travel point, management, bank 81 = 1001's, merchant 347, arrival (180, 56) / (179, 57)", Data),
-        ("islands: starter island, GetIslandInfos rows (keys 0-8, 10-22, no 9), BuyJourney onto it (push {0, 1, 2}), Join 8/9/81/82 + NewIslandManagement and preset 3, back to 1000, login on it, gone island, store", Live),
+        ("islands: starter island, GetIslandInfos rows (keys 0-8, 10-22, no 9), BuyJourney onto it (push {0, 1, 2}), Join 8/9/81/82 + NewIslandManagement and preset 3, back to 1000, login on it with its owner label, gone island, store", Live),
         ("islands phase 2-3: Join 91, buy 20,000 / upgrade 500,000 (8046 for 130 s), flags, showroom and back; starter farm + herb garden, plant 665 (slot, keys, FOI), water, harvest at 79200 s not 79199, destroy, store, GrowthSpeed 4", Farming),
         ("islands: animals: a T3 horse baby in a pasture grows only while fed (10 wheat = 480 nutrition = 158400 s), collected as T3_FARM_HORSE_GROWN", Animals),
         ("islands: animals: GrowthSpeed 30: a fed chicken baby's timer shows 5280 s (1/30 of 158400), grown then (public issue #24)", AnimalSpeed),
@@ -31,7 +31,7 @@ public static class IslandTest
         ("islands phase 5: a placed animal is picked up again (op 71: the baby back, the object gone); a seed cannot be", Pickup),
         ("islands: house upgrade persists consumed materials", HouseUpgradePersistence),
         ("islands: labourers: a T2 house (op 68), a bed and a table in it (op 69), a wood labourer from its contract, a full T2 wood journal after settling in (op 257), its loot after 22 h (op 258)", Labourers),
-        ("islands: guild island (issue #20): op 220 refused without ISLAND_MANAGEMENT / with too little in the guild account, bought for 5,000,000 from the account, stored, listed, visited by a member, upgraded (op 222)", GuildIsland),
+        ("islands: guild island (issue #20): op 220 refused without ISLAND_MANAGEMENT / with too little in the guild account, bought for 5,000,000 from the account, stored, listed with the guild owner label, visited by a member, upgraded (op 222)", GuildIsland),
     ];
 
     private static ClusterStore Store => Client.Clusters!;
@@ -202,6 +202,14 @@ public static class IslandTest
             login.OnRequest(Request(TestLogin(), 1), encrypted: true);
             login.OnRequest(Request(new SelectCharacterRequest { abc = hero.Name }, null), encrypted: true);
         }
+        var loginList = loginPeer.Responses[0];
+        var loginNames = loginList.Parameters[9] as string[] ?? [];
+        var ownerLabels = loginList.Parameters[11] as string[] ?? [];
+        var islandTemplates = loginList.Parameters[13] as string[] ?? [];
+        var loginRow = Array.IndexOf(loginNames, hero.Name);
+        Check(loginRow >= 0 && loginRow < ownerLabels.Length && loginRow < islandTemplates.Length
+              && ownerLabels[loginRow] == hero.Name && islandTemplates[loginRow] == "ISLAND-PLAYER-FOREST-0001c",
+              $"the character list carries the island owner (row {loginRow}: {ownerLabels.ElementAtOrDefault(loginRow)}, {islandTemplates.ElementAtOrDefault(loginRow)})");
         var select = Fill<SelectCharacterResponse>(loginPeer.Responses[^1].Parameters);
         var gone = world.LoadCharacter(hero.Id)!.Clone();
         (gone.Cluster, gone.LastCity) = (IslandData.InstanceId(Guid.NewGuid()), "1000");
@@ -211,9 +219,10 @@ public static class IslandTest
         (inBank.Cluster, inBank.LastCity) = (IslandData.InstanceId(Guid.NewGuid()), "1001");
         lock (world.Sync) world.Islands.ReturnIfGone(inBank);
         var stored = characters.LoadIslands().SingleOrDefault(i => i.Id == island.Id);
-        Check(select.blo == island.Cluster && select.blp == "ISLAND-PLAYER-FOREST-0001c" && returned && gone.Cluster == "1000" && inBank.Cluster == "1000"
+        Check(select.blo == island.Cluster && select.blp == "ISLAND-PLAYER-FOREST-0001c" && select.blq == hero.Name
+              && returned && gone.Cluster == "1000" && inBank.Cluster == "1000"
               && stored is { Level: 2, Type: 2 } && stored.OwnerName == hero.Name && stored.AccessPoint == ap,
-              $"SelectCharacter on the island {{1: id, 2: …0001c}}; a gone island → 1000 (from 1001 too); the store keeps the island at level 2 (got {select.blo}/{select.blp}, {gone.Cluster}, {inBank.Cluster})");
+              $"SelectCharacter on the island {{1: id, 2: …0001c, 3: owner}}; a gone island → 1000 (from 1001 too); the store keeps the island at level 2 (got {select.blo}/{select.blp}/{select.blq}, {gone.Cluster}, {inBank.Cluster})");
         world.Dispose();
     }
 
@@ -719,6 +728,30 @@ public static class IslandTest
               && g.SilverA7m == 1_000_000 * 10_000L && master.Session.Player.Character.Silver == 100 * 10_000L && world.Islands.Of(master.Session.Player.Character.Id).Count == 0
               && stored is { Type: 9 } && stored.Id == island.Id && stored.Owner == g.Id && stored.OwnerName == "Isle Wardens",
               $"recruit refused, 4,000,000 refused, bought: RC 0 {{0 island, 1 AP}}, the account 6,000,000 → 1,000,000, the master's silver kept; a second refused; stored for the guild (got {noRight.ReturnCode}/{poor.ReturnCode}/{bought.ReturnCode}/{again.ReturnCode}, {island}, {g.SilverA7m / 10_000})");
+
+        var labelProbe = StarterKit.Default.NewCharacter("GuildLabelProbe");
+        (labelProbe.Cluster, labelProbe.PositionX, labelProbe.PositionY) = (island.Cluster, 180, 56);
+        Check(characters.Create(labelProbe), "guild island label character created");
+        var labelPeer = new FakePeer();
+        var labelLogin = new LoginSession(labelPeer, world.Config, characters, StarterKit.Default) { World = world };
+        lock (world.Sync)
+        {
+            labelLogin.OnRequest(Request(TestLogin(), 10), encrypted: false);
+            labelLogin.OnRequest(Request(new SelectCharacterRequest { abc = labelProbe.Name }, 11), encrypted: false);
+        }
+        var guildList = labelPeer.Responses[0];
+        var guildListNames = guildList.Parameters[9] as string[] ?? [];
+        var guildListOwners = guildList.Parameters[11] as string[] ?? [];
+        var guildListTemplates = guildList.Parameters[13] as string[] ?? [];
+        var guildListRow = Array.IndexOf(guildListNames, labelProbe.Name);
+        Check(guildListRow >= 0 && guildListRow < guildListOwners.Length && guildListRow < guildListTemplates.Length
+              && guildListOwners[guildListRow] == "Isle Wardens"
+              && guildListTemplates[guildListRow] == "ISLAND-GUILD-FOREST-0001a",
+              $"the guild character list carries the guild owner (row {guildListRow}: {guildListOwners.ElementAtOrDefault(guildListRow)}, {guildListTemplates.ElementAtOrDefault(guildListRow)})");
+        var guildSelect = Fill<SelectCharacterResponse>(labelPeer.Responses[^1].Parameters);
+        Check(guildSelect.blo == island.Cluster && guildSelect.blp == "ISLAND-GUILD-FOREST-0001a"
+              && guildSelect.blq == "Isle Wardens",
+              $"the guild island's SelectCharacter carries its guild owner for the loading label (got {guildSelect.blo}/{guildSelect.blp}/{guildSelect.blq})");
 
         var infos = Fill<GetIslandInfosResponse>(Call(recruit.Session, recruit.Peer, new GetIslandInfosRequest(), 7).Parameters);
         var target = $"{apSpawn.World!.Travelpoint:D}@1000";
