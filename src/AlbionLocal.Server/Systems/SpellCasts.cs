@@ -1088,7 +1088,7 @@ public static partial class SpellCasts
                         }
                     break;
                 case "leaveisland" or "smartclusterqueuejoin":
-                    Journey(c, spell);
+                    Journey(c, spell, tag);
                     break;
                 case "silverspawn": // stageR: the noble robes' "Make it Rain"
                     SilverSpawn(c, spell, node);

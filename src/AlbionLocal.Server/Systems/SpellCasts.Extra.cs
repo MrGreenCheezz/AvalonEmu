@@ -74,12 +74,15 @@ public static partial class SpellCasts
         else At(c.Caster.World, map, start, Apply);
     }
 
-    /// <summary>leaveisland teleports to the island's home point; the smart queue is intentionally local-only.</summary>
-    private static void Journey(SpellContext c, SpellTemplate spell)
+    /// <summary>
+    /// leaveisland (LEAVE_ISLAND) teleports the caster on an island to the island's home point; smartclusterqueuejoin only tells the
+    /// player: this server has no cluster queue. By the effect's tag, not the spell's name.
+    /// </summary>
+    private static void Journey(SpellContext c, SpellTemplate spell, string tag)
     {
         var p = c.Caster;
-        if (p.Map is null) return;
-        if (spell.Name == "LEAVE_ISLAND")
+        if (p.Map is null || p.IsBot) return;
+        if (tag == "leaveisland")
         {
             if (p.World.Islands.Find(p.Map.Cluster) is { } island)
                 p.Session.Teleport(p.World.Islands.HomeOf(island, p.Character), $"spell:{spell.Name}");

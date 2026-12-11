@@ -159,6 +159,7 @@ public static class Pvp
         if (attacker.World.Duels.Preparing(attacker, target, now)) return "the duel has not started";
         if (attacker.Effects.Count > 0 && attacker.Effects.Has("cannotattackplayers", now)) return "cannot attack players";
         if (SpellEffects.Invincible(target, now) || SpellEffects.NotHittable(target, now)) return "invulnerable";
+        if (SpellEffects.OnlyFromMarker(target, attacker, now)) return "outside the target's area"; // targetableonlyfrommarker (IMMUNEAREA_SEA)
         // The get-up buff protects from players only by its invincibility: SPAWN_KNOCKDOWN (RED / BLACK, SPEC §1.1) has none (its
         // invisibility is to mobs). Without spell data the stand-in of SPAWN_KNOCKDOWN_INVULNERABILITY counts as one.
         if (target.Combat.InvulnerableUntil is not null && target.World.Spells?.Template(target.Combat.UpBuff) is null) return "invulnerable";

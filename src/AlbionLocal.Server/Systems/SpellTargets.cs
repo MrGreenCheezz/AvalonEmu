@@ -136,8 +136,9 @@ public static class SpellTargets
                 var self = q == caster;
                 var hostile = !self && caster.World.Config.PvpSpells && q.Map is not null && q.Map == caster.Map && Pvp.Refusal(caster, q, now) is null
                     && (!caster.IsBot || Bots.BotPvp.MayHit(caster, q));
-                return new Facts(self, hostile, self || (!hostile && Friend(caster, q, now)), true,
-                    self || !SpellEffects.NotTargetable(q, now, caster), q.Combat.Down?.Kind == KnockdownKind.Dead,
+                // Targetable is read for mobs only (Effect, D4). A player that may not be attacked (invulnerable, not hittable, under
+                // targetableonlyfrommarker for a caster without its marker) is not Hostile: Pvp.Refusal answers it, for auto-attacks too.
+                return new Facts(self, hostile, self || (!hostile && Friend(caster, q, now)), true, true, q.Combat.Down?.Kind == KnockdownKind.Dead,
                     q.Combat.Down is not null, q.IsMounted, false, fc, Pvp.IsFaction(q.Flag));
             default:
                 return default;

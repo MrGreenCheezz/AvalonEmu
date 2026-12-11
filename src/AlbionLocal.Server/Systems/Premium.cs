@@ -21,11 +21,17 @@ public static class Premium
     /// <summary>A Free premium end closer than this is pushed out again with a PremiumChanged (<see cref="Update"/>).</summary>
     public static readonly TimeSpan RefreshBefore = TimeSpan.FromDays(30);
 
-    /// <summary>Whether <paramref name="p"/> is premium: the GM's switch of its session, else Premium:Mode.</summary>
+    /// <summary>
+    /// Whether <paramref name="p"/> is premium: the GM's switch of its session, else Premium:Mode, else days bought with a premium item
+    /// that still run (awardpremiumdays, <see cref="GrantDays"/>).
+    /// </summary>
     public static bool Is(Player p) =>
-        p.PremiumOverride ?? (p.World.Config.PremiumMode == PremiumMode.Free || GrantEnd(p) > DateTime.UtcNow.Ticks);
+        p.PremiumOverride ?? (p.World.Config.PremiumMode == PremiumMode.Free || GrantEnd(p) > p.World.GameNow);
 
-    /// <summary>Whether the character <paramref name="character"/> is premium: its player's state when it is online, else Premium:Mode.</summary>
+    /// <summary>
+    /// Whether the character <paramref name="character"/> is premium: its player's state when it is online, else Premium:Mode (bought days
+    /// do not count for an offline character: their end is in its goals, which are not loaded for this).
+    /// </summary>
     public static bool Is(World world, Guid character) =>
         world.Maps.Maps.SelectMany(m => m.Players.Values).FirstOrDefault(p => p.Character.Id == character) is { } online
             ? Is(online) : world.Config.PremiumMode == PremiumMode.Free;
@@ -36,21 +42,22 @@ public static class Premium
     /// </summary>
     public static long ListDays(ServerConfig config) => config.PremiumMode == PremiumMode.Free ? (long)FreeSpan.TotalDays : 0;
 
-    /// <summary>The premium end of <paramref name="p"/> (Join key 90, 286 key 1): <paramref name="now"/> + <see cref="FreeSpan"/> while premium, else 0 (left out).</summary>
+    /// <summary>
+    /// The premium end of <paramref name="p"/> (Join key 90, 286 key 1): <paramref name="now"/> + <see cref="FreeSpan"/> while premium by
+    /// the mode or the GM's switch, the end of the bought days when only they make it premium, else 0 (left out). Bought days never
+    /// shorten what the mode gives.
+    /// </summary>
     public static long End(Player p, long now) =>
-        !Is(p) ? 0 : p.PremiumOverride is null && GrantEnd(p) > now ? GrantEnd(p) : now + FreeSpan.Ticks;
+        !Is(p) ? 0 : p.PremiumOverride ?? p.World.Config.PremiumMode == PremiumMode.Free ? now + FreeSpan.Ticks : GrantEnd(p);
 
     /// <summary>
     /// The premium days of <paramref name="p"/> (Join key 91, 286 key 2; ctp+0x3D0): Islands:PremiumDays (31 as captured; the island merchant
     /// sells from 7 on and the season's boughtpremium rewards need more than 6) while premium or with Islands:BuyWithoutPremium (the temporary
     /// rule of both presets: no premium can be had yet), else 0 (left out: the merchant offers no purchase); whether islands are on or not.
+    /// Bought days (<see cref="GrantDays"/>) make the character premium and so give the same number: counting the days left instead
+    /// would take the island purchase from a character that uses a 3-day item where Islands:BuyWithoutPremium gave it 31.
     /// </summary>
-    public static int Days(Player p) =>
-        Is(p) || p.World.Config.IslandsBuyWithoutPremium
-            ? p.PremiumOverride is null && GrantEnd(p) > DateTime.UtcNow.Ticks
-                ? Math.Max(1, (int)Math.Ceiling((GrantEnd(p) - DateTime.UtcNow.Ticks) / (double)TimeSpan.TicksPerDay))
-                : p.World.Config.IslandsPremiumDays
-            : 0;
+    public static int Days(Player p) => Is(p) || p.World.Config.IslandsBuyWithoutPremium ? p.World.Config.IslandsPremiumDays : 0;
 
     /// <summary>The destiny board's factor on a kill's or harvest's fame (UpdateFame key 5 sources; premiumdestinyboardprogressionfactor 1.5, Premium:FameFactor), 1 without premium.</summary>
     public static double FameFactor(Player p) => Is(p) ? p.World.Config.PremiumFameFactor ?? Defaults(p.World).PremiumFameFactor : 1;
@@ -101,13 +108,20 @@ public static class Premium
         return true;
     }
 
-    /// <summary>Adds premium days bought by a spell and persists their end in the character's goals JSON.</summary>
+    /// <summary>
+    /// Adds premium days bought by a spell (awardpremiumdays: the premium items) after the ones still running and keeps their end in the
+    /// character's goals JSON. As in <see cref="Set"/>: the focus and the learning points are settled under the old state first, and a
+    /// premium that starts here accrues from now.
+    /// </summary>
     public static int GrantDays(Player p, int days, long now)
     {
         if (days <= 0) return 0;
+        var before = Is(p);
+        Focus.Settle(p, now);
+        LearningPoints.Accrue(p, now, send: true);
         var goals = p.Character.Goals ??= new GoalLog();
-        var start = Math.Max(now, goals.PremiumUntil);
-        goals.PremiumUntil = start + TimeSpan.FromDays(days).Ticks;
+        goals.PremiumUntil = Math.Max(now, goals.PremiumUntil) + TimeSpan.FromDays(days).Ticks;
+        if (!before && Is(p)) p.Character.LpStamp = now;
         p.World.Saves.MarkChanged(p.Character);
         Changed(p, now);
         return days;
@@ -124,11 +138,20 @@ public static class Premium
         p.Session.Send(new PremiumChangedEvent { ddn = p.Id, dru = p.PremiumEnd, drv = Days(p) });
     }
 
-    /// <summary>A Free premium whose end the client knows comes closer than <see cref="RefreshBefore"/>: a PremiumChanged with the end pushed out (<see cref="LearningPoints.Update"/>).</summary>
+    /// <summary>
+    /// A Free premium whose end the client knows comes closer than <see cref="RefreshBefore"/>: a PremiumChanged with the end pushed out
+    /// (<see cref="LearningPoints.Update"/>, once a minute). Bought days have a fixed end the client already knows: nothing is sent for
+    /// them until they run out, then the burst of a premium change once (the rates without premium, 286 without an end).
+    /// </summary>
     public static void Update(Player p, long now)
     {
-        if (!Is(p) || p.PremiumEnd - now >= RefreshBefore.Ticks) return;
-        p.PremiumEnd = End(p, now);
+        if (!Is(p))
+        {
+            if (p.PremiumEnd != 0) Changed(p, now);
+            return;
+        }
+        if (p.PremiumEnd - now >= RefreshBefore.Ticks || End(p, now) is var end && end == p.PremiumEnd) return;
+        p.PremiumEnd = end;
         p.Session.Send(new PremiumChangedEvent { ddn = p.Id, dru = p.PremiumEnd, drv = Days(p) });
     }
 }

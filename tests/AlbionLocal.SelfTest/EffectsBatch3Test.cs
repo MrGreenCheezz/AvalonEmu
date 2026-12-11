@@ -453,7 +453,7 @@ public static class EffectsBatch3Test
     {
         using var arena = new Arena();
         var world = arena.World;
-        var (_, _, caster) = arena.Join("PremiumSpell", new InventoryItem("T4_MAIN_SWORD"));
+        var (_, casterPeer, caster) = arena.Join("PremiumSpell", new InventoryItem("T4_MAIN_SWORD"));
         var (_, _, viewer) = arena.Join("MarkerOwner", new InventoryItem("T4_MAIN_SWORD"));
         var (_, _, target) = arena.Join("MarkedTarget", new InventoryItem("T4_MAIN_SWORD"));
         var map = world.Maps.Find("0204")!;
@@ -464,6 +464,13 @@ public static class EffectsBatch3Test
               && arena.Characters.Save(caster.Character.Clone())
               && arena.Characters.Find(caster.Character.Id)?.Goals?.PremiumUntil == until,
               "awardpremiumdays writes a persistent premium end");
+        // Bought days: premium to their end, the island days as for every premium character, and nothing re-sent each minute.
+        var sent = casterPeer.Events.Count;
+        lock (world.Sync) Premium.Update(caster, world.GameNow);
+        Check(Premium.Is(caster) && Premium.End(caster, world.GameNow) == until
+              && Premium.Days(caster) == world.Config.IslandsPremiumDays && casterPeer.Events.Count == sent,
+              $"bought premium days: premium until their end, {world.Config.IslandsPremiumDays} island days, no PremiumChanged per minute "
+              + $"(days {Premium.Days(caster)}, events {casterPeer.Events.Count - sent})");
 
         var marker = SpellTemplate.From(T("TEST_REFLECTACTIVE1").Id, "TEST_MARKER", "activespell",
             new XElement("activespell", new XAttribute("target", "self"),

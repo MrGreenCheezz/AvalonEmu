@@ -983,21 +983,27 @@ public static class SpellEffects
         }
     }
 
-    /// <summary>notselectable / nothittable: not a valid target (the target scans of areas and auras skip it).</summary>
-    public static bool NotTargetable(IUnit unit, long now, IUnit? viewer = null)
+    /// <summary>
+    /// notselectable / nothittable: not a valid target (the target scans of areas and auras skip it); and a unit under
+    /// targetableonlyfrommarker for a <paramref name="viewer"/> without its marker (<see cref="OnlyFromMarker"/>; without a viewer: for all).
+    /// </summary>
+    public static bool NotTargetable(IUnit unit, long now, IUnit? viewer = null) =>
+        unit.Effects.Count > 0 && (unit.Effects.Has("notselectable", now) || NotHittable(unit, now) || OnlyFromMarker(unit, viewer, now));
+
+    /// <summary>
+    /// targetableonlyfrommarker (IMMUNEAREA_SEA_EFFECT_SELF, the data's note: "immune to damage from outside area, if i'm inside area"):
+    /// whether <paramref name="unit"/> may not be attacked by <paramref name="viewer"/>, who carries none of the marker effects it names (the
+    /// spell's area puts the marker on the others inside it). Asked per target candidate, and one spell of the data has the tag: the
+    /// first test is <see cref="EffectList.Has(string, long)"/>, which allocates nothing; only a unit under the effect is looked at closer.
+    /// </summary>
+    public static bool OnlyFromMarker(IUnit unit, IUnit? viewer, long now)
     {
-        if (unit.Effects.Count == 0) return false;
-        if (unit.Effects.Has("notselectable", now) || NotHittable(unit, now)) return true;
-        foreach (var (_, sub) in unit.Effects.On(now).Where(x => x.Sub.Tag == "targetableonlyfrommarker"))
-        {
-            var marker = (string?)sub.Node.Attribute("marker");
-            if (marker is { Length: > 0 } && viewer is not null
-                && viewer.Effects.On(now).Any(x => x.Sub.Tag == "marker"
-                    && string.Equals((string?)x.Sub.Node.Attribute("id"), marker, StringComparison.Ordinal)))
-                return false;
-            return true;
-        }
-        return false;
+        if (unit.Effects.Count == 0 || !unit.Effects.Has("targetableonlyfrommarker", now)) return false;
+        if (viewer is null || viewer.Effects.Count == 0) return true;
+        foreach (var (_, sub) in unit.Effects.On(now))
+            if (sub.Tag == "targetableonlyfrommarker" && (string?)sub.Node.Attribute("marker") is { Length: > 0 } marker
+                && viewer.Effects.Has("marker", now, m => (string?)m.Node.Attribute("id") == marker)) return false;
+        return true;
     }
 
     // ---- damage shields (SPEC §3.4) ----
