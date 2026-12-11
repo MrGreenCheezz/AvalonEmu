@@ -521,9 +521,12 @@ public static class CombatTest
               && new byte[] { 1, 2, 6, 8, 10 }.All(k => !clear.ContainsKey(k)) && L(lethal, 0) == ghoul.Id && !lethal.ContainsKey(3) && F(lethal, 2) == -39,
               $"the death clear {{0, 3 [], 4 [], 5 empty, 7 {{0}}, 9 {{0}}}} and the lethal HealthUpdate without key 3, full damage (got {Show(batch.Skip(7))})");
         var watched = Since(watcherPeer, wmark);
-        Check(watched.Select(e => e.Code).SequenceEqual([EventCodes.Attack, EventCodes.NewSilverObject, EventCodes.CastSpell, EventCodes.NewLoot, EventCodes.ActiveSpellEffectsUpdate, EventCodes.HealthUpdate])
-              && !watched[1].P.ContainsKey(12),
-              $"the watcher gets the swing's Attack, the silver pile without key 12, then the CastSpell 827, NewLoot, the death clear and the lethal hit (got {Show(watched)})");
+        var watchedRegen = watched.Where(e => e.Code == EventCodes.RegenerationHealthChanged && L(e.P, 0) == me.Id).ToList();
+        var watchedFight = watched.Where(e => e.Code != EventCodes.RegenerationHealthChanged).ToList();
+        Check(watchedRegen is [var watcherRegen] && F(watcherRegen.P, 5) > 0
+              && watchedFight.Select(e => e.Code).SequenceEqual([EventCodes.Attack, EventCodes.NewSilverObject, EventCodes.CastSpell, EventCodes.NewLoot, EventCodes.ActiveSpellEffectsUpdate, EventCodes.HealthUpdate])
+              && !watchedFight[1].P.ContainsKey(12),
+              $"the watcher gets the swing's Attack, the silver pile without key 12, the CastSpell 827, resumed regeneration, NewLoot, the death clear and the lethal hit (got {Show(watched)})");
         // The silver (stage 5c SPEC §5c.3): ghoul T4 SILVERCOINS_LOOT_ROAMING 22.5 × silvermodifier 2.494 × 0.84..0.88 = 47-49.
         var pile = (SilverPile)world.Maps.Find("0204")!.Objects[L(silver, 0)];
         Check(Convert.ToInt32(silver[2]) is >= 47 and <= 49 && L(silver, 3) == ghoul.Id && silver[4] is true && silver[6] is byte[] { Length: 16 } owner

@@ -949,9 +949,11 @@ public static class Combat
             p.Health.RegenPerSecond = 0;
         }
         if (first) Mounts.SyncRegeneration(p, now); // the mount bar stops too, mounted or not
-        if (first && p.IsMounted) p.Session.Send(PlayerCombo(p, now));
+        if (first && p.IsMounted) p.SendAround(PlayerCombo(p, now));
         p.Session.Send(new InCombatStateUpdateEvent { ddn = p.Id, cj3 = true, cj4 = c.Hit });
-        if (first && !p.IsMounted) p.Session.Send(RegenerationChanged(p, now));
+        // Observers cache the health bar's regeneration rate from NewCharacter. Send the changed bar to them too,
+        // otherwise their client keeps extrapolating the old out-of-combat rate while the owner correctly shows zero.
+        if (first && !p.IsMounted) p.SendAround(RegenerationChanged(p, now));
         if (first) p.World.Modules.UnitEvent(p.World.Modules.Hooks.EnterCombat, p); // Units.OnEnterCombat
     }
 
@@ -974,7 +976,7 @@ public static class Combat
         p.Health.RegenPerSecond = p.ComputeStats().HealthRegen;
         Mounts.SyncRegeneration(p, now);
         p.Session.Send(new InCombatStateUpdateEvent { ddn = p.Id, cj4 = true });
-        p.Session.Send(p.IsMounted ? PlayerCombo(p, now) : RegenerationChanged(p, now));
+        p.SendAround(p.IsMounted ? PlayerCombo(p, now) : RegenerationChanged(p, now));
         p.Session.Send(new InCombatStateUpdateEvent { ddn = p.Id });
         if (p.Map is { } map)
             foreach (var mob in map.Objects.Values.OfType<Mob>())
@@ -1017,7 +1019,7 @@ public static class Combat
         var c = p.Combat;
         if (!c.InCombat) return;
         var timeout = TimeSpan.FromSeconds(p.World.GameData?.InCombatActiveSeconds ?? 20);
-        if (now - c.LastAction >= timeout) EndCombat(p);
+        if (now - c.LastAction >= timeout && !p.World.Duels.Fighting(p)) EndCombat(p);
     }
 
     /// <summary>
