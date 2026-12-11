@@ -6,17 +6,22 @@ using AlbionLocal.Server.Protocol;
 namespace AlbionLocal.Server.Systems;
 
 /// <summary>
-/// A party member as the party events carry it (stageD party SPEC §7): the character Guid, its name, the avatar frame byte
-/// (PartyJoined key 10, the character's template [H]) and its role (op 234). Avatar, ring and flagging are 0 (the server has
-/// no avatars and no flagging yet), presence is always true (no away state, SPEC §8).
+/// A party member as the party events carry it (stageD party SPEC §7): the character Guid, its name, frame, avatar, avatar ring,
+/// faction and role. Presence is always true (no away state, SPEC §8).
 /// </summary>
-public sealed class PartyMember(Guid id, string name, byte frame)
+public sealed class PartyMember(Guid id, string name, byte frame, int avatar, int avatarRing, byte faction)
 {
     public Guid Id { get; } = id;
 
     public string Name { get; } = name;
 
     public byte Frame { get; } = frame;
+
+    public int Avatar { get; } = avatar;
+
+    public int AvatarRing { get; } = avatarRing;
+
+    public byte Faction { get; } = faction;
 
     /// <summary>
     /// The role of op 234 (an itemroles index; -1 = none), PartyJoined key 15 / PartyPlayerJoined key 9. <b>-1 by default</b>:
@@ -144,7 +149,8 @@ public sealed partial class Parties(World world)
         return found;
     }
 
-    private static PartyMember MemberOf(Player p) => new(p.Character.Id, p.Character.Name ?? "", (byte)p.Character.Template);
+    private static PartyMember MemberOf(Player p) =>
+        new(p.Character.Id, p.Character.Name ?? "", (byte)p.Character.Template, p.Character.Template, p.Character.AvatarRing, p.Character.Faction);
 
     /// <summary>
     /// An event to every member of <paramref name="party"/> that plays (<see cref="Online"/>), but <paramref name="except"/>; one
@@ -163,7 +169,7 @@ public sealed partial class Parties(World world)
     /// <summary>
     /// PartyJoined (230, awg) of <paramref name="party"/> for one member's client: 0 id, 2 loot mode, 4 leader, keys 8-16 one entry
     /// per member incl. the receiver, all non-null and of one length (c3g.k case 0xe6; a null array skips the object link and
-    /// the chat line): 8 Guids, 9 names, 10 frame bytes, 11 avatar / 12 ring (Int16 0), 13 flagging (packed byte 0), 14 Int32 0,
+    /// the chat line): 8 Guids, 9 names, 10 frame bytes, 11 avatar, 12 ring, 13 flagging (packed byte), 14 Int32 0,
     /// 15 roles (Int16), 16 present (true). Key 1 stays false (true would turn Leave into cast 0x15, SPEC §2). StageR: key 3 the
     /// FW reinforcements flag, keys 5-7 the party navigation, for a <paramref name="receiver"/> other than the leader only (the
     /// client starts it on any receiver, c3g.k case 0xe6, but ignores event 247 on the leader's own client).
@@ -179,17 +185,23 @@ public sealed partial class Parties(World world)
             din = [.. party.Members.Select(m => m.Id)],                 // [8]
             dio = [.. party.Members.Select(m => m.Name)],               // [9]
             dip = [.. party.Members.Select(m => m.Frame)],              // [10] byte[]
-            diq = new short[n], dir = new short[n],                     // [11] avatar, [12] ring
-            dis = new byte[n],                                          // [13] FlaggingStatus[] (packed)
+            diq = [.. party.Members.Select(m => (short)m.Avatar)],      // [11]
+            dir = [.. party.Members.Select(m => (short)m.AvatarRing)],  // [12]
+            dis = [.. party.Members.Select(m => m.Faction)],            // [13] FlaggingStatus[] (packed)
             dit = new int[n],                                           // [14]
             diu = [.. party.Members.Select(m => (short)m.Role)],        // [15]
             div = [.. Enumerable.Repeat(true, n)],                      // [16] present
         };
     }
 
-    /// <summary>PartyPlayerJoined (232, awr) of <paramref name="m"/>: 0 party id, 1 Guid, 2 name, 3 frame, 8 present, 9 role (4-7 avatar, ring, flagging, int: 0).</summary>
+    /// <summary>PartyPlayerJoined (232, awr) of <paramref name="m"/>: 0 party id, 1 Guid, 2 name, 3 frame, 4 avatar, 5 ring,
+    /// 6 flagging, 8 present, 9 role.</summary>
     private static PartyPlayerJoinedEvent PlayerJoined(Party party, PartyMember m) =>
-        new() { dj9 = party.Id, dka = m.Id, dkb = m.Name, dkc = m.Frame, dkh = true, dki = (short)m.Role };
+        new()
+        {
+            dj9 = party.Id, dka = m.Id, dkb = m.Name, dkc = m.Frame,
+            dkd = (short)m.Avatar, dke = (short)m.AvatarRing, dkf = m.Faction, dkh = true, dki = (short)m.Role,
+        };
 
     /// <summary>
     /// PartyInvitation (228, awc) from <paramref name="inviter"/>: 0 its Guid, 1 name, 5 frame; 2-4 and 7-11 0, 6 no guild. Keys 12-16
@@ -276,7 +288,10 @@ public sealed partial class Parties(World world)
         }
         _droppedAway.Remove(me);
         // Bot-party: a world bot joins as its inviter's companion member (no client, never offline, never the leader: Companions.Recruit).
-        var joiner = invitee.Bot is null ? MemberOf(invitee) : new PartyMember(me, invitee.Character.Name ?? "", (byte)invitee.Character.Template) { Owner = invite.Inviter };
+        var joiner = invitee.Bot is null
+            ? MemberOf(invitee)
+            : new PartyMember(me, invitee.Character.Name ?? "", (byte)invitee.Character.Template,
+                invitee.Character.Template, invitee.Character.AvatarRing, invitee.Character.Faction) { Owner = invite.Inviter };
         var created = party is null;
         party = Admit(party, inviter, invitee, joiner); // a new party without an inviter player was refused above
         inviter?.Session.Send(Answer(invite.InviteeName, true, false, NoReason));
@@ -407,7 +422,8 @@ public sealed partial class Parties(World world)
     public string? AddCompanion(Player owner, Player companion, int maxSize)
     {
         var me = owner.Character.Id;
-        var member = new PartyMember(companion.Character.Id, companion.Character.Name ?? "", (byte)companion.Character.Template) { Owner = me };
+        var member = new PartyMember(companion.Character.Id, companion.Character.Name ?? "", (byte)companion.Character.Template,
+            companion.Character.Template, companion.Character.AvatarRing, companion.Character.Faction) { Owner = me };
         if (Of(me) is not { } party)
         {
             _droppedAway.Remove(me);
