@@ -129,6 +129,7 @@ public static partial class SpellCasts
         "addvanityconsumablecharges", "claimloresnippet", "awardstanding", "triggerpvpchallenge", "silverspawn", "setcarriable",
         "dropcarriableobject", "playertracking", "storage", "cannotuseexit", "cannotenterhideout", "enterobjecttimeoverride",
         "useamplifiedzergdebuff", "settargetforcasterownedmobs", "turn", "teleporttohome", "killmob", "hideharvestable", "destroybuilding",
+        "townportal",
     };
 
     /// <summary>
@@ -1076,6 +1077,9 @@ public static partial class SpellCasts
                     break;
                 case "drag":
                     Drag(plan, c, spell, node, i);
+                    break;
+                case "townportal":
+                    TownPortals.Teleport(c.Caster, spell);
                     break;
                 case "awardstanding" or "triggerpvpchallenge": // stageR: the smugglers' round, the dragon altar offerings
                     foreach (var target in Targets(c, node))

@@ -227,7 +227,7 @@ public static class CharacterEntryTest
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; PRAGMA user_version=42;";
+                command.CommandText = "ALTER TABLE characters DROP COLUMN townportal_block; ALTER TABLE characters DROP COLUMN statement; ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; PRAGMA user_version=42;";
                 command.ExecuteNonQuery();
             }
             using (var migrated = new SqliteCharacterRepository(path))
@@ -243,6 +243,16 @@ public static class CharacterEntryTest
             using (var reopened = new SqliteCharacterRepository(path))
                 Check(reopened.Find("TrackingUpgrade")!.Progression!.Tracked == 123,
                     "the new tracked node persists after reopening the migrated save");
+            // v55 → v56: a save with the statement column but without the Journey Back block gets the block column at 0.
+            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "ALTER TABLE characters DROP COLUMN townportal_block; PRAGMA user_version=55;";
+                command.ExecuteNonQuery();
+            }
+            using (var v55 = new SqliteCharacterRepository(path))
+                Check(v55.Find("TrackingUpgrade") is { TownPortalBlock: 0, Progression.Tracked: 123 }, "a v55 save migrates to v56 with no Journey Back block");
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -263,7 +273,7 @@ public static class CharacterEntryTest
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; ALTER TABLE characters DROP COLUMN tutorial_opening; ALTER TABLE characters DROP COLUMN played_ms; PRAGMA user_version=35;";
+                command.CommandText = "ALTER TABLE characters DROP COLUMN townportal_block; ALTER TABLE characters DROP COLUMN statement; ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; ALTER TABLE characters DROP COLUMN tutorial_opening; ALTER TABLE characters DROP COLUMN played_ms; PRAGMA user_version=35;";
                 command.ExecuteNonQuery();
             }
             using var migrated = new SqliteCharacterRepository(path);

@@ -283,6 +283,7 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
         world.Roads.Joined(player); // stageL roads phase B: the thrown-out line
         world.Dungeons.Arrived(player); // stageH: the dungeon of the day's chat line on its floor
         world.Islands.Joined(player); // stageN labourers: on an island the houses unlocked for the build menu (224)
+        Systems.TownPortals.Joined(player); // TownPortalUpdateState after JoinFinished, including a restored mount
         // The modules last, with the client in the world and every system's arrival done: PlayerLogin after a login, ZoneEnter every Join.
         if (!_arrived) world.Modules.PlayerLogin(player, firstJoin);
         world.Modules.ZoneEnter(player, _arrived);

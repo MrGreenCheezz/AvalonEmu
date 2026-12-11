@@ -220,6 +220,7 @@ public static class Mounts
         p.Mount.SpeedBuff = false;
         p.Character.MountedSince = t;
         world.Saves.MarkChanged(p.Character);
+        TownPortals.Mounted(p);
         Log.Info("mount", $"'{p.Character.Name}' is mounted on {item.Template.Name}");
         if (world.Modules.Hooks.Mounted.Any) // the modules' Mounts.OnMounted: the gallop buff may be another spell, or none
         {
@@ -308,6 +309,7 @@ public static class Mounts
         if (dismounted is not null && item is not null) Apply(p, dismounted, item, now);
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
+        TownPortals.Dismounted(p);
         Log.Info("mount", $"'{p.Character.Name}' dismounts");
         world.Modules.MountEvent(world.Modules.Hooks.Dismount, p, item?.Template, "dismount"); // Mounts.OnDismount
     }
@@ -468,6 +470,7 @@ public static class Mounts
         Unride(p);
         SpellEffects.Send(world, p);
         SpellEffects.Refresh(world, p);
+        TownPortals.Dismounted(p);
         if (forced is not null && p.Map is { } map && item is not null)
             SpellCasts.Execute(new SpellCasts.SpellContext(p, map, forced, 0, Combat.AbilityPowerOf(p, item), null, at, t)
                 { CcAbilityPower = Combat.CcAbilityPowerOf(p, item) }, forced);
@@ -505,6 +508,7 @@ public static class Mounts
             SyncRegeneration(p, ticks);
             p.SendAround(Mounted(p, ticks, null, quick: false, full: true, facing: -1));
             if (ItemOf(p) is { } item) p.Session.Send(Network.WorldSession.ItemObject(item, inUse: false));
+            TownPortals.Dismounted(p);
         }
         RemoveObject(p, dropHalf: false);
     }

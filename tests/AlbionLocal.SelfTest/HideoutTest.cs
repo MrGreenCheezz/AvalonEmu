@@ -324,7 +324,7 @@ public static class HideoutTest
             {
                 c.Open();
                 using var cmd = c.CreateCommand();
-                cmd.CommandText = "ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; DROP TABLE hideout_homes; DROP TABLE hideouts; PRAGMA user_version=39;";
+                cmd.CommandText = "ALTER TABLE characters DROP COLUMN townportal_block; ALTER TABLE characters DROP COLUMN statement; ALTER TABLE characters DROP COLUMN overcharge; ALTER TABLE characters DROP COLUMN fame_credits; ALTER TABLE characters DROP COLUMN safe_portal; ALTER TABLE characters DROP COLUMN avatar_ring; ALTER TABLE characters DROP COLUMN portal_binding; ALTER TABLE progression DROP COLUMN tracked; DROP TABLE hideout_homes; DROP TABLE hideouts; PRAGMA user_version=39;";
                 cmd.ExecuteNonQuery();
             }
             using (var migrated = new SqliteCharacterRepository(path))
@@ -334,7 +334,7 @@ public static class HideoutTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 54, "schema version 54");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 56, "schema version 56");
             }
         }
         finally { Directory.Delete(dir, true); }

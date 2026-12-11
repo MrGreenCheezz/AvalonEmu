@@ -150,6 +150,7 @@ public sealed partial class WorldSession
         SendEvent(new InventoryStateEvent { ck0 = from.ObjectIds(), ck2 = from.Id, ck3 = req.rp });
         foreach (var item in changed.Distinct()) SendItem(item);
         SendEvent(new InventoryStateEvent { ck0 = to.ObjectIds(), ck2 = to.Id, ck3 = req.rr });
+        if (moved.Count > 0) Systems.TownPortals.StorageWithdrawal(player, from, to); // shift+click out of the vault blocks Journey Back too
         if (moved.Count > 0) player.SaveItems();
         var into = player.OpenVaults.ContainsKey(to.Id);
         Log.Info(Name, $"'{player.Character.Name}' moved {(moved.Count == 0 ? "nothing" : string.Join(", ", moved))} {(into ? "into" : "out of")} the vault");

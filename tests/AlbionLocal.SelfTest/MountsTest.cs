@@ -36,6 +36,7 @@ public static class MountsTest
         ("mounts: a selected skin is sent as ChangeMountSkin after the first Mounted, on a mounted rejoin, and to a new observer", MountSkinRestored),
         ("mounts: a dismounted mount object sends the mount and mount-skin item indices in NewMountObject", MountSkinAfterDismount),
         ("mounts: damage removes ordinary gallop and resets its timer, while the fire drake keeps its damage-proof gallop", GallopDamageRules),
+        ("town portal: mounted Journey Back uses fixed slot 23, publishes availability and honors the server block", JourneyBack),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -133,6 +134,47 @@ public static class MountsTest
     private static void Off(WorldSession s, Player p) => Send(s, new MountRequest { wf = p.World.GameNow });
 
     private static void Stop(WorldSession s, Vector2 at, float facing = 0) => Send(s, new MoveRequest { wf = GameTime.Now, v6 = [at.X, at.Y], v8 = [at.X, at.Y], v7 = facing });
+
+    private static void JourneyBack()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (session, peer, me) = Join(arena, "JourneyBack");
+        Check(!Since(peer, 0).Any(e => e.Code == EventCodes.TownPortalUpdateState),
+              "the Join of an unmounted, unblocked character sends no TownPortalUpdateState (the client's default 0)");
+        Ride(session, me);
+        arena.Run(3.1);
+        var available = Since(peer, 0).LastOrDefault(e => e.Code == EventCodes.TownPortalUpdateState);
+        Check(available.P is { } state && L(state, 0) == me.Id && Convert.ToByte(state[1]) == 1,
+              "the completed mount publishes TownPortalUpdateState Available");
+
+        lock (world.Sync) me.Character.LastCity = "0204";
+        me.Character.Silver = Math.Max(me.Character.Silver, TownPortals.Cost(me));
+        var mark = peer.Responses.Count;
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 23, d0 = Id("TOWN_PORTAL_SHORT"), d1 = me.Id, d4 = 1 });
+        Check(peer.Responses.Count == mark && me.IsMounted && me.Combat.Channel is { Parent.Name: "TOWN_PORTAL_SHORT" },
+              "mounted Journey Back slot 23 starts its channel without dismounting");
+
+        var blockedMark = peer.Events.Count;
+        TownPortals.Block(me, TownPortals.BlockState.PlayerToPlayerTrade, "test");
+        Check(me.Combat.TownPortalBlock == TownPortals.BlockState.PlayerToPlayerTrade
+              && Since(peer, blockedMark).Any(e => e.Code == EventCodes.TownPortalUpdateState
+                  && Convert.ToByte(e.P[1]) == (byte)TownPortals.BlockState.PlayerToPlayerTrade),
+              "a player trade blocks Journey Back and publishes TownPortalState 3");
+        Check(arena.Characters.Save(me.Character.Clone())
+              && arena.Characters.Find(me.Character.Id)?.TownPortalBlock == (byte)TownPortals.BlockState.PlayerToPlayerTrade,
+              "the Journey Back block survives a character save and reload");
+        // The block came during the channel: at its end the checks run again, so no teleport and no charge.
+        var silver = me.Character.Silver;
+        var endMark = peer.Events.Count;
+        arena.Run(16);
+        Check(me.Combat.Channel is null && me.Map is not null && peer.Responses.Count == mark && me.Character.Silver == silver
+              && Since(peer, endMark).Any(e => e.Code == EventCodes.SystemMessage && e.P[0] is string text && text.StartsWith("Journey Back refused", StringComparison.Ordinal)),
+              "a block set during the channel stops the teleport at its end: no ChangeCluster, no silver taken, a system message");
+        TownPortals.Clear(me);
+        Check(me.Combat.TownPortalBlock == TownPortals.BlockState.None,
+              "clearing the server block restores Journey Back availability");
+    }
 
     private static bool Has(Dictionary<byte, object?> p, params byte[] keys) => keys.All(p.ContainsKey);
 
