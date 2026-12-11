@@ -139,6 +139,12 @@ public sealed class SpellTemplate
     public float? ProjectileSpeed { get; init; }
 
     /// <summary>
+    /// The longest timeoffset of its OnSpellHit spellvfx (MULTISHOT2_EFFECT 0.22): the client's impact visual delay after the spell's
+    /// effect starts. Area effects that start a visible projectile use it to align their first hit.
+    /// </summary>
+    public float OnSpellHitTimeOffset { get; init; }
+
+    /// <summary>
     /// The effect children in document order, detached: exactly the client's effect list (bi1.d4), the children whose tag is
     /// <see cref="Registered"/>, so index i here is the client effect index i (ActiveSpellEffectsUpdate key 7 groups,
     /// NewSpellEffectArea key 5, ForcedMovement key 8). The projectile is read into <see cref="ProjectileSpeed"/> instead.
@@ -190,6 +196,11 @@ public sealed class SpellTemplate
             CastableWhenSilenced = Bool(e, "castablewhensilenced"),
             CastableWhenStunned = Bool(e, "castablewhenstunned"),
             ProjectileSpeed = projectile is not null && Float(projectile, "flyspeed") is > 0 and var speed ? speed : null,
+            OnSpellHitTimeOffset = e.Descendants("spellvfx")
+                .Where(v => string.Equals((string?)v.Attribute("event"), "OnSpellHit", StringComparison.OrdinalIgnoreCase))
+                .Select(v => Float(v, "timeoffset"))
+                .DefaultIfEmpty(0)
+                .Max(),
             HasChannel = e.Element("channelingspell") is not null,
             Channel = kind == "channelingspell" ? ChannelInfo.From(e) : null,
             // A channelling child is a spell of its own (the next id) and not registered: no effect of this one.

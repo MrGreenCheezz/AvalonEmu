@@ -30,6 +30,10 @@ public static class CombatTest
         ("combat: T4 axe at IP 945 on a ghoul: auto 39, AXESMASH 201 after 0.4 s, observer events, refusals, instant spell, kill batch, loot bag, corpse, respawn", AxeFight),
         ("combat: fire staff at IP 1050: FIRESTAFFBOLT2 after 0.8 s with energy 8, projectile hit, 4 ticks over time, CastCancel, combat timeout", FireStaff),
         ("combat: BURNINGARROWS explodes at the ranged auto-attack impact, not when the arrow leaves the bow", BurningArrowsImpact),
+        ("combat: POISONARROW consumes one BURNINGARROWS charge and explodes at its projectile impact, not at cast end", BurningArrowsPoisonArrowImpact),
+        ("combat: MULTISHOT2 consumes BURNINGARROWS at its area hit, after cast end", BurningArrowsMultishotImpact),
+        ("combat: MULTISHOT2 uses the mob target circle when auto-aim clamps the ground point to cast range", BurningArrowsMultishotTargetCircle),
+        ("combat: audit every auto-aimed item skillshot area", AutoAimSkillshotAudit),
         ("loot: shift+click from a bag into stacks, a full inventory and a freed slot (InventoryMoveGivenItems counts)", LootIntoStacks),
         ("loot: roll rates of the 18 captured kills (loot.xml, total loot factor, black market chance; fixed seed) and the Economy/Loot config", LootRates),
         ("loot balance: a T5 CORRUPTED_HERETIC_CHEST_RARE under the pve preset, 300 rolls: average items and gear, tier sanity, BM soft cap (loot-balance SPEC)", LootBalance),
@@ -736,7 +740,153 @@ public static class CombatTest
 
         arena.Run(1);
         Check(nearby.Health.At(world.GameNow) < before,
-              "the explosion lands with the arrow impact and damages the nearby enemy");
+              $"the explosion lands with the arrow impact and damages the nearby enemy "
+              + $"({before:0.#} -> {nearby.Health.At(world.GameNow):0.#}, charges {me.Effects.Find(buff.Id, me.Id)?.Stacks})");
+    }
+
+    private static void BurningArrowsPoisonArrowImpact()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T4_2H_BOW") { Active = ["POISONARROW", "BURNINGARROWS", null] };
+        var (session, _, me) = arena.Join("PoisonArrows", weapon);
+        var map = me.Map!;
+        var target = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(10, 0));
+        var nearby = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(12, 0));
+        var buff = Client.Spells!.Template("BURNINGARROWS")!;
+        var poison = Client.Spells.Template("POISONARROW")!;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, buff, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow), buff);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 10 }, "BURNINGARROWS starts with 10 charges");
+
+        var targetBefore = target.Health.At(world.GameNow);
+        var nearbyBefore = nearby.Health.At(world.GameNow);
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 0, d0 = poison.Id, d1 = target.Id, d4 = 0 });
+        arena.Run(0.05);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 10 }
+              && Math.Abs(target.Health.At(world.GameNow) - targetBefore) < 0.01f
+              && Math.Abs(nearby.Health.At(world.GameNow) - nearbyBefore) < 0.01f,
+              "POISONARROW has not consumed a charge or exploded while its projectile is in flight");
+
+        arena.Run(0.3);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 9 }
+              && target.Health.At(world.GameNow) < targetBefore
+              && nearby.Health.At(world.GameNow) < nearbyBefore,
+              "POISONARROW consumes one charge and applies the explosion damage at projectile impact");
+    }
+
+    private static void BurningArrowsMultishotImpact()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T4_2H_BOW") { Active = ["MULTISHOT2", "BURNINGARROWS", null] };
+        var (session, peer, me) = arena.Join("MultishotArrows", weapon);
+        var buff = Client.Spells!.Template("BURNINGARROWS")!;
+        var multishot = Client.Spells.Template("MULTISHOT2")!;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, buff, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow), buff);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 10 }, "BURNINGARROWS starts with 10 charges");
+
+        var requestUtc = DateTime.UtcNow;
+        var requestTicks = world.GameNow;
+        lock (world.Sync)
+            me.Movement = new MovementState(arena.Stand, arena.Stand + new Vector2(10, 0), 5, requestUtc.AddSeconds(-1.3))
+            {
+                Direction = 90,
+            };
+        var castPosition = me.PositionAt(requestUtc);
+        var target = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL",
+            castPosition - arena.Stand + new Vector2(multishot.CastRange - 1, 0));
+        var targetBefore = target.Health.At(world.GameNow);
+        var aim = target.Position;
+        var mark = peer.Events.Count;
+        Send(session, new CastStartRequest { wf = requestTicks, dx = 0, d0 = multishot.Id, d2 = aim, d4 = 1 });
+        arena.Run(0.1);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 10 }
+              && Math.Abs(target.Health.At(world.GameNow) - targetBefore) < 0.01f,
+              "MULTISHOT2 has not consumed a charge or dealt area damage before its 0.2 s hit");
+
+        arena.Run(0.15);
+        var seen = Since(peer, mark);
+        var castFinished = seen.FindIndex(e => e.Code == EventCodes.CastFinished);
+        var castSpell = seen.FindIndex(e => e.Code == EventCodes.CastSpell);
+        var area = seen.FindIndex(e => e.Code == EventCodes.NewSpellEffectArea);
+        Check(castFinished >= 0 && castSpell > castFinished && area > castSpell,
+            $"MULTISHOT2 finishes, casts and creates its cone in order (events {Show(seen)})");
+        var castEnd = L(seen[castFinished].P, 5);
+        var castOrigin = me.PositionAt(requestUtc + TimeSpan.FromTicks(castEnd - requestTicks));
+        var areaOrigin = new Vector2(((float[])seen[area].P[2])[0], ((float[])seen[area].P[2])[1]);
+        var hitTimeOrigin = me.PositionAt(DateTime.UtcNow);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 10 }
+              && Vector2.Distance(areaOrigin, castOrigin) < 1.5f
+              && Vector2.Distance(areaOrigin, hitTimeOrigin) > 0.5f
+              && Math.Abs(target.Health.At(world.GameNow) - targetBefore) < 0.01f,
+              $"MULTISHOT2's cone starts at the cast-end position, after CastSpell while its arrows are still in flight "
+              + $"(area {areaOrigin}, cast end {castOrigin}, hit time {hitTimeOrigin}, charges {me.Effects.Find(buff.Id, me.Id)?.Stacks}; events {Show(seen)})");
+
+        arena.Run(0.2);
+        seen = Since(peer, mark);
+        var castSpellHit = L(seen[castSpell].P, 5);
+        var areaCreated = L(seen[area].P, 6);
+        var hit = seen.FindIndex(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == target.Id);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 9 }
+              && castSpellHit == areaCreated
+              && hit > area && hit >= 0
+              && L(seen[hit].P, 1) - areaCreated >= SpellCasts.Seconds(0.22)
+              && L(seen[hit].P, 1) - areaCreated <= SpellCasts.Seconds(0.3)
+              && target.Health.At(world.GameNow) < targetBefore,
+              $"MULTISHOT2 consumes one charge and hits 0.22 s after its area starts the arrow VFX (events {Show(seen)})");
+    }
+
+    private static void BurningArrowsMultishotTargetCircle()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T4_2H_BOW") { Active = ["MULTISHOT2", "BURNINGARROWS", null] };
+        var (session, peer, me) = arena.Join("MultishotTargetCircle", weapon);
+        var buff = Client.Spells!.Template("BURNINGARROWS")!;
+        var multishot = Client.Spells.Template("MULTISHOT2")!;
+        var ghoul = Store.Mobs.Find("T4_MOB_ROAMING_UNDEAD_GHOUL")!;
+        Check(ghoul.TargetRadius > ghoul.CollisionRadius,
+            $"the ghoul target circle {ghoul.TargetRadius:0.###} m is larger than its physical radius {ghoul.CollisionRadius:0.###} m");
+
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, buff, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow), buff);
+        var target = arena.Spawn(ghoul.Name, new Vector2(multishot.CastRange + ghoul.TargetRadius, 0));
+        var aim = me.PositionAt(DateTime.UtcNow) + new Vector2(multishot.CastRange, 0);
+        var before = target.Health.At(world.GameNow);
+        var mark = peer.Events.Count;
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 0, d0 = multishot.Id, d2 = aim, d4 = 1 });
+        arena.Run(0.6);
+
+        var seen = Since(peer, mark);
+        Check(me.Effects.Find(buff.Id, me.Id) is { Stacks: 9 }
+              && target.Health.At(world.GameNow) < before
+              && seen.Any(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == target.Id),
+            $"MULTISHOT2 reaches a target whose center is outside castrange but whose target circle touches the auto-aimed 13 m point "
+            + $"(center {Vector2.Distance(me.PositionAt(DateTime.UtcNow), target.Position):0.###} m, target radius {ghoul.TargetRadius:0.###} m, "
+            + $"charges {me.Effects.Find(buff.Id, me.Id)?.Stacks}; events {Show(seen)})");
+    }
+
+    private static void AutoAimSkillshotAudit()
+    {
+        var spells = Client.Spells!;
+        var activeItems = spells.Items.Values.SelectMany(s => s.Active).SelectMany(ids => ids).ToHashSet();
+        var found = Enumerable.Range(0, spells.Count)
+            .Select(spells.Template)
+            .OfType<SpellTemplate>()
+            .Where(spell => activeItems.Contains(spell.Id) && spell.Effects.Any(effect =>
+                effect.Name.LocalName == "spelleffectarea"
+                && (effect.Attribute("skillshotindicatormin") is not null || effect.Attribute("skillshotindicatormax") is not null)))
+            .OrderBy(spell => spell.Name, StringComparer.Ordinal)
+            .ToList();
+        var names = string.Join(", ", found.Select(spell => $"{spell.Name} ({spell.Id}, range {spell.CastRange:0.###})"));
+        Console.WriteLine($"auto-aimed item skillshot areas: {found.Count}: {names}");
+        Check(found.Any(spell => spell.Name == "MULTISHOT2"),
+            $"the client's auto-aimed skillshot audit includes MULTISHOT2 and all equipped item abilities with that area marker ({names})");
     }
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
