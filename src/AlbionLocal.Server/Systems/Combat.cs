@@ -526,16 +526,27 @@ public static class Combat
         }
         var tag = attacker.Template.NameLocaTag ?? attacker.Template.Name;
         Knockdown.Start(target, attacker.Id, tag.StartsWith('@') ? tag : "@" + tag, ticks);
+        KnockdownWear(target, ticks);
+    }
+
+    /// <summary>Pve:KnockdownWear: the share of its items' durability a PvE knockdown just begun takes (0 = none, as official).</summary>
+    private static void KnockdownWear(Player target, long ticks)
+    {
+        var world = target.World;
         if (world.Config.PveKnockdownWear is > 0 and var share && target.Combat.Down is { Kind: KnockdownKind.Pve })
-            Pvp.WearAll(target, (world.GameData?.KnockedOutLoss ?? DurabilityLossRule.KnockedOut) with { MinFactor = share, MaxFactor = share }, ticks); // Pve:KnockdownWear
+            Pvp.WearAll(target, (world.GameData?.KnockedOutLoss ?? DurabilityLossRule.KnockedOut) with { MinFactor = share, MaxFactor = share }, ticks);
     }
 
     /// <summary>
     /// Damage or health cost a player applies to itself: shields and the health floor still apply, then the
-    /// normal HealthUpdate. There is no PvP relation, crime, resilience or reflect. It never takes the last health point
-    /// (<see cref="SelfDamageFloor"/>): one's own spell neither knocks down nor kills. A death here would have the caster as its
-    /// own killer, and a kill pays the fame of the victim's gear, a kill history row and the PvP goals to the killer
-    /// (<see cref="Death.Kill"/>) [a local rule: what the official server does at 0 is not captured].
+    /// normal HealthUpdate. There is no PvP relation, crime, resilience or reflect. At 0 the player is knocked down as by a
+    /// mob (<see cref="Knockdown.Start"/>: a PvE knockdown with itself as the causer, as the GM .kill; Pve:KnockdownWear
+    /// applies), in a lethal cluster too. The official patch notes of 19 June 2023 name it ("downing yourself with
+    /// Bloodthirsty Blade", "Invaders ... downing themselves"), and the first of them fixed that it was handled as a player's
+    /// knockdown. It is never a death by its own hand: <see cref="Death.Kill"/> with the caster as the killer would pay it the
+    /// fame of its own gear, a kill history row and the PvP goals. Down in a lethal cluster it can be executed, and its die
+    /// button is a death without a killer (<see cref="Death.Suicide"/>) [infer: the official server's rule there is not
+    /// captured]. A bot that is no companion keeps its last health point: its defeat is BotCombat's alone.
     /// </summary>
     public static void DamageSelf(Player target, double amount, EffectType type, HitOrigin origin, short spell, long ticks, AlbionEvent? hit = null)
     {
@@ -554,7 +565,7 @@ public static class Combat
         var raw = damage;
         damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, target, origin, spell));
         var left = (float)SpellEffects.Clamp(world, target, health, Math.Max(0, health - damage), ticks);
-        left = Math.Max(left, Math.Min(health, SelfDamageFloor)); // never the last health point (see the summary)
+        if (target.IsBot && !target.IsCompanion) left = Math.Max(left, Math.Min(health, 1)); // a bot never downs itself (see the summary)
         if (left > Math.Max(0, health - damage)) damage = health - left;
         if (damage > 0) Mounts.Cancel(target, "damage");
         if (damage > 0 || raw <= 0)
@@ -569,12 +580,15 @@ public static class Combat
         }
         if (raw > 0) SpellEffects.EnergyOnDamage(target, ticks);
         SpellEffects.Break(world, target, "damage", ticks);
-        SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
-        if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
+        if (left > 0)
+        {
+            SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
+            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
+            return;
+        }
+        Knockdown.Start(target, target.Id, target.Character.Name, ticks);
+        KnockdownWear(target, ticks);
     }
-
-    /// <summary>The health a self-inflicted cost leaves at least (<see cref="DamageSelf"/>).</summary>
-    public const float SelfDamageFloor = 1;
 
     /// <summary>
     /// <paramref name="mob"/> stops fighting (its reset, SPEC §5d.3): it leaves the enemies of every player on its map, and

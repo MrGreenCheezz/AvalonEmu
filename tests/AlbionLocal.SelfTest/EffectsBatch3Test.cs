@@ -160,16 +160,19 @@ public static class EffectsBatch3Test
             $"SACRIFICE_HEAL pays {casterLoss:0.#} self damage (want {expectedLoss:0.#}) and heals the ally "
             + $"{allyGain:0.#} afterward");
 
-        // The cost never takes the last health point: no knockdown or death by one's own spell (a self-kill would be paid as a kill).
+        // A cost above the health left downs the caster as a mob's hit would (the official "downing yourself"): a PvE knockdown
+        // with itself as the causer, never a death by its own hand (which would be paid to it as a kill).
+        mark = peer.Events.Count;
         lock (world.Sync)
         {
             me.Health.Set(me.Health.Max * 0.05f, world.GameNow);
             SpellCasts.Execute(new SpellCasts.SpellContext(me, map, sacrifice, 2, 100, ally,
                 ally.PositionAt(DateTime.UtcNow), world.GameNow), sacrifice);
         }
-        Check(me.Combat.Down is null && me.Health.At(world.GameNow) is var low && low >= Combat.SelfDamageFloor && low < me.Health.Max * 0.05f,
-            $"SACRIFICE_HEAL at 5 % health leaves {Combat.SelfDamageFloor:0} health and the caster standing "
-            + $"(got {me.Health.At(world.GameNow):0.##}, down {me.Combat.Down?.Kind.ToString() ?? "no"})");
+        var died = Since(peer, mark).Count(e => e.Code == EventCodes.Died);
+        Check(me.Combat.Down is { Kind: KnockdownKind.Pve } down && down.Killer == me.Id && died == 0,
+            $"SACRIFICE_HEAL at 5 % health knocks its caster down as a mob would, itself the causer, no death "
+            + $"(down {me.Combat.Down?.Kind.ToString() ?? "no"} by {me.Combat.Down?.Killer.ToString() ?? "-"}, me {me.Id}, {died} Died)");
     }
 
     private static void PunchComboIgnoresArmor()

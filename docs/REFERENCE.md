@@ -510,9 +510,11 @@ IMMUNEAREA_SEA's marker pair (its caster can be attacked only by units inside it
 home point; the cluster queue spell only tells the player that this server has no queue; the mounted Journey Back
 (townportal, Systems.TownPortals) teleports to the home city for its silver cost after the 15 s channel and is blocked
 after a trade, a bank withdrawal or a market fetch until the next arrival in a city or hideout (the recovery vault and loot
-bags do not set the block). A health cost a spell takes from its own caster (SACRIFICE_HEAL, the Abyssal Depths' shutdown
-damage) never takes the last health point [a local rule]. Not done: the developer cheats (movefreely is only listed). Not
-checked in the client yet.
+bags do not set the block). A health cost a spell takes from its own caster (SACRIFICE_HEAL, the blood blade, the Abyssal
+Depths' shutdown damage) can take the last health: the caster is knocked down as by a mob, with itself as the causer (the
+official patch notes of 19 June 2023: "downing yourself with Bloodthirsty Blade"), in a lethal zone too, and never dies by
+its own hand (no kill is paid for it; a bot keeps its last health point). Not done: the developer cheats (movefreely is
+only listed). Not checked in the client yet.
 
 Stage 5e (SPEC §5e): mobs do not kill a player, they knock it down (the PvE knockdown of gamedata DeathSettings). At 0
 health the player falls with the "knocked down by @mob" screen (KnockedDown), out of combat; every mob drops it and
