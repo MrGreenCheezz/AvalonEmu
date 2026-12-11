@@ -118,9 +118,9 @@ public static class PartyTest
         using var town = new Town(maxSize: 3);
         var (a, b, c, d) = (town.Join("Anna", 5), town.Join("Boris", 10), town.Join("Carl", 300), town.Join("Dora", 310));
         var parties = town.World.Parties;
-        (a.Player.Character.Template, a.Player.Character.AvatarRing) = (4, 2);
-        (b.Player.Character.Template, b.Player.Character.AvatarRing) = (5, 3);
-        (c.Player.Character.Template, c.Player.Character.AvatarRing) = (6, 4);
+        (a.Player.Character.Template, a.Player.Character.Appearance, a.Player.Character.AvatarRing) = (4, 1, 2);
+        (b.Player.Character.Template, b.Player.Character.Appearance, b.Player.Character.AvatarRing) = (5, 2, 3);
+        (c.Player.Character.Template, c.Player.Character.Appearance, c.Player.Character.AvatarRing) = (6, 3, 4);
 
         // 1. A invites B by Guid: exactly {253, 255, 0 "Boris"} rc 0; B gets 228 {0 A, 1 "Anna"} without key 12; C nothing.
         var (bm, cm) = (b.Peer.Events.Count, c.Peer.Events.Count);
@@ -170,10 +170,10 @@ public static class PartyTest
         var id = Convert.ToInt32(j[0]);
         Check(id != 0 && Convert.ToInt32(Of(a, EventCodes.PartyJoined, am)[0][0]) == id && G(j[4]) == a.Id && !j.ContainsKey(2) && !j.ContainsKey(1),
               "the same party id ≠ 0, key 4 the leader A, no key 2 (FreeLoot) and no key 1");
-        Check(j[8] is byte[] { Length: 32 } && j[9] is string[] and ["Anna", "Boris"] && j[10] is byte[] { Length: 2 }
+        Check(j[8] is byte[] { Length: 32 } && j[9] is string[] and ["Anna", "Boris"] && j[10] is byte[] and [1, 2]
               && j[11] is short[] and [4, 5] && j[12] is short[] and [2, 3] && j[13] is byte[] { Length: 2 }
               && j[14] is int[] { Length: 2 } && j[15] is short[] { Length: 2 } && j[16] is bool[] and [true, true],
-              "keys 8-16: Guids, names, frames, avatars [4,5], rings [2,3], factions, ints, roles and presence");
+              "keys 8-16: Guids, names, body types [1,2], avatars [4,5], rings [2,3], factions, ints, roles and presence");
         Check(Of(a, EventCodes.PartyInvitationAnswer, am) is [var yes] && yes[1] is true && yes[0] is "Boris", "A gets 239 {0 Boris, 1 true}");
         Check(Invite(b, c) == Parties.NotLeader && Invite(c, a) == Parties.TargetInParty, "a non-leader invite: 9007; a target in a party: 9002");
 
@@ -181,13 +181,14 @@ public static class PartyTest
         (am, bm, cmark) = (a.Peer.Events.Count, b.Peer.Events.Count, c.Peer.Events.Count);
         Into(a, c);
         Check(new[] { a, b }.All(x => Of(x, EventCodes.PartyPlayerJoined, x == a ? am : bm) is [var pj] && Convert.ToInt32(pj[0]) == id
-                  && G(pj[1]) == c.Id && pj[2] is "Carl" && Convert.ToInt16(pj[4]) == 6 && Convert.ToInt16(pj[5]) == 4
+                  && G(pj[1]) == c.Id && pj[2] is "Carl" && Convert.ToByte(pj[3]) == 3
+                  && Convert.ToInt16(pj[4]) == 6 && Convert.ToInt16(pj[5]) == 4
                   && Convert.ToByte(pj.GetValueOrDefault((byte)6)) == c.Player.Character.Faction && pj[8] is true),
-              "A and B: 232 carries Carl's avatar 6, ring 4, faction, present and role");
+              "A and B: 232 carries Carl's body type 3, avatar 6, ring 4, faction, present and role");
         Check(Of(c, EventCodes.PartyJoined, cmark) is [var jc] && jc[9] is string[] and ["Anna", "Boris", "Carl"]
-              && jc[11] is short[] and [4, 5, 6] && jc[12] is short[] and [2, 3, 4]
+              && jc[10] is byte[] and [1, 2, 3] && jc[11] is short[] and [4, 5, 6] && jc[12] is short[] and [2, 3, 4]
               && !Of(c, EventCodes.PartyPlayerJoined, cmark).Any(),
-              "C: 230 carries all avatars and rings, no 232");
+              "C: 230 carries all body types, avatars and rings, no 232");
         Check(Invite(a, d) == Parties.PartyFull, "a full party (Party:MaxSize 3): 9012");
     }
 
