@@ -8,6 +8,14 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
+    /// <summary>UpdateCharacterStatement (290, ab5 {0 the message}): RC 0 and FriendUpdated to the character and its online friends.</summary>
+    [Handles(OperationCodes.UpdateCharacterStatement, Status = SessionStatus.InWorld)]
+    private AlbionResponse? UpdateCharacterStatement(UpdateCharacterStatementRequest req)
+    {
+        if (Player is { } player) world.Social.SetStatement(player, req.ahd);
+        return new GenericResponse();
+    }
+
     /// <summary>FriendInvite (266, s6 {0 name}) → aez: RC 0 / 10649 with the target's entry, else an RcOpFriendInvite code.</summary>
     [Handles(OperationCodes.FriendInvite, Status = SessionStatus.InWorld)]
     private AlbionResponse? FriendInvite(FriendInviteRequest req) => Player is { } player ? world.Social.Invite(player, req.l0) : null;

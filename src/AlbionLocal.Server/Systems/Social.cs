@@ -39,6 +39,9 @@ public sealed class Social
     public const short Refused = 1, PlayerNotFound = 10640, CantInviteYourself = 10641, AlreadyInvited = 10642, FriendLimitReached = 10644,
         OtherFriendLimitReached = 10645, RequestLimitReached = 10646, OtherRequestLimitReached = 10647, AlreadyFriends = 10648, AddedAsFriend = 10649;
 
+    /// <summary>Maximum UTF-16 length kept from UpdateCharacterStatement.</summary>
+    public const int StatementLimit = 500;
+
     // MutePlayerUpdate key 1 (mode) and key 2 (the reason of mode 3; c37.c(g7s) throws on any other value, SPEC §1.6).
     public const int MuteFullList = 0, MuteAdded = 1, MuteRemoved = 2, MuteError = 3;
     public const int MuteLimit = 1, MuteUnknown = 2, MuteNotMuted = 3, MuteSelf = 4, MuteAlready = 5;
@@ -103,7 +106,8 @@ public sealed class Social
         else if (_online.Contains(character)) _missed.Add(character);
     }
 
-    private static SocialProfile ProfileOf(Character c) => new(c.Name, c.Template, c.Faction, c.LastLeftAt);
+    private static SocialProfile ProfileOf(Character c) =>
+        new(c.Name, c.Statement, c.Template, c.AvatarRing, c.Appearance, c.Faction, c.LastLeftAt);
 
     /// <summary>What the lists show of <paramref name="character"/>: its live character when it plays, else the stored profile (read once from the repository).</summary>
     private SocialProfile? Profile(Guid character)
@@ -123,8 +127,8 @@ public sealed class Social
 
     /// <summary>
     /// FriendInfos (295, ao9) of <paramref name="me"/>'s friends: ten parallel arrays, all present and of one length (empty without a
-    /// friend): 0 Guid, 1 name, 2 online, 3/4 avatar and ring (0: not stored here), 5 faction, 6 character type (the template
-    /// [inference]), 7 alliance "", 8 guild name, 9 last seen.
+    /// friend): 0 Guid, 1 name, 2 online, 3/4 avatar and ring, 5 faction, 6 character type (the body template), 7 personal message,
+    /// 8 guild name, 9 last seen.
     /// </summary>
     public FriendInfosEvent FriendInfos(Guid me)
     {
@@ -133,8 +137,9 @@ public sealed class Social
         return new FriendInfosEvent
         {
             cbj = [.. rows.Select(x => x.id)], cbk = [.. rows.Select(x => x.p!.Name)], cbl = [.. rows.Select(x => Online(x.id))],
-            cbm = new short[n], cbn = new short[n], cbo = [.. rows.Select(x => x.p!.Faction)], cbp = [.. rows.Select(x => (byte)x.p!.Template)],
-            cbq = [.. rows.Select(_ => "")], cbr = [.. rows.Select(x => GuildName(x.id))], cbs = [.. rows.Select(x => LastSeen(x.id, x.p!))],
+            cbm = [.. rows.Select(x => (short)x.p!.Avatar)], cbn = [.. rows.Select(x => (short)x.p!.AvatarRing)],
+            cbo = [.. rows.Select(x => x.p!.Faction)], cbp = [.. rows.Select(x => x.p!.Appearance)],
+            cbq = [.. rows.Select(x => x.p!.Statement)], cbr = [.. rows.Select(x => GuildName(x.id))], cbs = [.. rows.Select(x => LastSeen(x.id, x.p!))],
         };
     }
 
@@ -146,8 +151,9 @@ public sealed class Social
         var n = rows.Count;
         return new FriendRequestInfosEvent
         {
-            ccg = incoming, cch = [.. rows.Select(x => x.id)], cci = [.. rows.Select(x => x.p!.Name)], ccj = [.. rows.Select(_ => "")],
-            cck = new short[n], ccl = new short[n], ccm = [.. rows.Select(x => x.p!.Faction)], ccn = [.. rows.Select(x => (byte)x.p!.Template)],
+            ccg = incoming, cch = [.. rows.Select(x => x.id)], cci = [.. rows.Select(x => x.p!.Name)], ccj = [.. rows.Select(x => x.p!.Statement)],
+            cck = [.. rows.Select(x => (short)x.p!.Avatar)], ccl = [.. rows.Select(x => (short)x.p!.AvatarRing)],
+            ccm = [.. rows.Select(x => x.p!.Faction)], ccn = [.. rows.Select(x => x.p!.Appearance)],
         };
     }
 
@@ -169,12 +175,16 @@ public sealed class Social
         if (!accepted || Profile(who) is not { } p) return new FriendRequestAnsweredEvent { cbx = who, cb7 = accepted };
         return new FriendRequestAnsweredEvent
         {
-            cbx = who, cby = p.Name, cbz = Online(who), cb2 = p.Faction, cb3 = (byte)p.Template, cb4 = "", cb5 = GuildName(who), cb6 = LastSeen(who, p), cb7 = true,
+            cbx = who, cby = p.Name, cbz = Online(who), cb0 = (short)p.Avatar, cb1 = (short)p.AvatarRing,
+            cb2 = p.Faction, cb3 = p.Appearance, cb4 = p.Statement, cb5 = GuildName(who), cb6 = LastSeen(who, p), cb7 = true,
         };
     }
 
-    /// <summary>FriendRequest (293, ape) of <paramref name="from"/>: 0 Guid, 1 name, 2 "", 3/4 avatar 0, 5 faction, 6 character type.</summary>
-    private FriendRequestEvent RequestEvent(Guid from, SocialProfile p) => new() { cb9 = from, cca = p.Name, ccb = "", cce = p.Faction, ccf = (byte)p.Template };
+    /// <summary>FriendRequest (293, ape) of <paramref name="from"/>: 0 Guid, 1 name, 2 "", 3/4 avatar and ring, 5 faction, 6 body type.</summary>
+    private FriendRequestEvent RequestEvent(Guid from, SocialProfile p) => new()
+    {
+        cb9 = from, cca = p.Name, ccb = p.Statement, ccc = (short)p.Avatar, ccd = (short)p.AvatarRing, cce = p.Faction, ccf = p.Appearance,
+    };
 
     // ---- the game's hooks ----
 
@@ -249,17 +259,31 @@ public sealed class Social
     }
 
     /// <summary>
-    /// The character's entry changed (its guild: created, joined, left, kicked, disbanded; Guilds) [choice, SPEC §2.6]: FriendUpdated
-    /// (300) to its online friends.
+    /// The character's entry changed (avatar, customization, personal message, guild): FriendUpdated (300) to the character and its
+    /// online friends.
     /// </summary>
     public void Updated(Guid character)
     {
         if (!_friends.TryGetValue(character, out var friends) || friends.Count == 0 || Profile(character) is not { } p) return;
         var e = new FriendUpdatedEvent
         {
-            cco = character, ccp = p.Name, ccq = Online(character), cct = p.Faction, ccu = (byte)p.Template, ccv = "", ccw = GuildName(character), ccx = LastSeen(character, p),
+            cco = character, ccp = p.Name, ccq = Online(character), ccr = (short)p.Avatar, ccs = (short)p.AvatarRing,
+            cct = p.Faction, ccu = p.Appearance, ccv = p.Statement, ccw = GuildName(character), ccx = LastSeen(character, p),
         };
+        Send(character, e);
         foreach (var f in friends) Send(f, e);
+    }
+
+    /// <summary>UpdateCharacterStatement (290): save the editable personal message and refresh the character and its online friends.</summary>
+    public void SetStatement(Player p, string? raw)
+    {
+        var statement = (raw ?? "").Replace("\0", "", StringComparison.Ordinal).Trim();
+        if (statement.Length > StatementLimit) statement = statement[..StatementLimit];
+        if (p.Character.Statement == statement) return;
+        p.Character.Statement = statement;
+        world.Saves.MarkChanged(p.Character);
+        Updated(p.Character.Id);
+        Log.Info("social", $"'{p.Character.Name}' updates its personal message");
     }
 
     /// <summary>
@@ -348,14 +372,16 @@ public sealed class Social
         Log.Info("social", $"'{p.Character.Name}' asks bot '{bot.Character.Name}' to be friends");
         return new FriendInviteResponse
         {
-            arn = id, aro = bot.Character.Name, arr = bot.Character.Faction, ars = (byte)bot.Character.Template, art = true, aru = "", arv = "", arw = world.GameNow,
+            arn = id, aro = bot.Character.Name, arp = (short)(bot.Bot?.Avatar ?? 0), arq = 0,
+            arr = bot.Character.Faction, ars = bot.Character.Appearance, art = true, aru = bot.Character.Statement, arv = "", arw = world.GameNow,
         };
     }
 
-    /// <summary>FriendInvite's answer with <paramref name="id"/>'s entry: 0 Guid, 1 name, 2/3 avatar 0, 4 faction, 5 type, 6 online, 7 "", 8 guild, 9 last seen.</summary>
+    /// <summary>FriendInvite's answer with <paramref name="id"/>'s entry: 0 Guid, 1 name, 2/3 avatar and ring, 4 faction, 5 body type, 6 online, 7 "", 8 guild, 9 last seen.</summary>
     private FriendInviteResponse Entry(Guid id, SocialProfile p, short rc) => new()
     {
-        ReturnCode = rc, arn = id, aro = p.Name, arr = p.Faction, ars = (byte)p.Template, art = Online(id), aru = "", arv = GuildName(id), arw = LastSeen(id, p),
+        ReturnCode = rc, arn = id, aro = p.Name, arp = (short)p.Avatar, arq = (short)p.AvatarRing,
+        arr = p.Faction, ars = p.Appearance, art = Online(id), aru = p.Statement, arv = GuildName(id), arw = LastSeen(id, p),
     };
 
     /// <summary>
@@ -386,7 +412,8 @@ public sealed class Social
         Log.Info("social", $"'{p.Character.Name}' and '{other.Name}' are friends");
         return new FriendAnswerInvitationResponse
         {
-            arc = from, ard = other.Name, are = Online(from), arh = other.Faction, ari = (byte)other.Template, arj = "", ark = GuildName(from), arl = LastSeen(from, other), arm = true,
+            arc = from, ard = other.Name, are = Online(from), arf = (short)other.Avatar, arg = (short)other.AvatarRing,
+            arh = other.Faction, ari = other.Appearance, arj = other.Statement, ark = GuildName(from), arl = LastSeen(from, other), arm = true,
         };
     }
 
