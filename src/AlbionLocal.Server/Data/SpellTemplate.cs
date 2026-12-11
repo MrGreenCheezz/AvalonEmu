@@ -139,6 +139,18 @@ public sealed class SpellTemplate
     public float? ProjectileSpeed { get; init; }
 
     /// <summary>
+    /// Whether one of its visual children plays on the client's OnSpellHit event. Effects applied without a health or energy
+    /// change still need one CastHit for that event (DMG_BLINK_BUFF's repeating light VFX).
+    /// </summary>
+    public bool HasOnSpellHitVfx { get; init; }
+
+    /// <summary>
+    /// Whether its health/energy changes already produce a CastHit. A visual-only spell needs the extra one instead; a damage
+    /// spell with OnSpellHit must not receive a duplicate from its applyspell parent.
+    /// </summary>
+    public bool EmitsHitDirectly { get; init; }
+
+    /// <summary>
     /// The longest timeoffset of its OnSpellHit spellvfx (MULTISHOT2_EFFECT 0.22): the client's impact visual delay after the spell's
     /// effect starts. Area effects that start a visible projectile use it to align their first hit.
     /// </summary>
@@ -196,6 +208,9 @@ public sealed class SpellTemplate
             CastableWhenSilenced = Bool(e, "castablewhensilenced"),
             CastableWhenStunned = Bool(e, "castablewhenstunned"),
             ProjectileSpeed = projectile is not null && Float(projectile, "flyspeed") is > 0 and var speed ? speed : null,
+            HasOnSpellHitVfx = e.Elements("spellvfx").Any(v =>
+                string.Equals((string?)v.Attribute("event"), "OnSpellHit", StringComparison.OrdinalIgnoreCase)),
+            EmitsHitDirectly = e.Elements().Any(c => c.Name.LocalName is "directattributechange" or "attributechangeovertime"),
             OnSpellHitTimeOffset = e.Descendants("spellvfx")
                 .Where(v => string.Equals((string?)v.Attribute("event"), "OnSpellHit", StringComparison.OrdinalIgnoreCase))
                 .Select(v => Float(v, "timeoffset"))
