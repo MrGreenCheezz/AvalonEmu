@@ -28,7 +28,50 @@ public static class EffectsBatch3Test
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
         ("equipment fixes: BLOODTHIRSTYBLADE heals from actual player and mob health loss, victim update first", BloodthirstyBladeSteal),
+        ("equipment fixes: DYNAMIC_CURSE_LEATHER steals each DoT tick's actual mitigated health loss", DynamicCurseLeatherSteal),
     ];
+
+    private static void DynamicCurseLeatherSteal()
+    {
+        var config = new ServerConfig { JoinByCharacterId = true, PvpMode = PvpMode.Official };
+        using var arena = new Arena(config: config, pvp: new ClusterPvp(PvpRule.PvpAllowed, PlayersAreLethal: false));
+        var world = arena.World;
+        arena.Setup = c => c.Flag = Pvp.Red;
+        var (_, _, me) = arena.Join("CurseStealer", new InventoryItem("T4_MAIN_SWORD"));
+        arena.Setup = c =>
+        {
+            c.Flag = Pvp.Red;
+            c.Equipment[3] = new InventoryItem("T4_ARMOR_LEATHER_SET1");
+        };
+        var (_, victimPeer, victim) = arena.Join("CurseTarget", new InventoryItem("T4_MAIN_SWORD"));
+        arena.Setup = null;
+        var map = world.Maps.Find("0204")!;
+        var curse = T("DYNAMIC_CURSE");
+        var leather = T("DYNAMIC_CURSE_LEATHER_EFFECT");
+
+        lock (world.Sync)
+        {
+            me.Health.Set(me.Health.Max * 0.2f, world.GameNow);
+            victim.Health.Set(victim.Health.Max * 0.8f, world.GameNow);
+        }
+        var mark = victimPeer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, curse, 3, 100, victim, victim.PositionAt(DateTime.UtcNow), world.GameNow), curse);
+        arena.Run(0.25);
+        var leatherActive = victim.Effects.Find(leather.Id, me.Id) is not null;
+        arena.Run(1.9);
+        var events = Since(victimPeer, mark);
+        var dotLoss = -events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 0) == victim.Id
+            && L(e.P, 6) == me.Id && L(e.P, 7) == leather.Id && F(e.P, 2) < 0).Sum(e => (double)F(e.P, 2));
+        var updates = events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 6) == me.Id && L(e.P, 7) == leather.Id).ToList();
+        var pairs = new List<(double Loss, double Heal)>();
+        for (var i = 0; i + 1 < updates.Count; i++)
+            if (F(updates[i].P, 2) < 0 && L(updates[i + 1].P, 0) == me.Id && F(updates[i + 1].P, 2) > 0)
+                pairs.Add((-(double)F(updates[i].P, 2), (double)F(updates[i + 1].P, 2)));
+        Check(leatherActive && dotLoss > 0 && pairs.Count >= 4 && pairs.All(p => Math.Abs(p.Loss - p.Heal) <= 0.01),
+            $"DYNAMIC_CURSE_LEATHER steals each tick's mitigated loss ({dotLoss:0.#} total; "
+            + $"{Show(events.Where(e => e.Code == EventCodes.HealthUpdate && L(e.P, 7) == leather.Id))})");
+    }
 
     private static void BloodthirstyBladeSteal()
     {
