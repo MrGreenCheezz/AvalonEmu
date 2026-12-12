@@ -32,7 +32,7 @@ public sealed partial class LoginSession
 
         r.bdd = Each(c => c.Name);            // [9]  c.a  name (sent back in SelectCharacter key 0)
         r.bde = Each(c => Systems.OpeningTutorial.ClientCluster(c, world)); // [10] client instance id
-        r.bdf = Strings();                    // [11] c.d
+        r.bdf = Each(c => world?.Islands.Find(c.Cluster)?.OwnerName ?? ""); // [11] c.d: full island list label input
         r.bdg = Strings();                    // [12] c.e
         r.bdh = Each(c => world?.Islands.WorldOf(c.Cluster) ?? world?.Hideouts.WorldOf(c.Cluster) ?? world?.Expeditions.WorldOf(c.Cluster)
             ?? world?.Corrupted.Find(c.Cluster)?.World ?? world?.Hellgates.WorldOf(c.Cluster) ?? c.Cluster); // [13] base world map
@@ -133,8 +133,10 @@ public sealed partial class LoginSession
         if (World?.DragonAreas.Find(c.Cluster) is { } dragon) (r.blr, r.bls, r.blt) = (dragon.Bytes, dragon.Mode.ClusterType, dragon.Tier);
         // StageR abyss: the same for a live Abyssal Depths floor (layout type 3).
         if (World?.Abyss.Find(c.Cluster) is { } depths) (r.blr, r.bls, r.blt) = (depths.Bytes, depths.Mode.ClusterType, depths.Tier);
-        // StageH islands (SPEC §1.6): on an island, key 2 = the template of its level (ciy.a_9 clones it under "@ISLAND@<guid>").
-        if (World?.Islands.WorldOf(c.Cluster) is { } island) r.blp = island;
+        // StageH islands (SPEC §1.6): key 2 is the level template; key 3 is the owner name the loading
+        // screen uses to build the native full island label.
+        if (World?.Islands.Find(c.Cluster) is { } owned && World.Islands.WorldOf(c.Cluster) is { } island)
+            (r.blp, r.blq) = (island, owned.OwnerName);
         // StageP hideouts: in a hideout, key 2 = the world.xml cluster of its level (cloned under "@HIDEOUT@<guid>", as an island).
         if (World?.Hideouts.WorldOf(c.Cluster) is { } hideout) r.blp = hideout;
         return r;
