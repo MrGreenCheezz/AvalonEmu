@@ -293,6 +293,18 @@ The info log shows, for every own dash and blink, how far the client's next step
 forced move ... m from the path's end`) or that no answer came (`sent no echo`), and every error report the client sends
 (`client error: ...`): if a dash still does not move on screen, that line tells whether the client got it.
 
+Community pull requests of 2026-12-12 (#62-#69). A spell blink now goes out as Teleport (event 4) to the caster and
+its observers instead of the zero-length ForcedMovement: the client's own handler (cyl.aft 0x180A02C50) puts its player there
+without a forced-move action, so a walking character keeps its pose and speed. The handler stores the event's key 1 as its
+Move key-6 echo, as the ForcedMovement handler does with key 2; that echo, or a Move that starts nearer the landing than the
+start, ends the server's lock (the Move's client time is not read: a Move still in flight from the old spot carries a later
+one). Not checked in the client by anyone. Also: support spells can target a mob the data marks Friendly (the healing dummy;
+one that fights the caster is its foe only); a buff applied without a health or energy change gets its CastHit when its
+visual plays on OnSpellHit; a Mimic copy's cooldown is kept per slot; the character list and the loading screen name an
+island's owner; short Move samples no longer restart the time to gallop; friend requests carry the guild, party invitations
+and party events the avatar, ring, faction and body type; duelists are in combat for the whole fight and a change of
+regeneration reaches the observers, as in the official captures.
+
 ## Gathering
 
 The static trees and rocks of a cluster (the T1 bushes and trees around Thetford and in the open world, and whatever
