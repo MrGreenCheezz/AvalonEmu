@@ -92,6 +92,11 @@ public static class InternalApiTest
             Check(login.StatusCode == HttpStatusCode.OK
                   && loginJson.GetProperty("data").GetProperty("characters").GetArrayLength() == 1,
                   "login returns the account's character");
+            var characterJson = loginJson.GetProperty("data").GetProperty("characters")[0];
+            Check(characterJson.GetProperty("avatar").GetInt32() == hero.Template
+                  && characterJson.GetProperty("avatarRing").GetInt32() == hero.AvatarRing
+                  && characterJson.GetProperty("appearance").GetInt32() == hero.Appearance,
+                  "character data includes avatar, avatar ring and appearance");
             Check(Post(s.Http, "internal/v1/auth/login", new { name = "webapiuser", password = "wrong pass" }).StatusCode == HttpStatusCode.Unauthorized,
                   "wrong password: 401");
 
