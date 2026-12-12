@@ -189,6 +189,9 @@ public sealed class InternalApi : IDisposable
                     {
                         characterId = x.Player.Character.Id,
                         name = x.Player.Character.Name,
+                        avatar = x.Player.Character.Template,
+                        avatarRing = x.Player.Character.AvatarRing,
+                        appearance = x.Player.Character.Appearance,
                         cluster = x.Cluster,
                         guildId = guild?.Id,
                         guildName = guild?.Name,
@@ -351,6 +354,7 @@ public sealed class InternalApi : IDisposable
                 name = guild.Name,
                 createdAt = guild.Created,
                 logo = guild.Logo,
+                banner = guild.Banner,
                 xp = guild.Xp,
                 memberCount = guild.Members.Count,
                 onlineCount = onlineCount(guild),
@@ -383,14 +387,21 @@ public sealed class InternalApi : IDisposable
                 members = guild.Members
                     .OrderByDescending(m => m.Role)
                     .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(m => new
+                    .Select(m =>
                     {
-                        characterId = m.Id,
-                        name = m.Name,
-                        role = m.Role.ToString(),
-                        joinedAt = m.Joined,
-                        lastSeenAt = m.LastSeen,
-                        online = online.Contains(m.Id),
+                        var character = _world.LoadCharacter(m.Id);
+                        return new
+                        {
+                            characterId = m.Id,
+                            name = m.Name,
+                            avatar = character?.Template,
+                            avatarRing = character?.AvatarRing,
+                            appearance = character?.Appearance,
+                            role = m.Role.ToString(),
+                            joinedAt = m.Joined,
+                            lastSeenAt = m.LastSeen,
+                            online = online.Contains(m.Id),
+                        };
                     }).ToList(),
             };
         });
@@ -499,6 +510,9 @@ public sealed class InternalApi : IDisposable
         {
             characterId = c.Id,
             name = c.Name,
+            avatar = c.Template,
+            avatarRing = c.AvatarRing,
+            appearance = c.Appearance,
             cluster = c.Cluster,
             fame = c.Fame / 10000d,
             silver = c.Silver / 10000d,
