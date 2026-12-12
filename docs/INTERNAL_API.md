@@ -93,6 +93,9 @@ The API never returns password hashes. Unexpected exception details are logged o
 | `POST` | `accounts/{accountId}/password/change` | Change a password with the current password |
 | `POST` | `accounts/{accountId}/password/reset` | Privileged password reset |
 | `POST` | `accounts/{accountId}/sessions/revoke` | End the account's online game sessions |
+| `GET` | `admin/accounts` | Staff account directory; filters: `actorId`, `q`, `page`, `limit` |
+| `POST` | `admin/accounts/{accountId}/ban` | Temporarily or permanently ban an account |
+| `POST` | `admin/accounts/{accountId}/unban` | Remove the ban, login lock and failed-login count |
 | `GET` | `guilds` | Paginated guild directory; filters: `q`, `page`, `limit` |
 | `GET` | `guilds/{guildId}` | Guild details |
 | `GET` | `guilds/{guildId}/members` | Guild members and online state |
@@ -188,6 +191,50 @@ X-Internal-Token: <token>
 
 {}
 ```
+
+### Account administration
+
+These routes require the account in `actorId` to be a `GameMaster` or `Admin`. A `GameMaster` can manage only player
+accounts; an `Admin` can also manage `GameMaster` accounts. Neither level can manage itself, the local account, or an
+account above its own level. The website must take `actorId` from its authenticated staff session, never from an
+untrusted browser parameter.
+
+```http
+GET /internal/v1/admin/accounts?actorId={staffAccountId}&q=name&page=1&limit=100
+X-Internal-Token: <token>
+```
+
+Search matches the displayed login name or the full account ID. `page` starts at 1 and `limit` is clamped to `1..500`.
+Each row contains `accountId`, `displayName`, `level`, `createdAt`, `banned`, `bannedUntil`, `banReason`, `locked`,
+`online`, `characterCount` and `canManage`.
+
+```http
+POST /internal/v1/admin/accounts/{accountId}/ban
+Content-Type: application/json
+X-Internal-Token: <token>
+
+{
+  "actorId": "00000000-0000-0000-0000-000000000000",
+  "minutes": 1440,
+  "reason": "reason shown by the game login"
+}
+```
+
+`minutes` is clamped to `0..525600`; `0` means permanent and returns `bannedUntil: null`. The reason is trimmed to 200
+characters. A successful ban closes the account's online game sessions and returns their count as `closedSessions`.
+
+```http
+POST /internal/v1/admin/accounts/{accountId}/unban
+Content-Type: application/json
+X-Internal-Token: <token>
+
+{
+  "actorId": "00000000-0000-0000-0000-000000000000"
+}
+```
+
+Unbanning also clears the login lock and failed-login count. `STAFF_REQUIRED` means the actor is not a staff account;
+`ADMIN_HIERARCHY` means the actor cannot manage the selected account.
 
 ### Faction ranking
 
