@@ -14,8 +14,14 @@ namespace AlbionLocal.Server.Systems;
 /// </summary>
 public sealed record ForcedMove(byte Kind, long Start, long End, Vector2 From, Vector2 To, float Speed, short Spell, byte Index)
 {
-    /// <summary>A player's own move: the lock ends with its first Move carrying key 6 = <see cref="Start"/>, or 300 ms after the end.</summary>
+    /// <summary>A player's own move: the lock ends with its first Move carrying key 6 = <see cref="Start"/> (or <see cref="Echo"/>), or 300 ms after the end.</summary>
     public bool Released { get; internal set; }
+
+    /// <summary>
+    /// The stamp the player's client echoes in Move key 6 once it has taken the event; 0 = <see cref="Start"/> (ForcedMovement key 2,
+    /// cxf.aft). A spell blink: its Teleport's key 1, which the client's cyl.aft 0x180A02C50 stores in the same field (cyl.w).
+    /// </summary>
+    public long Echo { get; init; }
 
     /// <summary>Where the unit is on the path at <paramref name="now"/>.</summary>
     public Vector2 At(long now)
@@ -309,7 +315,9 @@ public static class SpellMovement
     /// NOTES §1 A/B, §5.1): Teleport (event 4) to the caster and its observers. The client's local movement handler for this event
     /// (cyl.aft) sets the position, facing and retained speed directly. It does not create the forced-movement local action that cxf.aft
     /// creates for ForcedMovement, so a zero-length blink does not return the walking character to a standing pose between two Moves.
-    /// The internal 300 ms teleport lock still rejects Moves started before the blink, so an in-flight sample cannot put it back.
+    /// It also stores the event's key 1 as its Move key-6 echo (cyl.w), as cxf.aft does with a ForcedMovement's key 2, so the lock
+    /// of <see cref="AcceptMove"/> ends with the first Move the client makes after it took the Teleport; its Moves still in flight
+    /// from the old spot stay filtered out, whatever their client time.
     /// </summary>
     public static void Teleport(SpellCasts.SpellContext c, SpellTemplate spell, Vector2 to, int index)
     {
@@ -323,7 +331,8 @@ public static class SpellMovement
     /// A spell blink to <paramref name="move"/>'s end: Teleport (event 4) {0 me, 1 a fresh sample stamp, 2 end, 3 facing,
     /// 4 the speed the character had before the blink, 5 end} to the caster and its observers. The retained speed keeps the
     /// locomotion animation continuous while the held movement input sends its next Move. The forced-move marker remains only
-    /// server-side to filter Moves older than the teleport until a newer Move takes over (or the 300 ms grace expires).
+    /// server-side, with the stamp as its <see cref="ForcedMove.Echo"/>, to filter the Moves made before the client took the
+    /// Teleport (or until the 300 ms grace expires).
     /// </summary>
     private static void Jump(World world, Player p, ForcedMove move, long source)
     {
@@ -331,6 +340,7 @@ public static class SpellMovement
         var facing = AI.MotionMaster.Facing(move.From, move.To);
         var utc = p.IsBot ? new DateTime(move.Start, DateTimeKind.Utc) : DateTime.UtcNow;
         var stamp = p.NextMoveStamp();
+        move = move with { Echo = stamp };
         p.Effects.Forced = move;
         p.Movement = new MovementState(move.To, move.To, 0, utc) { Direction = facing, Stamp = stamp };
         p.Facing = facing;
@@ -470,23 +480,25 @@ public static class SpellMovement
 
     /// <summary>
     /// Whether a Move of <paramref name="p"/> with key 6 <paramref name="echo"/> is taken (SPEC §5.3): always without a forced move;
-    /// during a dash only the echo of its key 2, which ends the lock; 300 ms after its end the lock ends by itself. A teleport
-    /// also takes a Move whose client start (<paramref name="requested"/>) is at or after the teleport, so movement that continues
-    /// through a zero-length blink does not wait for the echo round trip. Moves started before the teleport stay filtered out.
+    /// during a dash only the echo of its key 2, which ends the lock; 300 ms after its end the lock ends by itself. A spell blink
+    /// (<see cref="ForcedMove.Echo"/>) is echoed by its Teleport's key 1; a Move that starts nearer its landing than its start is
+    /// taken too (the client made it after the Teleport), so held movement goes on at once. A Move still in flight from the old
+    /// spot is not taken, whatever client time it carries: the client's clock says nothing about what it had received.
     /// </summary>
     /// <remarks><paramref name="at"/>: the Move's key 1 position. The release of a player's own dash or blink is logged at Info (stageM
     /// movement NOTES §5.4): the client sets its echo before it starts the move (cxf.aft), so an echo at the path's start means it got
     /// the ForcedMovement and did not move, one at the end that it moved; no echo within the 300 ms means it never took the event.</remarks>
-    public static bool AcceptMove(Player p, long echo, long requested, long now, Vector2? at = null)
+    public static bool AcceptMove(Player p, long echo, long now, Vector2? at = null)
     {
         if (p.Effects.Forced is not { } f) return true;
-        var continuesTeleport = f.Kind == TeleportKind && requested >= f.Start;
-        if (echo == f.Start || continuesTeleport || now >= f.End + EchoGrace.Ticks)
+        var echoed = echo == (f.Echo != 0 ? f.Echo : f.Start);
+        var landed = !echoed && f.Echo != 0 && at is { } s && Vector2.DistanceSquared(s, f.To) < Vector2.DistanceSquared(s, f.From);
+        if (echoed || landed || now >= f.End + EchoGrace.Ticks)
         {
             if (!f.Released && f.Kind is 0 or TeleportKind && !p.IsBot)
-                Log.Info("combat", continuesTeleport
-                    ? $"'{p.Character.Name}' continues after teleport {f.Spell} with Move {requested} (teleport {f.Start}), releasing the movement lock"
-                    : echo == f.Start
+                Log.Info("combat", landed
+                    ? $"'{p.Character.Name}' moves on from the landing of its blink by {f.Spell} without the echo, releasing the movement lock"
+                    : echoed
                         ? $"'{p.Character.Name}' echoes its forced move kind {f.Kind} by {f.Spell} ({Vector2.Distance(f.From, f.To):0.0} m) "
                           + (at is { } q ? $"at {Vector2.Distance(q, f.To):0.0} m from the path's end, {Vector2.Distance(q, f.From):0.0} m from its start" : "")
                         : $"'{p.Character.Name}' sent no echo of its forced move kind {f.Kind} by {f.Spell} within {EchoGrace.TotalMilliseconds:0} ms of its end");

@@ -230,8 +230,8 @@ public static partial class SpellCasts
 
     /// <summary>
     /// teleport (MOUNTSPELL_BAT_BLINK, the blink shoes) at client index <paramref name="index"/>: the caster stands at the aim point (a
-    /// ground spell) or its target, pulled in to castrange; ForcedMovement kind 1 to the caster and its observers
-    /// (<see cref="SpellMovement.Teleport"/>; stageM movement NOTES: the client moves its own player only so), then the node's endeffect
+    /// ground spell) or its target, pulled in to castrange; Teleport (event 4) to the caster and its observers
+    /// (<see cref="SpellMovement.Teleport"/>: the client's own handler cyl.aft puts its player there), then the node's endeffect
     /// runs there. The caster lands on open ground (<see cref="SpellMovement.Landing"/>, public issue #27): at the aim when no tile
     /// blocks it — whatever lies in between, a blink is not a path — else on the near edge of the water, rock or cluster border it
     /// was aimed into; a blink with no open ground on its line is dropped together with its endeffect, so one into a rock mass does

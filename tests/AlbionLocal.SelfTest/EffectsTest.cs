@@ -483,12 +483,12 @@ public static class EffectsTest
               $"BLINK: Teleport {{2 aim, 4 retained speed 5.5}} to the caster before its list and to the watcher, no ForcedMovement (got {Show(own)} / watcher {Show(seen.Where(e => e.Code is EventCodes.ForcedMovement or EventCodes.Teleport))})");
         if (tp is null) return;
         arena.Run(0.05);
-        Send(session, new MoveRequest { wf = teleportStart - 1, v6 = [p.X, p.Y], v7 = 90, v8 = [p.X, p.Y + 3], v9 = 5.5f });
+        Send(session, new MoveRequest { wf = world.GameNow, v6 = [p.X, p.Y], v7 = 90, v8 = [p.X, p.Y + 3], v9 = 5.5f }); // in flight from the old spot, a later client time
         var stale = Vector2.Distance(SpellMovement.PositionOf(me, world.GameNow), aim) < 0.01f;
-        Send(session, new MoveRequest { wf = teleportStart, v6 = [aim.X, aim.Y], v7 = 90, v8 = [aim.X, aim.Y + 3], v9 = 5.5f });
-        Check(stale && me.Movement is { Speed: 5.5f } m && Vector2.Distance(m.From, aim) < 0.01f && me.Effects.Forced is null
+        Send(session, new MoveRequest { wf = world.GameNow, v6 = [aim.X, aim.Y], v7 = 90, v8 = [aim.X, aim.Y + 3], v9 = 5.5f, wb = L(tp, 1) });
+        Check(stale && L(tp, 1) != 0 && me.Movement is { Speed: 5.5f } m && Vector2.Distance(m.From, aim) < 0.01f && me.Effects.Forced is null
               && SpellMovement.KindOf("pull") == 4 && SpellMovement.KindOf("teleport") == 1,
-              "a Move started before the blink is ignored; a newer Move at the aim is taken immediately and ends the lock; pull is kind 4");
+              "a Move from the old spot is ignored, whatever its client time; the Move echoing Teleport key 1 in key 6 is taken and ends the lock; pull is kind 4");
     }
 
     /// <summary>
@@ -515,12 +515,12 @@ public static class EffectsTest
               $"DMG_BLINK sends Teleport with retained walking speed and no zero-length ForcedMovement (got {Show(events)})");
         if (tp is null) return;
         arena.Run(0.05);
-        Send(session, new MoveRequest { wf = teleportStart - 1, v6 = [from.X, from.Y], v8 = [from.X, from.Y + 3], v9 = 5.5f });
+        Send(session, new MoveRequest { wf = world.GameNow, v6 = [from.X, from.Y], v8 = [from.X, from.Y + 3], v9 = 5.5f }); // in flight from the old spot
         var staleIgnored = Vector2.Distance(SpellMovement.PositionOf(me, world.GameNow), aim) < 0.01f;
         Send(session, new MoveRequest { wf = teleportStart, v6 = [aim.X, aim.Y], v7 = 90, v8 = [aim.X, aim.Y + 3], v9 = 5.5f });
         Check(staleIgnored && me.Movement is { Speed: 5.5f } moved && Vector2.Distance(moved.From, aim) < 0.01f
               && me.Effects.Forced is null,
-              "DMG_BLINK drops a pre-teleport Move and accepts the newer walk Move immediately");
+              "DMG_BLINK drops a Move from the old spot and takes the walk Move from its landing at once, without the echo");
     }
 
     /// <summary>

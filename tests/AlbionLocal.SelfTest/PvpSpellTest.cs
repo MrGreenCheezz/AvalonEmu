@@ -540,7 +540,7 @@ public static class PvpSpellTest
         Hit(arena, a, knock, b);
         bool Push((EventCodes Code, Dictionary<byte, object?> P) e) => e.Code == EventCodes.ForcedMovement && Is(e.P, b.Id) && L(e.P, 9) == a.Id && L(e.P, 1) == 2;
         bool ignored;
-        lock (world.Sync) ignored = SpellMovement.Moving(b, world.GameNow) && !SpellMovement.AcceptMove(b, 0, world.GameNow, world.GameNow);
+        lock (world.Sync) ignored = SpellMovement.Moving(b, world.GameNow) && !SpellMovement.AcceptMove(b, 0, world.GameNow);
         Check(Since(bPeer, mark.Item2).Any(Push) && Since(aPeer, mark.Item1).Any(Push) && ignored,
               $"ForcedMovement {{0 B, 1 2, 9 A}} to B and A; on the path a Move of B without the echo is ignored ({ignored})");
     }
