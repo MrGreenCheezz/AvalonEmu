@@ -130,7 +130,9 @@ public static class SpellTargets
                 return new Facts(false, false, false, false, false, m.Dead, false, false, false, fc, false);
             case Mob m:
                 var foe = m.AttackableBy(caster); // stageQ: a tower's or faction camp's guard only for the players it fights
-                return new Facts(false, foe, false, false, foe && !SpellEffects.NotTargetable(m, now), m.Dead, false, false,
+                var friendly = m.Template.Hostility == NpcHostility.Friendly;
+                var targetable = !m.Dead && !m.Removed && (foe || friendly) && !SpellEffects.NotTargetable(m, now, caster);
+                return new Facts(false, foe, friendly, false, targetable, m.Dead, false, false,
                     m.Template.Category is "harmless" or "chest" or "vanity" or "environment", fc, false);
             case Player q:
                 var self = q == caster;
