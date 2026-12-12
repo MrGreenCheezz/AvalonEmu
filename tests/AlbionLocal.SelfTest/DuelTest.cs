@@ -174,7 +174,24 @@ public static class DuelTest
             Check(Attack(a, b) == WorldSession.AttackInvalidTarget, "AttackStart on the opponent before the start: -501");
             Run(1);
             Check(b.Player.Health.At(world.GameNow) == full, "no damage before the start");
+            var aStartMark = a.Peer.Events.Count;
+            bm = b.Peer.Events.Count;
             Run(9.1);
+            Check(a.Player.Combat.InCombat && b.Player.Combat.InCombat
+                  && a.Player.Health.RegenPerSecond == 0 && b.Player.Health.RegenPerSecond == 0,
+                  "when the fighting phase starts both duelists enter combat and their health regeneration stops");
+            Check(Since(a.Peer, aStartMark).Any(x => x.Code == EventCodes.RegenerationHealthChanged && L(x.P, 0) == a.Player.Id && !x.P.ContainsKey(5))
+                  && Since(b.Peer, bm).Any(x => x.Code == EventCodes.RegenerationHealthChanged && L(x.P, 0) == a.Player.Id && !x.P.ContainsKey(5)),
+                  "Ann's zero combat regeneration reaches both her own client and Bob's client");
+            var outOfCombatHeal = Client.Spells!.Template("OUTOFCOMBATHEAL")!;
+            var healCheck = SpellCasts.Check(b.Player, [outOfCombatHeal.Id], 0, outOfCombatHeal.Id, b.Player.Id,
+                b.Player.PositionAt(DateTime.UtcNow), 0, world.GameNow);
+            Check(healCheck.Cast is null && healCheck.Why == CastRefusal.InCombat,
+                  $"a duelist cannot use OUTOFCOMBATHEAL during an active duel ({healCheck.Why})");
+            Run(20.1);
+            Check(a.Player.Combat.InCombat && b.Player.Combat.InCombat
+                  && a.Player.Health.RegenPerSecond == 0 && b.Player.Health.RegenPerSecond == 0,
+                  "an active duel keeps both duelists in combat past the ordinary 20 s timeout without hits");
             Check(Attack(a, b) is null, "after the start: accepted");
             Run(1);
             Check(b.Player.Health.At(world.GameNow) < full, "B is hit");
@@ -197,6 +214,8 @@ public static class DuelTest
             Check(Attack(a, b) is null, "the last swing");
             Run(1);
             Check(b.Player.Combat.Down is { Kind: KnockdownKind.Duel } && world.Duels.Of(a.Player) is null, "B is down by the duel, which is over");
+            Check(Since(b.Peer, bm).Any(x => x.Code == EventCodes.RegenerationHealthChanged && L(x.P, 0) == a.Player.Id && F(x.P, 5) > 0),
+                  "Bob's client gets Ann's resumed out-of-combat regeneration when the duel ends");
             var seen = Since(b.Peer, bm).Where(x => x.Code is EventCodes.RegenerationPlayerComboChanged or EventCodes.KnockedDown or EventCodes.DuelEnded or EventCodes.Leave
                 || x.Code == EventCodes.HealthUpdate && L(x.P, 0) == b.Player.Id).ToList();
             var combo = seen.FindIndex(x => x.Code == EventCodes.RegenerationPlayerComboChanged && L(x.P, 0) == b.Player.Id);

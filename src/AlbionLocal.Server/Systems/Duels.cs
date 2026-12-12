@@ -122,6 +122,9 @@ public sealed class Duels(World world)
     /// <summary>Whether <paramref name="a"/> and <paramref name="b"/> are opponents in a duel that has not started at <paramref name="now"/>.</summary>
     public bool Preparing(Player a, Player b, long now) => Of(a) is { } d && d.Opponent(a) == b && now < d.Start;
 
+    /// <summary>Whether <paramref name="p"/> is in a duel whose fighting phase has started.</summary>
+    public bool Fighting(Player p) => Of(p) is { } duel && world.GameNow >= duel.Start;
+
     /// <summary>
     /// Op 110 of <paramref name="a"/> on object <paramref name="targetId"/> with <paramref name="wager"/> (a7m): the return code, in
     /// the order of the codes; 0 = sent (DuellingChallengePlayer {0 a, 1 wager} to the target only).
@@ -293,6 +296,11 @@ public sealed class Duels(World world)
                 Finish(duel, (byte)DuelEnd.DuelDurationEnded, first: null);
                 continue;
             }
+            // An active duel is combat for its whole duration. Besides stopping health regeneration, this refuses
+            // usableincombat="false" spells such as OUTOFCOMBATHEAL while the opponents have not traded a hit yet.
+            if (now >= duel.Start)
+                foreach (var p in new[] { duel.Challenger, duel.Challengee })
+                    if (p.Combat.Down is null) Combat.EnterCombat(p, null);
             for (var i = 0; i < 2 && _duels.ContainsKey(duel.Challenger); i++)
             {
                 var p = i == 0 ? duel.Challenger : duel.Challengee;
