@@ -23,7 +23,7 @@ public static class IslandTest
     [
         ("islands: 13 types (2 Lymhurst personal, 9 guild), level templates, FOREST 0001c/0001d: travel point, management, bank 81 = 1001's, merchant 347, arrival (180, 56) / (179, 57)", Data),
         ("islands: starter island, GetIslandInfos rows (keys 0-8, 10-22, no 9), BuyJourney onto it (push {0, 1, 2}), Join 8/9/81/82 + NewIslandManagement and preset 3, back to 1000, login on it with its owner label, gone island, store", Live),
-        ("islands phase 2-3: Join 91, buy 20,000 / upgrade 500,000 (8046 for 130 s), flags, showroom and back; starter farm + herb garden, plant 665 (slot, keys, FOI), water, harvest at 79200 s not 79199, destroy, store, GrowthSpeed 4", Farming),
+        ("islands phase 2-3: Join 91, buy 20,000 / upgrade 500,000 (8046 for 130 s), flags, showroom and back; starter farm + herb garden, cancel and walk-cancel a plant without cost, plant 665 (slot, keys, FOI), water, harvest at 79200 s not 79199, destroy, store, GrowthSpeed 4", Farming),
         ("islands: animals: a T3 horse baby in a pasture grows only while fed (10 wheat = 480 nutrition = 158400 s), collected as T3_FARM_HORSE_GROWN", Animals),
         ("islands: animals: GrowthSpeed 30: a fed chicken baby's timer shows 5280 s (1/30 of 158400), grown then (public issue #24)", AnimalSpeed),
         ("islands: animals: a grown T3 horse and ox baby (480 nutrition) show 0 s left through the client's keys 1/2 on enter, op 74 gives them (public issue #24)", GrownBaby),
@@ -319,6 +319,26 @@ public static class IslandTest
 
         // Planting (§3.2): near (151, 135) of the herb garden at (145, 135) → that slot after 1 s: the stack 3 → 2, NewBuilding 665, FOI {0, 5, 12, 13}.
         var stack = me.Inventory.Bag.Items.Single(i => i.Template == seed);
+        var pendingSlot = herb.Position + new Vector2(0, 6);
+        var pendingCount = stack.Count;
+        var pendingCrops = map.Objects.Values.OfType<FarmableObject>().Count();
+        var responses = peer4.Responses.Count;
+        Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 665, x9 = pendingSlot }, 120);
+        lock (world.Sync) s4.OnRequest(Request(new PlaceableObjectPlaceCancelRequest(), null), encrypted: false);
+        Tick(TimeSpan.FromSeconds(1));
+        var cancelClean = stack.Count == pendingCount && map.Objects.Values.OfType<FarmableObject>().Count() == pendingCrops
+                          && peer4.Responses.Count == responses;
+        Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 665, x9 = pendingSlot }, 121);
+        var from = herb.Position + new Vector2(5, 0);
+        var to = from + new Vector2(1, 0);
+        lock (world.Sync) s4.OnRequest(Request(new MoveRequest
+        {
+            wf = DateTime.UtcNow.Ticks, v6 = [from.X, from.Y], v7 = 0, v8 = [to.X, to.Y], v9 = 1,
+        }, null), encrypted: false);
+        Tick(TimeSpan.FromSeconds(1));
+        Check(cancelClean && stack.Count == pendingCount && map.Objects.Values.OfType<FarmableObject>().Count() == pendingCrops,
+              $"cancelled planting costs nothing: op 70 is silent and neither it nor a walk plants at {pendingSlot} (stack {stack.Count}, crops {map.Objects.Values.OfType<FarmableObject>().Count()})");
+
         Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 666, x9 = herb.Position + new Vector2(5.2f, -0.4f) }, 12);
         Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 665, x9 = herb.Position + new Vector2(5.2f, -0.4f) }, 13);
         var events = peer4.Events.Count;
@@ -362,6 +382,7 @@ public static class IslandTest
 
         // Destroy (op 75), then the store across a restart (a crop kept with its building), and Islands:GrowthSpeed 4 (19800 s).
         Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 665, x9 = herb.Position }, 18);
+        Tick(TimeSpan.FromSeconds(1));
         Call(s4, peer4, new PlaceableObjectPlaceRequest { x7 = stack.Id, x8 = 665, x9 = herb.Position + new Vector2(0, 6) }, 19);
         Tick(TimeSpan.FromSeconds(1));
         var crops = map.Objects.Values.OfType<FarmableObject>().ToList();
@@ -660,6 +681,7 @@ public static class IslandTest
         world.Islands.Build(island, "T1_PASTURE", new Vector2(185, 115), 0, out _);
         world.Islands.Build(island, "T1_FARMHOUSE", new Vector2(165, 110), 0, out _);
         call(new PlaceableObjectPlaceRequest { x7 = me.Inventory.Bag.Items.Single(i => i.Template == baby).Id, x8 = world.Islands.ItemBuildingId(baby), x9 = new Vector2(185, 115) }, 3);
+        tick(TimeSpan.FromSeconds(1));
         call(new PlaceableObjectPlaceRequest { x7 = me.Inventory.Bag.Items.Single(i => i.Template == seed).Id, x8 = world.Islands.ItemBuildingId(seed), x9 = new Vector2(171, 110) }, 4);
         tick(TimeSpan.FromSeconds(1));
         var placed = me.Map!.Objects.Values.OfType<FarmableObject>().ToList();
