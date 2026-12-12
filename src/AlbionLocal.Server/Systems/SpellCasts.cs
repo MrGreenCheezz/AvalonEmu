@@ -761,6 +761,12 @@ public static partial class SpellCasts
         /// buff, stageD consumables SPEC §4.2): run before the new entries are listed, so they never take the spell's own entry.
         /// </summary>
         public readonly List<(SpellContext Context, XElement Node, IUnit Unit)> Removals = [];
+
+        /// <summary>
+        /// Spells applied to a unit whose client VFX listens for OnSpellHit. Their CastHit goes out after the active-effect
+        /// lists, so the visual sees an entry that is already in force (DMG_BLINK_BUFF).
+        /// </summary>
+        public readonly List<(SpellContext Context, SpellTemplate Spell, IUnit Unit)> OnSpellHits = [];
     }
 
     /// <summary>A spell to list on a unit with its sub-effects by client index (null = inactive).</summary>
@@ -826,6 +832,8 @@ public static partial class SpellCasts
                 unit.SendAround(new CastHitEvent { ddn = unit.Id, bu3 = caster, bu4 = id, bu5 = 2, Extra = new() { [4] = counter } });
         Run(c, spell, plan);
         if (ownMove) SpellEffects.Send(world, c.Caster);
+        foreach (var (context, applied, unit) in plan.OnSpellHits)
+            unit.SendAround(Combat.CastHit(unit.Id, context.Caster.Id, applied.Id, context.CounterOf(applied)));
         foreach (var id in plan.Pending.Keys.ToList()) InForce(world, plan, id);
         foreach (var u in shielded) SpellEffects.ShieldChanged(u, world.GameNow); // in force now: DamageShieldUpdate {1 left}
         return plan.Hit.Count;
@@ -978,7 +986,13 @@ public static partial class SpellCasts
                     if (Sub(c, node) is not { } applied) break;
                     foreach (var target in TargetsHolding(plan, c, node))
                         if (UnitOf(c, target) is var unit && SpellTargets.Kind(applied, unit) && !Blocked(plan, c, spell, unit) && !Blocked(plan, c, applied, unit))
-                            Run(Child(c, target), applied, plan);
+                        {
+                            var child = Child(c, target);
+                            Run(child, applied, plan);
+                            if (applied.HasOnSpellHitVfx && !applied.EmitsHitDirectly
+                                && !plan.OnSpellHits.Any(h => h.Spell == applied && h.Unit == unit))
+                                plan.OnSpellHits.Add((child, applied, unit));
+                        }
                     break;
                 case "pulsingspell":
                     if (Sub(c, node) is not { } pulsed) break;
