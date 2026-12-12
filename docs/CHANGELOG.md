@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-12 — Community pull requests: blinks, duels, party and friend portraits, friendly NPC targets
+
+Eight pull requests. Six are merged as they came, after a review, a check against the client's code or the captures where a change rests on them, and a full self-test run. Two went in with a maintainers' change on top; their lines say what was changed. No schema change. Checked in the game client only where a line says so.
+
+- **Friendly NPC targets** (PR #62, with a change): a mob the game data marks `npchostility="Friendly"` (the healing dummy) can be the target of a support spell without being attackable. Checked in the client by the contributor. Changed by the maintainers: a Friendly mob that fights the caster (a faction camp's guard) is its foe only, so it cannot be healed by the player it fights.
+- **Hit visuals of buffs** (PR #63): a spell applied without a health or energy change, whose visual plays on `OnSpellHit`, now gets its `CastHit` (the light of the Morgana shoes after `DMG_BLINK`). The official captures show a `CastHit` for buffs as well.
+- **Blinks** (PR #64, with a change): a spell blink goes out as a Teleport instead of a zero-length ForcedMovement, so a walking character keeps its pose and speed through it. Changed by the maintainers: the movement lock after a blink ends with the client's echo of the Teleport's stamp (the client keeps it as it keeps a dash's), or with a Move that starts at the landing. The pull request released it by the time a Move carries, which let a Move still on its way from the old spot put the caster back for a moment on a connection with latency.
+- **Mimic** (PR #64): a spell copied into a slot has its cooldown in that slot, apart from the same spell in its own slot.
+- **Island owner labels** (PR #65): the character list and the loading screen name an island's owner (the character or the guild) instead of "Unknown" and the raw island id.
+- **Gallop** (PR #66): short movement samples no longer restart a mount's time to gallop.
+- **Invitations** (PR #67): a friend request shows the requester's guild where it carried the character description; a party invitation carries the inviter's avatar, ring, faction, body, guild and item power. Both match the client's dialog code.
+- **Party portraits** (PR #68): the party events carry each member's avatar, ring and faction, and the body type where the avatar id was sent before.
+- **Duels** (PR #69): both duelists are in combat for the whole fight, so health does not regenerate as out of combat and out-of-combat-only spells are refused; a change of regeneration reaches the observers too, as in the official captures, so both clients show the same health.
+
+Thanks to JumpingY for the pull requests.
+
 ## 2026-12-11 — Community pull requests: attack range, weapon spells, soul shrines, Journey Back, SOUL_LINK, character profiles
 
 Twenty-three pull requests. Eighteen are merged as they came, after a review and a full self-test run. Five went in with the maintainers' changes on top, or were rebuilt from the pull request; their lines say what was changed. The world server now handles 353 operations (352 before), and 122 of the 125 spell effect kinds of the game data run (114 before). The database schema goes from v54 to v56; the upgrade runs at the first start, so back up `data/` before it. Unless a line says otherwise, the changes are built from the client's game data and are **not checked in the game client** by the maintainers.
