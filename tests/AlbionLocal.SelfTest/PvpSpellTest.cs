@@ -37,6 +37,7 @@ public static class PvpSpellTest
         ("pvp spells T0.6: stunned, HOLYTOUCH (castablewhenstunned) is accepted and FIRESTAFFBOLT2 refused", CastableStunned),
         ("pvp spells T0.7: a friendall radius buff reaches the caster, not the attackable mob beside it", FriendlyRadius),
         ("pvp spells: EMPOWERBEAM reaches a friendly healing dummy, not a hostile training dummy", FriendlyHealingDummy),
+        ("pvp spells: Mimic's copied MAGICSHOCK has a cooldown independent from the native MAGICSHOCK", MimicIndependentCooldown),
         ("pvp spells T0.8: a self cast names the caster in CastStart key 7, an all cast on oneself in CastFinished / CastSpell key 1 (an observer's)", SelfCastKey),
         ("pvp spells: an aura of class all (DASHDMG_EFFECT) skips its owner: the SPIRITSPEAR penalty stays after a dash that hits nothing", AuraOwner),
         ("pvp spells T1.1/T1.5: HOLYTOUCH on a Blue friend heals it, × the healer's healbonus, HealthUpdate {6 healer} to both, CastStart without key 2", HealFriend),
@@ -250,6 +251,51 @@ public static class PvpSpellTest
         var (bad, refused) = Cast(arena, me, T("EMPOWERBEAM"), hostile.Id);
         Check(bad is null && refused == CastRefusal.NotFriend,
               $"the hostile training dummy is still not a friendly EMPOWERBEAM target (got {refused})");
+    }
+
+    private static void MimicIndependentCooldown()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Mimic", new InventoryItem("T4_MAIN_ARCANESTAFF"));
+        var magic = T("MAGICSHOCK");
+        var mimic = T("MIMIC");
+        var slots = new int[14];
+        slots[0] = magic.Id;
+        slots[1] = mimic.Id;
+        var aim = me.PositionAt(DateTime.UtcNow) + new Vector2(3, 0);
+
+        lock (world.Sync)
+        {
+            var (cast, _) = SpellCasts.Check(me, slots, 1, mimic.Id, me.Id, aim, 1, world.GameNow);
+            if (cast is not null) SpellCasts.Start(me, cast);
+        }
+        arena.Run(0.5);
+        var copied = me.Combat.Multi.TryGetValue(1, out var mimicked) ? mimicked : null;
+        Check(copied is not null && copied.Spell == magic,
+              $"MIMIC_ARCANE puts MAGICSHOCK in W (got {(copied is null ? "none" : copied.Spell.Name)})");
+
+        lock (world.Sync)
+        {
+            var (cast, _) = SpellCasts.Check(me, slots, 0, magic.Id, 0, aim, 2, world.GameNow);
+            if (cast is not null) SpellCasts.Start(me, cast);
+        }
+        arena.Run(0.4);
+        var nativeReady = me.Combat.Cooldowns.GetValueOrDefault(magic.Id);
+        Check(nativeReady > world.GameNow, $"the native Q MAGICSHOCK is on cooldown ({nativeReady - world.GameNow} ticks left)");
+
+        PendingCast? copiedCast = null;
+        CastRefusal copiedWhy = CastRefusal.None;
+        lock (world.Sync)
+        {
+            (copiedCast, copiedWhy) = SpellCasts.Check(me, slots, 1, magic.Id, 0, aim, 3, world.GameNow);
+            if (copiedCast is not null) SpellCasts.Start(me, copiedCast);
+        }
+        Check(copiedCast is not null, $"the copied W MAGICSHOCK is independent from Q's cooldown (got {copiedWhy})");
+        arena.Run(0.4);
+        Check(me.Combat.SlotCooldowns.TryGetValue(1, out var slotCooldown) && slotCooldown.End > world.GameNow && slotCooldown.End <= world.GameNow + SpellCasts.Seconds(5.1)
+              && !me.Combat.Multi.ContainsKey(1),
+              $"the copied W cast starts W's own cooldown and closes the Mimic window (slot {slotCooldown.End - world.GameNow} ticks left)");
     }
 
     private static void SelfCastKey()
@@ -494,7 +540,7 @@ public static class PvpSpellTest
         Hit(arena, a, knock, b);
         bool Push((EventCodes Code, Dictionary<byte, object?> P) e) => e.Code == EventCodes.ForcedMovement && Is(e.P, b.Id) && L(e.P, 9) == a.Id && L(e.P, 1) == 2;
         bool ignored;
-        lock (world.Sync) ignored = SpellMovement.Moving(b, world.GameNow) && !SpellMovement.AcceptMove(b, 0, world.GameNow);
+        lock (world.Sync) ignored = SpellMovement.Moving(b, world.GameNow) && !SpellMovement.AcceptMove(b, 0, world.GameNow, world.GameNow);
         Check(Since(bPeer, mark.Item2).Any(Push) && Since(aPeer, mark.Item1).Any(Push) && ignored,
               $"ForcedMovement {{0 B, 1 2, 9 A}} to B and A; on the path a Move of B without the echo is ignored ({ignored})");
     }
