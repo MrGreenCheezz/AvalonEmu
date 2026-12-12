@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AlbionLocal.Server;
+using AlbionLocal.Server.Persistence;
 using AlbionLocal.Server.Web;
 using static AlbionLocal.SelfTest.AlbionTests;
 
@@ -15,6 +16,7 @@ public static class InternalApiTest
     public static IEnumerable<(string, Action)> All =>
     [
         ("internal API: token, account lifecycle, status, faction summary", Lifecycle),
+        ("internal API: staff hierarchy, account listing, ban and unban", AccountAdministration),
     ];
 
     private static (ServerHost Host, InternalApi Api, HttpClient Http, string Dir) Start()
@@ -124,6 +126,89 @@ public static class InternalApiTest
                   "faction summary always has six rows");
             Check(s.Http.GetAsync("internal/v1/guilds").Result.StatusCode == HttpStatusCode.OK, "guild directory: 200");
             Check(s.Http.GetAsync("internal/v1/online?page=1&limit=10").Result.StatusCode == HttpStatusCode.OK, "online players: 200");
+        }
+        finally { Stop(s); }
+    }
+
+    private static void AccountAdministration()
+    {
+        var s = Start();
+        try
+        {
+            Guid Register(string name, string password)
+            {
+                var response = Post(s.Http, "internal/v1/accounts", new { name, password });
+                var json = Json(response);
+                var id = Guid.Empty;
+                Check(response.StatusCode == HttpStatusCode.OK && Guid.TryParse(
+                    json.GetProperty("data").GetProperty("accountId").GetString(), out id), $"register {name}");
+                return id;
+            }
+
+            var adminId = Register("WebAdmin", "admin secret 1");
+            var targetId = Register("WebTarget", "target secret 1");
+            Check(s.Host.Characters.SetAccountLevel(adminId, AccountLevel.GameMaster), "promote the API actor to GameMaster");
+            var hero = s.Host.Starter.NewCharacter("WebTargetHero");
+            hero.Account = targetId;
+            s.Host.Characters.Create(hero);
+
+            var listed = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={adminId}&q=webtarget&page=1&limit=10").Result;
+            var listedJson = Json(listed);
+            var row = listedJson.GetProperty("data").GetProperty("accounts")[0];
+            Check(listed.StatusCode == HttpStatusCode.OK
+                  && listedJson.GetProperty("data").GetProperty("total").GetInt32() == 1
+                  && row.GetProperty("accountId").GetGuid() == targetId
+                  && row.GetProperty("level").GetString() == "Player"
+                  && row.GetProperty("characterCount").GetInt32() == 1
+                  && row.GetProperty("canManage").GetBoolean()
+                  && !row.GetProperty("banned").GetBoolean(),
+                  "an administrator lists the target account, its character count and manageability");
+
+            var playerActor = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={targetId}").Result;
+            Check(playerActor.StatusCode == HttpStatusCode.Forbidden
+                  && Json(playerActor).GetProperty("error").GetProperty("code").GetString() == "STAFF_REQUIRED",
+                  "a player account cannot use the administration list");
+            var selfBan = Post(s.Http, $"internal/v1/admin/accounts/{adminId}/ban", new { actorId = adminId, minutes = 1, reason = "self" });
+            Check(selfBan.StatusCode == HttpStatusCode.Forbidden
+                  && Json(selfBan).GetProperty("error").GetProperty("code").GetString() == "ADMIN_HIERARCHY",
+                  "an administrator cannot ban itself");
+
+            try
+            {
+                var banned = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/ban",
+                    new { actorId = adminId, minutes = 5, reason = "automated API test" });
+                var bannedJson = Json(banned);
+                Check(banned.StatusCode == HttpStatusCode.OK
+                      && bannedJson.GetProperty("data").GetProperty("banned").GetBoolean()
+                      && bannedJson.GetProperty("data").GetProperty("closedSessions").GetInt32() == 0,
+                      "a GameMaster bans the player account");
+                var bannedLogin = Post(s.Http, "internal/v1/auth/login", new { name = "webtarget", password = "target secret 1" });
+                Check(bannedLogin.StatusCode == HttpStatusCode.Forbidden, "the ban is enforced by account login");
+                var bannedList = Json(s.Http.GetAsync($"internal/v1/admin/accounts?actorId={adminId}&q=webtarget").Result)
+                    .GetProperty("data").GetProperty("accounts")[0];
+                Check(bannedList.GetProperty("banned").GetBoolean()
+                      && bannedList.GetProperty("banReason").GetString() == "automated API test",
+                      "the account list reports the active ban and reason");
+
+                var unbanned = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/unban", new { actorId = adminId });
+                Check(unbanned.StatusCode == HttpStatusCode.OK
+                      && !Json(unbanned).GetProperty("data").GetProperty("banned").GetBoolean()
+                      && Post(s.Http, "internal/v1/auth/login", new { name = "webtarget", password = "target secret 1" }).StatusCode == HttpStatusCode.OK,
+                      "unban clears the ban and allows login again");
+
+                var permanent = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/ban",
+                    new { actorId = adminId, minutes = 0, reason = "permanent API test" });
+                var permanentJson = Json(permanent);
+                Check(permanent.StatusCode == HttpStatusCode.OK
+                      && permanentJson.GetProperty("data").GetProperty("banned").GetBoolean()
+                      && permanentJson.GetProperty("data").GetProperty("bannedUntil").ValueKind == JsonValueKind.Null,
+                      "minutes 0 is a permanent ban and returns no expiry time");
+            }
+            finally
+            {
+                Check(Post(s.Http, $"internal/v1/admin/accounts/{targetId}/unban", new { actorId = adminId }).StatusCode == HttpStatusCode.OK,
+                    "the test account is always unbanned");
+            }
         }
         finally { Stop(s); }
     }

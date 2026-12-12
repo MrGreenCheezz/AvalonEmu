@@ -70,7 +70,9 @@ public sealed class InternalApi : IDisposable
             if (path == "internal/v1/accounts" && r.Method == "POST") return await Register(r);
             if (path == "internal/v1/guilds" && r.Method == "GET") return await Guilds(r);
             if (path == "internal/v1/factions" && r.Method == "GET") return await Factions();
+            if (path == "internal/v1/admin/accounts" && r.Method == "GET") return await AdminAccounts(r);
 
+            if (TryTail(path, "internal/v1/admin/accounts/", out var adminAccountTail)) return await AdminAccountRoutes(r, adminAccountTail);
             if (TryTail(path, "internal/v1/accounts/", out var accountTail)) return await AccountRoutes(r, accountTail);
             if (TryTail(path, "internal/v1/guilds/", out var guildTail)) return await GuildRoutes(r, guildTail);
             if (TryTail(path, "internal/v1/factions/", out var factionTail)) return await FactionRoutes(r, factionTail);
@@ -128,6 +130,99 @@ public sealed class InternalApi : IDisposable
         if (r.Method == "POST" && parts is [_, "sessions", "revoke"]) return await RevokeSessions(id);
         return Error(404, "NOT_FOUND", "No such account route.");
     }
+
+    private async Task<WebResponse> AdminAccountRoutes(WebRequest r, string tail)
+    {
+        var parts = tail.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !Guid.TryParse(parts[0], out var id))
+            return Error(404, "ACCOUNT_NOT_FOUND", "No such account.");
+        if (r.Method == "POST" && parts[1] == "ban") return await AdminBan(r, id);
+        if (r.Method == "POST" && parts[1] == "unban") return await AdminUnban(r, id);
+        return Error(404, "NOT_FOUND", "No such admin account route.");
+    }
+
+    private async Task<WebResponse> AdminAccounts(WebRequest r)
+    {
+        var actor = AdminActor(r.Q("actorId"));
+        var query = r.Q("q").Trim();
+        var page = ParseInt(r.Q("page"), 1, 1, 100_000);
+        var limit = ParseInt(r.Q("limit"), 100, 1, 500);
+        var data = await OnWorld(() =>
+        {
+            var counts = _world.Characters.CharacterCounts();
+            var rows = _world.Characters.Accounts()
+                .Where(a => query.Length == 0
+                    || a.Shown.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || a.Id.ToString("D").Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(a => a.Created)
+                .Select(a => new
+                {
+                    accountId = a.Id,
+                    displayName = a.Shown,
+                    level = a.Level.ToString(),
+                    createdAt = a.Created,
+                    banned = a.BannedUntil is { } banned && banned > DateTime.UtcNow,
+                    bannedUntil = a.BannedUntil is { } until && until > DateTime.UtcNow ? (DateTime?)until : null,
+                    banReason = a.BanReason,
+                    locked = a.LockedUntil is { } locked && locked > DateTime.UtcNow,
+                    online = AccountCommands.Online(_world, a.Id),
+                    characterCount = counts.GetValueOrDefault(a.Id),
+                    canManage = CanManageAccount(actor, a),
+                })
+                .ToList();
+            return new { total = rows.Count, page, limit, accounts = rows.Skip((page - 1) * limit).Take(limit).ToList() };
+        });
+        return Ok(data);
+    }
+
+    private async Task<WebResponse> AdminBan(WebRequest r, Guid id)
+    {
+        var body = Body<AdminAccountActionBody>(r);
+        var actor = AdminActor(body.ActorId);
+        var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
+        if (!CanManageAccount(actor, target))
+            throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+        var minutes = Math.Clamp(body.Minutes ?? 0, 0, 525_600);
+        var reason = (body.Reason ?? "").Trim();
+        if (reason.Length > 200) reason = reason[..200];
+        var until = minutes == 0 ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(minutes);
+        var closed = await OnWorld(() =>
+        {
+            _world.Characters.UpdateAccount(target with { BannedUntil = until, BanReason = reason });
+            return AccountCommands.Kick(_world, id, "the account was banned from the web admin panel");
+        });
+        return Ok(new { accountId = id, banned = true, bannedUntil = until == DateTime.MaxValue ? (DateTime?)null : until, closedSessions = closed });
+    }
+
+    private async Task<WebResponse> AdminUnban(WebRequest r, Guid id)
+    {
+        var body = Body<AdminAccountActionBody>(r);
+        var actor = AdminActor(body.ActorId);
+        var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
+        if (!CanManageAccount(actor, target))
+            throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+        await OnWorld(() => _world.Characters.UpdateAccount(target with
+        {
+            BannedUntil = null,
+            BanReason = "",
+            FailedLogins = 0,
+            LockedUntil = null,
+        }));
+        return Ok(new { accountId = id, banned = false });
+    }
+
+    private Account AdminActor(string? actorId)
+    {
+        if (!Guid.TryParse(actorId, out var id) || _world.Characters.FindAccount(id) is not { } actor || actor.Level < AccountLevel.GameMaster)
+            throw new ApiError(403, "STAFF_REQUIRED", "A GameMaster or Admin account is required.");
+        return actor;
+    }
+
+    private static bool CanManageAccount(Account actor, Account target) =>
+        actor.Id != target.Id
+        && target.Id != AlbionLocal.Server.Persistence.Account.LocalId
+        && actor.Level >= AccountLevel.GameMaster
+        && (actor.Level == AccountLevel.Admin || target.Level == AccountLevel.Player);
 
     private async Task<WebResponse> GuildRoutes(WebRequest r, string tail)
     {
@@ -612,6 +707,7 @@ public sealed class InternalApi : IDisposable
     private sealed record RegisterBody(string? Name, string? Password);
     private sealed record ChangePasswordBody(string? CurrentPassword, string? NewPassword);
     private sealed record ResetPasswordBody(string? NewPassword);
+    private sealed record AdminAccountActionBody(string? ActorId, int? Minutes, string? Reason);
 
     private sealed class ApiError(int status, string code, string message) : Exception(message)
     {
