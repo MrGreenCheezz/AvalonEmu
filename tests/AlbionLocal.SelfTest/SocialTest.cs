@@ -1,5 +1,6 @@
 using AlbionLocal.Photon.Serialization;
 using AlbionLocal.Server;
+using AlbionLocal.Server.Game;
 using AlbionLocal.Server.Protocol;
 using AlbionLocal.Server.Systems;
 using static AlbionLocal.SelfTest.AlbionTests;
@@ -43,19 +44,23 @@ public static class SocialTest
         using var town = new ChatTown();
         var a = town.Login("Anna");
         var b = town.Login("Boris");
-        (a.P.Character.Template, a.P.Character.AvatarRing, a.P.Character.Appearance) = (4, 2, 1);
+        (a.P.Character.Template, a.P.Character.AvatarRing, a.P.Character.Appearance, a.P.Character.Statement) = (4, 2, 1, "Anna's message");
         (b.P.Character.Template, b.P.Character.AvatarRing, b.P.Character.Appearance) = (5, 0, 1);
         town.Characters.Save(a.P.Character.Clone());
         town.Characters.Save(b.P.Character.Clone());
+        Check(town.World.Guilds.Create(a.P, "Hunters", GuildLogo.Default, "", out _) == 0, "Anna founds Hunters");
         var mb = b.GamePeer.Events.Count;
         var r = Send(a, new FriendInviteRequest { l0 = "boris" });
         Check(r is { ReturnCode: 0 } && G(r.Parameters[0]) == b.Id && (string)r.Parameters[1]! == "Boris" && r.Parameters[ReservedKeys.RequestId] is 5
               && Convert.ToInt16(r.Parameters.GetValueOrDefault((byte)2)) == 5 && Convert.ToInt16(r.Parameters.GetValueOrDefault((byte)3)) == 0
               && Convert.ToByte(r.Parameters.GetValueOrDefault((byte)5)) == 1
               && Of(b.GamePeer, EventCodes.FriendRequest, mb) is [var req] && G(req[0]) == a.Id && (string)req[1]! == "Anna"
+              && (string?)req[2] == "Hunters"
               && Convert.ToInt16(req.GetValueOrDefault((byte)3)) == 4 && Convert.ToInt16(req.GetValueOrDefault((byte)4)) == 2
               && Convert.ToByte(req.GetValueOrDefault((byte)6)) == 1,
-              "A invites B: RC 0 with B's avatar 5 / ring 0 / body 1; 293 carries A's avatar 4 / ring 2 / body 1");
+              "A invites B: RC 0 with B's avatar 5 / ring 0 / body 1; 293 carries A's guild Hunters, avatar 4 / ring 2 / body 1");
+        var incoming = town.World.Social.RequestInfos(b.Id, incoming: true);
+        Check(incoming.ccj is ["Hunters"], "B's friend request list carries A's guild, not A's personal message");
         var ma = a.GamePeer.Events.Count;
         var ans = Send(b, new FriendAnswerInvitationRequest { lx = a.Id, ly = true });
         Check(ans is { ReturnCode: 0 } && ans.Parameters[10] is true && G(ans.Parameters[0]) == a.Id
