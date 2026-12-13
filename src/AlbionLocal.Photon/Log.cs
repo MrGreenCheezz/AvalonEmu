@@ -14,6 +14,7 @@ public static class Log
 {
     private static readonly object Gate = new();
     private static StreamWriter? _file;
+    private static FileStream? _fileLock;
     private static string? _filePath;
     private static long _fileBytes;
     private static long _rotateBytes = RotateBytes;
@@ -47,14 +48,18 @@ public static class Log
         Flush(TimeSpan.FromSeconds(2)); // the console has had what was logged before (a shutdown closes the file with null)
         lock (Gate)
         {
-            _file?.Dispose();
-            _file = null;
+            CloseFile();
             _filePath = null;
             if (path is null) return;
             _rotateBytes = rotateBytes;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                // FileShare.None on a separate lock file provides exclusive
+                // ownership on Windows and Linux, including during rotation.
+                // Never delete the lock file: another process may hold it.
+                _fileLock = new FileStream(path + ".lock",
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 OpenFile(path);
                 var header = $"---- {DateTime.Now:yyyy-MM-dd HH:mm:ss} log opened";
                 _file!.WriteLine(header);
@@ -62,7 +67,8 @@ public static class Log
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                _file = null;
+                CloseFile();
+                _filePath = null;
                 ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] cannot write {path}: {e.Message}; console only", ConsoleColor.Yellow);
             }
         }
@@ -91,6 +97,22 @@ public static class Log
         _filePath = path;
         // A file that could not be renamed is tried again after another limit's worth of lines.
         _fileBytes = stream.Length < _rotateBytes ? stream.Length : 0;
+    }
+
+    // Release ownership only when file logging ends, not during rotation.
+    private static void CloseFile()
+    {
+        try { _file?.Dispose(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] closing file: {e.Message}", ConsoleColor.Yellow);
+        }
+        finally
+        {
+            _file = null;
+            _fileLock?.Dispose();
+            _fileLock = null;
+        }
     }
 
     private static long _writingSince; // Environment.TickCount64 + 1 while a line is being written under the lock, 0 otherwise
@@ -214,7 +236,7 @@ public static class Log
                 catch (Exception e) when (e is IOException or ObjectDisposedException or UnauthorizedAccessException)
                 {
                     // A full disk or a removed drive: say so once and go on with the console.
-                    _file = null;
+                    CloseFile();
                     ToConsole($"{DateTime.Now:HH:mm:ss.fff} Warn  [log] writing {_filePath} failed: {e.Message}; console only", ConsoleColor.Yellow);
                 }
             }
