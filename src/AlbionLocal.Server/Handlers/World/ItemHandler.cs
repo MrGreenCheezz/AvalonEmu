@@ -192,7 +192,9 @@ public sealed partial class WorldSession
     /// no response-expecting request; the official server answers with InventoryPutItem per moved
     /// object (revision = request key 5) and CharacterEquipmentChanged when the equipment changed
     /// (capture 113433), preceded by RegenerationPlayerComboChanged when the bars
-    /// changed. An occupied target swaps the two objects. The client checks unlocks itself before
+    /// changed. An occupied target swaps incompatible items.
+    /// Compatible stacks merge up to their stack limit [infer: overflow
+    /// stays in the source, and a full target refuses the move]. The client checks unlocks itself before
     /// sending the move (ItemNotUnlockedToEquip), so the server only checks the slot type
     /// (<see cref="Container.Fits"/>). An item leaving the equipment gets its script's OnUnequip, one entering it
     /// OnEquip (unequip first), before the bars are recalculated. StageD mounts (SPEC §4.4, §4.9): the mount slot does not move while
@@ -241,7 +243,7 @@ public sealed partial class WorldSession
             SendEvent(new InventoryPutItemEvent { ckw = moved.Id, ckx = req.ru, cky = req.rv, ckz = req.rw });
             return null;
         }
-        // Merge compatible stacks before considering an ordinary swap.
+        // Merge compatible stacks before considering an ordinary swap [infer: same mechanism as loot moves].
         var max = MaxStack(moved.Template);
         if (from != inventory.Equipment && to != inventory.Equipment
             && other is not null && other != moved
