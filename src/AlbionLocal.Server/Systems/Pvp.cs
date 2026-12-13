@@ -339,6 +339,10 @@ public static class Pvp
     public static float EdgeDistance(Player p, Vector2 at, Player target) =>
         Math.Max(0, Vector2.Distance(at, target.PositionAt(DateTime.UtcNow)) - 2 * p.World.CollisionRadius);
 
+    /// <summary>The same player-edge distance at a historical GameTimeStamp.</summary>
+    public static float EdgeDistance(Player p, Vector2 at, Player target, long ticks) =>
+        Math.Max(0, Vector2.Distance(at, target.PositionAt(new DateTime(ticks, DateTimeKind.Utc))) - 2 * p.World.CollisionRadius);
+
     /// <summary>
     /// The PvP-only factor on damage that reached <paramref name="target"/> (SPEC §3.3 [infer: the client never computes PvP
     /// damage]): × 1 / (1 + Σ bonusdefensevsplayers) of its buffs and its worn items (<see cref="Player.Defense"/>: a shield's
