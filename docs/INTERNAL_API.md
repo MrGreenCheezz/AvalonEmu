@@ -93,6 +93,10 @@ The API never returns password hashes. Unexpected exception details are logged o
 | `POST` | `accounts/{accountId}/password/change` | Change a password with the current password |
 | `POST` | `accounts/{accountId}/password/reset` | Privileged password reset |
 | `POST` | `accounts/{accountId}/sessions/revoke` | End the account's online game sessions |
+| `GET` | `admin/accounts` | Staff account list; filters: `actorId`, `q`, `page`, `limit` |
+| `POST` | `admin/accounts/{accountId}/ban` | Ban an account for a duration or permanently |
+| `POST` | `admin/accounts/{accountId}/unban` | Remove a ban and clear the login lock |
+| `GET` | `admin/characters/{characterId}` | Staff character and owning-account details |
 | `GET` | `guilds` | Paginated guild directory; filters: `q`, `page`, `limit` |
 | `GET` | `guilds/{guildId}` | Guild details |
 | `GET` | `guilds/{guildId}/members` | Guild members and online state |
@@ -188,6 +192,97 @@ X-Internal-Token: <token>
 
 {}
 ```
+
+### Staff administration
+
+All staff routes require an active named GameMaster or Admin account in `actorId`. The website must derive this value
+from its own authenticated session; it must never accept `actorId` directly from a browser request. Banned, locked,
+passwordless and legacy local accounts cannot act as staff.
+
+The hierarchy is:
+
+| Actor | May manage |
+|---|---|
+| `GameMaster` | ordinary `Player` accounts |
+| `Admin` | `Player` and `GameMaster` accounts |
+
+No actor may manage itself or the legacy local account.
+
+List accounts:
+
+```http
+GET /internal/v1/admin/accounts?actorId=<accountId>&q=name&page=1&limit=100
+X-Internal-Token: <token>
+```
+
+The result includes account level, creation time, ban/lock state, online state, character summaries and
+`canManage`, which tells the website whether its current actor may operate on that row.
+
+Ban an account for a limited time:
+
+```http
+POST /internal/v1/admin/accounts/{accountId}/ban
+Content-Type: application/json
+X-Internal-Token: <token>
+
+{
+  "actorId": "<staff accountId>",
+  "durationMinutes": 1440,
+  "permanent": false,
+  "reason": "reason shown to the account"
+}
+```
+
+Ban permanently:
+
+```json
+{
+  "actorId": "<staff accountId>",
+  "permanent": true,
+  "reason": "reason shown to the account"
+}
+```
+
+`durationMinutes` is required for a timed ban and must be `1..525600`. A permanent ban must explicitly set
+`permanent: true`; a missing duration is never treated as permanent. Supplying both forms returns
+`BAN_DURATION_CONFLICT`. The response reports `permanent`, `bannedUntil`, `reason` and `closedSessions`.
+
+Unban:
+
+```http
+POST /internal/v1/admin/accounts/{accountId}/unban
+Content-Type: application/json
+X-Internal-Token: <token>
+
+{
+  "actorId": "<staff accountId>"
+}
+```
+
+Unban clears the ban reason, password-failure lock and failed-login count. Staff account management is written to the
+server log as `api` audit lines containing the actor, remote address, action, target and result. Tokens, passwords and
+password hashes are never included.
+
+Character details:
+
+```http
+GET /internal/v1/admin/characters/{characterId}?actorId=<staff accountId>
+X-Internal-Token: <token>
+```
+
+This returns the character's owning account, visual identity, location, currency, progression totals, guild, alliance
+and faction state.
+
+Staff routes can return:
+
+- `403 STAFF_REQUIRED`: the actor is not a GameMaster or Admin
+- `403 STAFF_INACTIVE`: the actor is banned, locked, passwordless or the legacy local account
+- `403 ADMIN_HIERARCHY`: the actor may not manage that account
+- `400 BAN_DURATION_REQUIRED`: neither ban form was supplied
+- `400 BAN_DURATION_CONFLICT`: both ban forms were supplied
+- `400 INVALID_BAN_DURATION`: the duration is outside `1..525600`
+- `404 ACCOUNT_NOT_FOUND`: no such account
+- `404 CHARACTER_NOT_FOUND`: no such character
 
 ### Faction ranking
 
