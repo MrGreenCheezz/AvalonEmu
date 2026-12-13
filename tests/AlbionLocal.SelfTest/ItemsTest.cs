@@ -170,8 +170,10 @@ public static class ItemsTest
         var sword = Catalog.Find("T4_MAIN_SWORD")!;
         var c = StarterKit.Default.NewCharacter("Stacker");
         c.Equipment[0] = null;
+        c.Equipment[1] = new InventoryItem("T3_OFF_TORCH");
         c.Inventory = [new InventoryItem("T4_MAIN_SWORD"), new InventoryItem("T4_MAIN_SWORD") { Quality = 2 }, new InventoryItem("T4_MAIN_SWORD"),
-            new InventoryItem("T4_MAIN_SWORD") { Durability = sword.FullDurabilityRaw / 2 }];
+            new InventoryItem("T4_MAIN_SWORD") { Durability = sword.FullDurabilityRaw / 2 },
+            new InventoryItem("T2_2H_TOOL_AXE", 2)];
         Check(town.Characters.Create(c), "character Stacker created");
         var (session, peer, me) = town.Rejoin(c.Id);
         var bag = me.Inventory.Bag;
@@ -199,9 +201,30 @@ public static class ItemsTest
         Op(new InventoryMoveItemRequest { ru = single, rv = bag.Id, rx = 0, ry = me.Inventory.Equipment.Id });
         Check(me.Inventory.Equipment[0] == parts[1], "the single sword goes into the main hand");
 
+        // A refused two-handed equipment stack must restore the equipment view.
+        var equipment = me.Inventory.Equipment;
+        var equippedBefore = equipment.ObjectIds().ToArray();
+        Check(equipment[0] == parts[1] && equipment[1] is not null,
+              "weapon and offhand equipped before the refused move");
+        mark = peer.Events.Count;
+        Op(new InventoryMoveItemRequest { ru = 4, rv = bag.Id, rw = 5, rx = 0, ry = equipment.Id, rz = 6 });
+        Check(equipment.ObjectIds().SequenceEqual(equippedBefore)
+              && bag[4] is { Count: 2 }
+              && Since(peer, mark).Any(e => e.Code == EventCodes.InventoryState
+                  && new Guid((byte[])e.P[2]!) == equipment.Id
+                  && !e.P.ContainsKey(3)
+                  && e.P[0] is long[] ids && ids.SequenceEqual(equippedBefore)),
+              "refused equipment stack: weapon and offhand unchanged, authoritative equipment state sent");
+
         // Stacked again and kept over a relog.
         Op(new InventoryMoveItemRequest { ru = 0, rv = me.Inventory.Equipment.Id, rx = 2, ry = bag.Id });
-        Op(new InventoryStackRequest { so = bag.Id, sp = 4 });
+        mark = peer.Events.Count;
+        Op(new InventoryMoveItemRequest { ru = 2, rv = bag.Id, rw = 7, rx = 0, ry = bag.Id, rz = 8 });
+        Check(bag[0] is { Count: 2 } && bag[2] is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.InventoryState
+                  && new Guid((byte[])e.P[2]!) == bag.Id
+                  && L(e.P, 3) == 8),
+              "manual drag: identical swords merge into a stack of 2 and synchronize the inventory");
         lock (world.Sync) peer.Disconnect();
         world.Saves.Flush();
         var (_, _, again) = town.Rejoin(c.Id);
