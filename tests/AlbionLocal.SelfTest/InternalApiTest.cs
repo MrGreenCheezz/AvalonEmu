@@ -16,7 +16,7 @@ public static class InternalApiTest
     public static IEnumerable<(string, Action)> All =>
     [
         ("internal API: token, account lifecycle, status, faction summary", Lifecycle),
-        ("internal API: staff hierarchy, account listing, ban and unban", AccountAdministration),
+        ("internal API: admin account hierarchy, strict bans, unbans and character details", AdminManagement),
     ];
 
     private static (ServerHost Host, InternalApi Api, HttpClient Http, string Dir) Start()
@@ -62,6 +62,19 @@ public static class InternalApiTest
     }
 
     private static void Check(bool condition, string what) => AlbionTests.Check(condition, what);
+
+    private static Account NewAccount((ServerHost Host, InternalApi Api, HttpClient Http, string Dir) s, string name, string character,
+        AccountLevel level)
+    {
+        var account = s.Host.Characters.CreateAccount(name, Passwords.Hash("test password"), level)!;
+        var hero = s.Host.Starter.NewCharacter(character);
+        hero.Account = account.Id;
+        s.Host.Characters.Create(hero);
+        return account;
+    }
+
+    private static string ErrorCode(HttpResponseMessage response) =>
+        Json(response).GetProperty("error").GetProperty("code").GetString() ?? "";
 
     private static void Lifecycle()
     {
@@ -130,85 +143,94 @@ public static class InternalApiTest
         finally { Stop(s); }
     }
 
-    private static void AccountAdministration()
+    private static void AdminManagement()
     {
         var s = Start();
         try
         {
-            Guid Register(string name, string password)
-            {
-                var response = Post(s.Http, "internal/v1/accounts", new { name, password });
-                var json = Json(response);
-                var id = Guid.Empty;
-                Check(response.StatusCode == HttpStatusCode.OK && Guid.TryParse(
-                    json.GetProperty("data").GetProperty("accountId").GetString(), out id), $"register {name}");
-                return id;
-            }
+            var admin = NewAccount(s, "apiadmin", "ApiAdmin", AccountLevel.Admin);
+            var gm = NewAccount(s, "apigm", "ApiGameMaster", AccountLevel.GameMaster);
+            var otherGm = NewAccount(s, "apigm2", "ApiGameMasterTwo", AccountLevel.GameMaster);
+            var player = NewAccount(s, "apiplayer", "ApiPlayer", AccountLevel.Player);
 
-            var adminId = Register("WebAdmin", "admin secret 1");
-            var targetId = Register("WebTarget", "target secret 1");
-            Check(s.Host.Characters.SetAccountLevel(adminId, AccountLevel.GameMaster), "promote the API actor to GameMaster");
-            var hero = s.Host.Starter.NewCharacter("WebTargetHero");
-            hero.Account = targetId;
-            s.Host.Characters.Create(hero);
+            var playerList = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={player.Id}").Result;
+            Check(playerList.StatusCode == HttpStatusCode.Forbidden && ErrorCode(playerList) == "STAFF_REQUIRED",
+                "a Player account cannot list the account administration data");
 
-            var listed = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={adminId}&q=webtarget&page=1&limit=10").Result;
-            var listedJson = Json(listed);
-            var row = listedJson.GetProperty("data").GetProperty("accounts")[0];
-            Check(listed.StatusCode == HttpStatusCode.OK
-                  && listedJson.GetProperty("data").GetProperty("total").GetInt32() == 1
-                  && row.GetProperty("accountId").GetGuid() == targetId
-                  && row.GetProperty("level").GetString() == "Player"
-                  && row.GetProperty("characterCount").GetInt32() == 1
-                  && row.GetProperty("canManage").GetBoolean()
-                  && !row.GetProperty("banned").GetBoolean(),
-                  "an administrator lists the target account, its character count and manageability");
+            var list = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={admin.Id}&q=apiplayer&limit=10").Result;
+            var listJson = Json(list);
+            Check(list.StatusCode == HttpStatusCode.OK && listJson.GetProperty("data").GetProperty("total").GetInt32() == 1
+                  && listJson.GetProperty("data").GetProperty("accounts")[0].GetProperty("characters")[0].GetProperty("name").GetString() == "ApiPlayer",
+                "search finds an account by its character name");
 
-            var playerActor = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={targetId}").Result;
-            Check(playerActor.StatusCode == HttpStatusCode.Forbidden
-                  && Json(playerActor).GetProperty("error").GetProperty("code").GetString() == "STAFF_REQUIRED",
-                  "a player account cannot use the administration list");
-            var selfBan = Post(s.Http, $"internal/v1/admin/accounts/{adminId}/ban", new { actorId = adminId, minutes = 1, reason = "self" });
-            Check(selfBan.StatusCode == HttpStatusCode.Forbidden
-                  && Json(selfBan).GetProperty("error").GetProperty("code").GetString() == "ADMIN_HIERARCHY",
-                  "an administrator cannot ban itself");
+            var self = Post(s.Http, $"internal/v1/admin/accounts/{admin.Id}/ban",
+                new { actorId = admin.Id, durationMinutes = 60, permanent = false });
+            Check(self.StatusCode == HttpStatusCode.Forbidden && ErrorCode(self) == "ADMIN_HIERARCHY",
+                "an administrator cannot manage their own account");
 
-            try
-            {
-                var banned = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/ban",
-                    new { actorId = adminId, minutes = 5, reason = "automated API test" });
-                var bannedJson = Json(banned);
-                Check(banned.StatusCode == HttpStatusCode.OK
-                      && bannedJson.GetProperty("data").GetProperty("banned").GetBoolean()
-                      && bannedJson.GetProperty("data").GetProperty("closedSessions").GetInt32() == 0,
-                      "a GameMaster bans the player account");
-                var bannedLogin = Post(s.Http, "internal/v1/auth/login", new { name = "webtarget", password = "target secret 1" });
-                Check(bannedLogin.StatusCode == HttpStatusCode.Forbidden, "the ban is enforced by account login");
-                var bannedList = Json(s.Http.GetAsync($"internal/v1/admin/accounts?actorId={adminId}&q=webtarget").Result)
-                    .GetProperty("data").GetProperty("accounts")[0];
-                Check(bannedList.GetProperty("banned").GetBoolean()
-                      && bannedList.GetProperty("banReason").GetString() == "automated API test",
-                      "the account list reports the active ban and reason");
+            var local = Post(s.Http, $"internal/v1/admin/accounts/{Account.LocalId}/ban",
+                new { actorId = admin.Id, durationMinutes = 60, permanent = false });
+            Check(local.StatusCode == HttpStatusCode.Forbidden && ErrorCode(local) == "ADMIN_HIERARCHY",
+                "the local account cannot be managed through the admin API");
 
-                var unbanned = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/unban", new { actorId = adminId });
-                Check(unbanned.StatusCode == HttpStatusCode.OK
-                      && !Json(unbanned).GetProperty("data").GetProperty("banned").GetBoolean()
-                      && Post(s.Http, "internal/v1/auth/login", new { name = "webtarget", password = "target secret 1" }).StatusCode == HttpStatusCode.OK,
-                      "unban clears the ban and allows login again");
+            var gmPeer = Post(s.Http, $"internal/v1/admin/accounts/{otherGm.Id}/ban",
+                new { actorId = gm.Id, durationMinutes = 60, permanent = false });
+            Check(gmPeer.StatusCode == HttpStatusCode.Forbidden && ErrorCode(gmPeer) == "ADMIN_HIERARCHY",
+                "a GameMaster cannot manage another GameMaster");
 
-                var permanent = Post(s.Http, $"internal/v1/admin/accounts/{targetId}/ban",
-                    new { actorId = adminId, minutes = 0, reason = "permanent API test" });
-                var permanentJson = Json(permanent);
-                Check(permanent.StatusCode == HttpStatusCode.OK
-                      && permanentJson.GetProperty("data").GetProperty("banned").GetBoolean()
-                      && permanentJson.GetProperty("data").GetProperty("bannedUntil").ValueKind == JsonValueKind.Null,
-                      "minutes 0 is a permanent ban and returns no expiry time");
-            }
-            finally
-            {
-                Check(Post(s.Http, $"internal/v1/admin/accounts/{targetId}/unban", new { actorId = adminId }).StatusCode == HttpStatusCode.OK,
-                    "the test account is always unbanned");
-            }
+            var missingDuration = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/ban", new { actorId = admin.Id });
+            Check(missingDuration.StatusCode == HttpStatusCode.BadRequest && ErrorCode(missingDuration) == "BAN_DURATION_REQUIRED",
+                "a ban without durationMinutes or permanent is refused");
+            var conflict = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/ban",
+                new { actorId = admin.Id, durationMinutes = 60, permanent = true });
+            Check(conflict.StatusCode == HttpStatusCode.BadRequest && ErrorCode(conflict) == "BAN_DURATION_CONFLICT",
+                "a timed permanent ban is refused");
+            var invalid = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/ban",
+                new { actorId = admin.Id, durationMinutes = 0, permanent = false });
+            Check(invalid.StatusCode == HttpStatusCode.BadRequest && ErrorCode(invalid) == "INVALID_BAN_DURATION",
+                "a zero-minute ban is refused");
+
+            var banned = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/ban",
+                new { actorId = admin.Id, durationMinutes = 60, permanent = false, reason = "api test ban" });
+            var bannedJson = Json(banned);
+            Check(banned.StatusCode == HttpStatusCode.OK
+                  && bannedJson.GetProperty("data").GetProperty("permanent").GetBoolean() == false
+                  && bannedJson.GetProperty("data").GetProperty("bannedUntil").ValueKind == JsonValueKind.String
+                  && s.Host.Characters.FindAccount(gm.Id) is { BanReason: "api test ban", BannedUntil: not null },
+                "an Admin can ban a GameMaster for a limited time with a reason");
+            var inactive = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={gm.Id}").Result;
+            Check(inactive.StatusCode == HttpStatusCode.Forbidden && ErrorCode(inactive) == "STAFF_INACTIVE",
+                "a banned staff actor cannot use the admin API");
+
+            var unbanned = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/unban", new { actorId = admin.Id });
+            Check(unbanned.StatusCode == HttpStatusCode.OK
+                  && s.Host.Characters.FindAccount(gm.Id) is { BannedUntil: null, BanReason: "", LockedUntil: null, FailedLogins: 0 },
+                "unban clears the ban and login lock state");
+
+            var locked = s.Host.Characters.FindAccount(gm.Id)! with { LockedUntil = DateTime.UtcNow.AddMinutes(5), FailedLogins = 3 };
+            s.Host.Characters.UpdateAccount(locked);
+            var lockedActor = s.Http.GetAsync($"internal/v1/admin/accounts?actorId={gm.Id}").Result;
+            Check(lockedActor.StatusCode == HttpStatusCode.Forbidden && ErrorCode(lockedActor) == "STAFF_INACTIVE",
+                "a locked staff actor cannot use the admin API");
+            s.Host.Characters.UpdateAccount(locked with { LockedUntil = null, FailedLogins = 0 });
+
+            var permanent = Post(s.Http, $"internal/v1/admin/accounts/{player.Id}/ban",
+                new { actorId = admin.Id, permanent = true, reason = "permanent api test" });
+            Check(permanent.StatusCode == HttpStatusCode.OK
+                  && Json(permanent).GetProperty("data").GetProperty("permanent").GetBoolean()
+                  && Json(permanent).GetProperty("data").GetProperty("bannedUntil").ValueKind == JsonValueKind.Null
+                  && s.Host.Characters.FindAccount(player.Id)?.BannedUntil == DateTime.MaxValue,
+                "permanent ban requires permanent=true and stores DateTime.MaxValue");
+            Check(Post(s.Http, $"internal/v1/admin/accounts/{player.Id}/unban", new { actorId = admin.Id }).StatusCode == HttpStatusCode.OK,
+                "the permanent test ban is removed");
+
+            var characterId = s.Host.Characters.FindAccount("apiplayer") is { } found
+                ? s.Host.Characters.List(found.Id).Single().Id : Guid.Empty;
+            var details = s.Http.GetAsync($"internal/v1/admin/characters/{characterId}?actorId={admin.Id}").Result;
+            Check(details.StatusCode == HttpStatusCode.OK
+                  && Json(details).GetProperty("data").GetProperty("accountLevel").GetString() == "Player"
+                  && Json(details).GetProperty("data").GetProperty("character").GetProperty("name").GetString() == "ApiPlayer",
+                "an Admin can read a character's account and game details");
         }
         finally { Stop(s); }
     }

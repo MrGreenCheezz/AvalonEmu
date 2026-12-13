@@ -73,6 +73,7 @@ public sealed class InternalApi : IDisposable
             if (path == "internal/v1/admin/accounts" && r.Method == "GET") return await AdminAccounts(r);
 
             if (TryTail(path, "internal/v1/admin/accounts/", out var adminAccountTail)) return await AdminAccountRoutes(r, adminAccountTail);
+            if (TryTail(path, "internal/v1/admin/characters/", out var adminCharacterTail)) return await AdminCharacterRoute(r, adminCharacterTail);
             if (TryTail(path, "internal/v1/accounts/", out var accountTail)) return await AccountRoutes(r, accountTail);
             if (TryTail(path, "internal/v1/guilds/", out var guildTail)) return await GuildRoutes(r, guildTail);
             if (TryTail(path, "internal/v1/factions/", out var factionTail)) return await FactionRoutes(r, factionTail);
@@ -141,80 +142,170 @@ public sealed class InternalApi : IDisposable
         return Error(404, "NOT_FOUND", "No such admin account route.");
     }
 
+    private async Task<WebResponse> AdminCharacterRoute(WebRequest r, string tail)
+    {
+        if (r.Method != "GET" || !Guid.TryParse(tail.Trim('/'), out var id))
+            return Error(404, "CHARACTER_NOT_FOUND", "No such character.");
+        var actorId = r.Q("actorId");
+        try
+        {
+            var actor = AdminActor(actorId);
+            var data = await OnWorld(() =>
+            {
+                var character = _world.LoadCharacter(id);
+                if (character is null) return null;
+                var account = _world.Characters.FindAccount(character.Account);
+                return new
+                {
+                    accountId = account?.Id,
+                    accountName = account?.Shown,
+                    accountLevel = account?.Level.ToString(),
+                    character = CharacterData(character, OnlineCharacterIds().Contains(character.Id)),
+                };
+            });
+            Audit(actor, r, "view character", $"character {id}", data is null ? "not found" : "ok");
+            return data is null ? Error(404, "CHARACTER_NOT_FOUND", "No such character.") : Ok(data);
+        }
+        catch (ApiError e)
+        {
+            AuditActor(actorId, r, "view character", $"character {id}", $"refused ({e.Code})");
+            throw;
+        }
+    }
+
     private async Task<WebResponse> AdminAccounts(WebRequest r)
     {
-        var actor = AdminActor(r.Q("actorId"));
         var query = r.Q("q").Trim();
         var page = ParseInt(r.Q("page"), 1, 1, 100_000);
         var limit = ParseInt(r.Q("limit"), 100, 1, 500);
-        var data = await OnWorld(() =>
+        var actorId = r.Q("actorId");
+        try
         {
-            var counts = _world.Characters.CharacterCounts();
-            var rows = _world.Characters.Accounts()
-                .Where(a => query.Length == 0
-                    || a.Shown.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    || a.Id.ToString("D").Contains(query, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(a => a.Created)
-                .Select(a => new
-                {
-                    accountId = a.Id,
-                    displayName = a.Shown,
-                    level = a.Level.ToString(),
-                    createdAt = a.Created,
-                    banned = a.BannedUntil is { } banned && banned > DateTime.UtcNow,
-                    bannedUntil = a.BannedUntil is { } until && until > DateTime.UtcNow ? (DateTime?)until : null,
-                    banReason = a.BanReason,
-                    locked = a.LockedUntil is { } locked && locked > DateTime.UtcNow,
-                    online = AccountCommands.Online(_world, a.Id),
-                    characterCount = counts.GetValueOrDefault(a.Id),
-                    canManage = CanManageAccount(actor, a),
-                })
-                .ToList();
-            return new { total = rows.Count, page, limit, accounts = rows.Skip((page - 1) * limit).Take(limit).ToList() };
-        });
-        return Ok(data);
+            var actor = AdminActor(actorId);
+            var data = await OnWorld(() =>
+            {
+                var now = DateTime.UtcNow;
+                var charactersByAccount = _world.Characters.List()
+                    .GroupBy(c => c.Account)
+                    .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Name).ToList());
+                var rows = _world.Characters.Accounts()
+                    .Where(a => query.Length == 0
+                        || a.Shown.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || a.Id.ToString("D").Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || charactersByAccount.GetValueOrDefault(a.Id)?.Any(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) == true)
+                    .OrderByDescending(a => a.Created)
+                    .Select(a => new
+                    {
+                        accountId = a.Id,
+                        displayName = a.Shown,
+                        level = a.Level.ToString(),
+                        createdAt = a.Created,
+                        banned = a.BannedUntil is { } banned && banned > now,
+                        bannedUntil = a.BannedUntil is { } until && until > now ? (DateTime?)until : null,
+                        banReason = a.BanReason,
+                        locked = a.LockedUntil is { } locked && locked > now,
+                        online = AccountCommands.Online(_world, a.Id),
+                        characterCount = charactersByAccount.GetValueOrDefault(a.Id)?.Count ?? 0,
+                        characters = (charactersByAccount.GetValueOrDefault(a.Id) ?? []).Select(c => new { characterId = c.Id, name = c.Name }).ToList(),
+                        canManage = CanManageAccount(actor, a),
+                    })
+                    .ToList();
+                return new { total = rows.Count, page, limit, accounts = rows.Skip((page - 1) * limit).Take(limit).ToList() };
+            });
+            Audit(actor, r, "list accounts", $"query '{query}', page {page}, limit {limit}", "ok");
+            return Ok(data);
+        }
+        catch (ApiError e)
+        {
+            AuditActor(actorId, r, "list accounts", $"query '{query}', page {page}, limit {limit}", $"refused ({e.Code})");
+            throw;
+        }
     }
 
     private async Task<WebResponse> AdminBan(WebRequest r, Guid id)
     {
-        var body = Body<AdminAccountActionBody>(r);
-        var actor = AdminActor(body.ActorId);
-        var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
-        if (!CanManageAccount(actor, target))
-            throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
-        var minutes = Math.Clamp(body.Minutes ?? 0, 0, 525_600);
-        var reason = (body.Reason ?? "").Trim();
-        if (reason.Length > 200) reason = reason[..200];
-        var until = minutes == 0 ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(minutes);
-        var closed = await OnWorld(() =>
+        var body = Body<AdminBanBody>(r);
+        try
         {
-            _world.Characters.UpdateAccount(target with { BannedUntil = until, BanReason = reason });
-            return AccountCommands.Kick(_world, id, "the account was banned from the web admin panel");
-        });
-        return Ok(new { accountId = id, banned = true, bannedUntil = until == DateTime.MaxValue ? (DateTime?)null : until, closedSessions = closed });
+            var actor = AdminActor(body.ActorId);
+            var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
+            if (!CanManageAccount(actor, target))
+                throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+            if (body.Permanent == true && body.DurationMinutes is not null)
+                throw new ApiError(400, "BAN_DURATION_CONFLICT", "Give either durationMinutes or permanent, not both.");
+            if (body.Permanent != true && body.DurationMinutes is null)
+                throw new ApiError(400, "BAN_DURATION_REQUIRED", "durationMinutes is required unless permanent is true.");
+            if (body.Permanent != true && body.DurationMinutes is not (>= 1 and <= 525_600))
+                throw new ApiError(400, "INVALID_BAN_DURATION", "durationMinutes must be 1 to 525600.");
+
+            var permanent = body.Permanent == true;
+            var reason = (body.Reason ?? "").Trim();
+            if (reason.Length > 200) reason = reason[..200];
+            var until = permanent ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(body.DurationMinutes!.Value);
+            var closed = await OnWorld(() =>
+            {
+                _world.Characters.UpdateAccount(target with { BannedUntil = until, BanReason = reason });
+                return AccountCommands.Kick(_world, id, "the account was banned from the web admin panel");
+            });
+            var detail = permanent
+                ? $"permanent, reason '{OneLine(reason)}', {closed} session(s) closed"
+                : $"for {body.DurationMinutes} minute(s), reason '{OneLine(reason)}', {closed} session(s) closed";
+            Audit(actor, r, "ban account", target.ToString(), $"ok: {detail}");
+            return Ok(new
+            {
+                accountId = id,
+                banned = true,
+                permanent,
+                bannedUntil = permanent ? (DateTime?)null : until,
+                reason,
+                closedSessions = closed,
+            });
+        }
+        catch (ApiError e)
+        {
+            AuditActor(body.ActorId, r, "ban account", $"account {id}", $"refused ({e.Code})");
+            throw;
+        }
     }
 
     private async Task<WebResponse> AdminUnban(WebRequest r, Guid id)
     {
-        var body = Body<AdminAccountActionBody>(r);
-        var actor = AdminActor(body.ActorId);
-        var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
-        if (!CanManageAccount(actor, target))
-            throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
-        await OnWorld(() => _world.Characters.UpdateAccount(target with
+        var body = Body<AdminActorBody>(r);
+        try
         {
-            BannedUntil = null,
-            BanReason = "",
-            FailedLogins = 0,
-            LockedUntil = null,
-        }));
-        return Ok(new { accountId = id, banned = false });
+            var actor = AdminActor(body.ActorId);
+            var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
+            if (!CanManageAccount(actor, target))
+                throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+            await OnWorld(() => _world.Characters.UpdateAccount(target with
+            {
+                BannedUntil = null,
+                BanReason = "",
+                FailedLogins = 0,
+                LockedUntil = null,
+            }));
+            Audit(actor, r, "unban account", target.ToString(), "ok: ban and login lock cleared");
+            return Ok(new { accountId = id, banned = false, lockCleared = true });
+        }
+        catch (ApiError e)
+        {
+            AuditActor(body.ActorId, r, "unban account", $"account {id}", $"refused ({e.Code})");
+            throw;
+        }
     }
 
     private Account AdminActor(string? actorId)
     {
-        if (!Guid.TryParse(actorId, out var id) || _world.Characters.FindAccount(id) is not { } actor || actor.Level < AccountLevel.GameMaster)
+        if (!Guid.TryParse(actorId, out var id) || _world.Characters.FindAccount(id) is not { } actor
+            || actor.Level < AccountLevel.GameMaster)
             throw new ApiError(403, "STAFF_REQUIRED", "A GameMaster or Admin account is required.");
+        var now = DateTime.UtcNow;
+        if (actor.Id == AlbionLocal.Server.Persistence.Account.LocalId || actor.Name is null || actor.PasswordHash is null)
+            throw new ApiError(403, "STAFF_INACTIVE", "The staff account must be a named password account.");
+        if (actor.BannedUntil is { } banned && banned > now)
+            throw new ApiError(403, "STAFF_INACTIVE", "The staff account is banned.");
+        if (actor.LockedUntil is { } locked && locked > now)
+            throw new ApiError(403, "STAFF_INACTIVE", "The staff account is locked.");
         return actor;
     }
 
@@ -223,6 +314,14 @@ public sealed class InternalApi : IDisposable
         && target.Id != AlbionLocal.Server.Persistence.Account.LocalId
         && actor.Level >= AccountLevel.GameMaster
         && (actor.Level == AccountLevel.Admin || target.Level == AccountLevel.Player);
+
+    private static void Audit(AlbionLocal.Server.Persistence.Account actor, WebRequest request, string action, string target, string result) =>
+        Log.Always("api", $"audit: {actor} from {request.Remote}: {action} {target}: {result}");
+
+    private static void AuditActor(string? actorId, WebRequest request, string action, string target, string result) =>
+        Log.Always("api", $"audit: actor {actorId ?? "(missing)"} from {request.Remote}: {action} {target}: {result}");
+
+    private static string OneLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
 
     private async Task<WebResponse> GuildRoutes(WebRequest r, string tail)
     {
@@ -707,7 +806,8 @@ public sealed class InternalApi : IDisposable
     private sealed record RegisterBody(string? Name, string? Password);
     private sealed record ChangePasswordBody(string? CurrentPassword, string? NewPassword);
     private sealed record ResetPasswordBody(string? NewPassword);
-    private sealed record AdminAccountActionBody(string? ActorId, int? Minutes, string? Reason);
+    private sealed record AdminActorBody(string? ActorId);
+    private sealed record AdminBanBody(string? ActorId, int? DurationMinutes, bool? Permanent, string? Reason);
 
     private sealed class ApiError(int status, string code, string message) : Exception(message)
     {
