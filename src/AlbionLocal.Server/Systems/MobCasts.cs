@@ -868,9 +868,13 @@ public static partial class MobCasts
         var atCaster = (string?)node.Attribute("position") == "atcaster";
         var aim = PositionOf(c.Target) ?? c.Point;
         var origin = atCaster ? here : aim;
-        var yaw = ((string?)node.Attribute("rotation") ?? (atCaster ? "castdirection" : "")) switch
+        var delta = aim - here;
+        // A self-targeted ground area still has a server target point, usually equal to the mob.
+        // With no authored rotation its root follows the fixed trap, just like an at-caster area.
+        var rotation = (string?)node.Attribute("rotation") ?? (atCaster || delta.LengthSquared() <= 1e-4f ? "castdirection" : "");
+        var yaw = rotation switch
         {
-            "castdirection" => (aim - here).LengthSquared() > 1e-4f ? AI.MotionMaster.Facing(here, aim) : mob.Direction,
+            "castdirection" => delta.LengthSquared() > 1e-4f ? AI.MotionMaster.Facing(here, aim) : mob.Direction,
             "casterrotation" => mob.Direction,
             "targetrotation" => c.Target is Player tp ? tp.Facing : 0,
             _ => 0f,
