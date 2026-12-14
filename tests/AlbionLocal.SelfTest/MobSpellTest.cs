@@ -27,6 +27,8 @@ public static class MobSpellTest
         ("mob spells: tutorial ballista AI casts and damages a stationary player using its inherited behaviour", TutorialBallistaAi),
         ("mob spells: tutorial mortar detects within 5 m, stays idle outside, and retaliates with its 30 m ground spell", TutorialMortarRanges),
         ("spell area geometry: nested transforms, compact lifetime curves, animated rectangles and conservative reach", NestedGeometry),
+        ("spell area geometry: rotating CW/CCW node angles and their hit sectors", RotatingNodes),
+        ("mob spells: a rotating trap area at the mob inherits the mob's root direction", RotatingAreaDirection),
         ("mob spells: ghoul bite below 70 % (CastStart/EnergyUpdate/CastFinished/CastSpell keys, CastHits then HealthUpdates, stand 1.3 s, recast 7 s)", Ghoul),
         ("mob spells: wolf HOWL in the entry tick (1.5 s, slot 1, energy -19), origin-3 damage within 7 m only", Wolf),
         ("mob spells: soldier frenzy after 3 s (ground cast, channel ticks with CastHits, the arc area, pulses in front only, ChannelingEnded and Leave, next Attack +2.5 s)", Soldier),
@@ -110,6 +112,77 @@ public static class MobSpellTest
             "a zero-width rectangle is inactive and its width grows over the area lifetime");
         Check(Math.Abs(rect[0].Reach - (3 + Math.Sqrt(20) / 2)) < 0.001,
             "reach includes the offset and maximum rectangle dimensions");
+    }
+
+    private static void RotatingNodes()
+    {
+        static double Angle(double value)
+        {
+            value %= 360;
+            return value < 0 ? value + 360 : value;
+        }
+
+        static void CheckAngles(string spellName, double seconds, params double[] expected)
+        {
+            var spell = T(spellName);
+            var node = spell.Effects.Single(e => e.Name.LocalName == "spelleffectarea");
+            var shapes = SpellAreas.Nodes(node).ToList();
+            var actual = shapes.Select(s => Angle(s.Frame(Vector2.Zero, 90, seconds).Yaw)).ToArray();
+            Check(shapes.Count == 3 && shapes.Select((s, i) => Math.Abs(actual[i] - expected[i]) < 0.01).All(ok => ok),
+                $"{spellName} at {seconds} s: rotating node angles {string.Join(", ", expected)} (got {string.Join(", ", actual.Select(a => a.ToString("0.###")))})");
+        }
+
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CW", 0, 90, 210, 330);
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CW", 10, 230, 350, 110);
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CW", 60, 210, 330, 90);
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CCW", 0, 210, 330, 90);
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CCW", 10, 70, 190, 310);
+        CheckAngles("MOB_FLAMESPINNER_FLAME_CCW", 60, 90, 210, 330);
+
+        var spell = T("MOB_FLAMESPINNER_FLAME_CW");
+        var area = spell.Effects.Single(e => e.Name.LocalName == "spelleffectarea");
+        var nodes = SpellAreas.Nodes(area).ToList();
+        var now = 10 * TimeSpan.TicksPerSecond;
+        var rays = new[] { 230d, 350d, 110d };
+        Check(rays.All(yaw => SpellAreas.Inside(nodes, nodes.Max(n => n.Reach), Vector2.Zero, 90, 0,
+                SpellMovement.Facing((float)yaw) * 6, 0, now, zeroOff: true))
+            && !SpellAreas.Inside(nodes, nodes.Max(n => n.Reach), Vector2.Zero, 90, 0,
+                SpellMovement.Facing(290) * 6, 0, now, zeroOff: true),
+            "the three rotating rectangles hit their own 120-degree sectors instead of collapsing onto one direction");
+    }
+
+    private static void RotatingAreaDirection()
+    {
+        using var arena0 = new Arena(spells: true);
+        arena0.Join("FlameAreaDirection", new InventoryItem("T2_MAIN_SWORD"));
+        var (arena, map) = Quiet(arena0);
+        var cases = new (string Mob, string Spell, float Facing)[]
+        {
+            ("T5_MOB_CD_TRAP_FLAMESPINNER_CW", "MOB_FLAMESPINNER_FLAME_CW", 90),
+            ("T5_MOB_KEEPER_ROCK_CW_VETERAN", "MOB_LIGHTNING_ROCK_LIGHTNING_CW", 180),
+            ("T5_MOB_RD_KEEPER_FANATIC_ROCK_LIGHTNING_CCW_UNATTACKABLE", "MOB_LIGHTNING_ROCK_LIGHTNING_CCW_OOC", 270),
+            ("T2_MOB_HERETIC_TOTEM_LASER", "MOB_TOTEM_LASER", 45),
+        };
+        foreach (var (mobName, spellName, facing) in cases)
+        {
+            var mob = SpawnManager.SpawnAt(map, Store.Mobs.Find(mobName)!, Vector2.Zero, facing, arena.World);
+            var spell = T(spellName);
+            var start = arena.World.GameNow;
+            MobCasts.Start(arena.World, map, new MobCast
+            {
+                Caster = mob, Spell = spell, Counter = 1, Target = spell.Target == "ground" ? null : mob, Point = mob.Position,
+                Start = start, End = start, Ap = 10,
+            });
+            arena.Run((double)spell.HitDelay + 0.05);
+
+            var area = map.Objects.Values.OfType<MobArea>().Single(a => a.Holder == spell && a.Owner == mob);
+            var (_, rayYaw) = area.Shapes[0].Frame(area.Origin, area.Yaw, 0);
+            var expected = SpellMovement.Facing(rayYaw) * 6;
+            Check(Math.Abs(area.Yaw - facing) < 0.001f && Vector2.Distance(area.Origin, mob.Position) < 0.001f,
+                $"{spellName}: a self-centred rotating area inherits the mob's {facing:0} degree root (got yaw {area.Yaw:0.###})");
+            Check(SpellAreas.Inside(area.Shapes, area.Reach, area.Origin, area.Yaw, area.Start, expected, 0, area.Start, zeroOff: true),
+                $"{spellName}: the NewSpellEffectArea root and server hit geometry share the inherited direction");
+        }
     }
 
     private static void TutorialBallistaAi()

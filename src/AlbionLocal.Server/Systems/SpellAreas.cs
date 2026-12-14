@@ -419,7 +419,7 @@ public static class SpellAreas
     /// One &lt;node angle distance&gt; of an &lt;area&gt;&lt;shape&gt; with its circle (Radius), rectangle (Width across × Height
     /// along) or arc (Opening, Inner, Outer); Kind null = none. Reach: how far from the origin it reaches at most.
     /// </summary>
-    public sealed record ShapeNode(float Angle, Curve Distance, string? Kind, Curve Radius, float Width, float Height, float Opening, Curve Inner, Curve Outer)
+    public sealed record ShapeNode(Curve Angle, Curve Distance, string? Kind, Curve Radius, float Width, float Height, float Opening, Curve Inner, Curve Outer)
     {
         public ShapeNode? Parent { get; init; }
 
@@ -442,7 +442,7 @@ public static class SpellAreas
         public (Vector2 Center, float Yaw) Frame(Vector2 origin, float direction, double seconds)
         {
             var (center, yaw) = Parent?.Frame(origin, direction, seconds) ?? (origin, direction);
-            yaw += Angle;
+            yaw += (float)Angle.At(seconds);
             return (center + SpellMovement.Facing(yaw) * (float)Distance.At(seconds), yaw);
         }
     }
@@ -458,7 +458,7 @@ public static class SpellAreas
 
         IEnumerable<ShapeNode> Walk(XElement element, ShapeNode? parent)
         {
-            var frame = new ShapeNode(SpellTemplate.Float(element, "angle"), Curve.Of((string?)element.Attribute("distance"), seconds),
+            var frame = new ShapeNode(Curve.Of((string?)element.Attribute("angle"), seconds), Curve.Of((string?)element.Attribute("distance"), seconds),
                 null, Curve.Of(null), 0, 0, 360, Curve.Of(null), Curve.Of(null)) { Parent = parent };
             foreach (var child in element.Elements())
             {
