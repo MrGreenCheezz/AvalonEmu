@@ -33,6 +33,7 @@ public static class EffectsTest
         ("effects: DMG_BLINK applies its damage buff and immunity, then sends DMG_BLINK_BUFF's OnSpellHit CastHit for the repeating light VFX", DmgBlinkVisual),
         ("effects: BLINK shoes through CastStart: Teleport keeps the walking speed, stale pre-blink Moves are ignored, and a newer Move continues immediately", BlinkCast),
         ("effects: DMG_BLINK sends Teleport rather than ForcedMovement and accepts a newer walk Move immediately", DmgBlinkContinuity),
+        ("effects: CHAINDASH and GHOSTSTRIKE pull the caster through their target", SelfPulls),
         ("effects: ENERGY_BARRIER shield (DamageShieldUpdate, absorb without HealthUpdate, bare at +3 s), ENRAGE stacks on damage, PARRY channel end and cancel", ShieldsAndChannels),
         ("effects: ENFEEBLEAURA toggle: TerminateToggleSpell takes it off (CastCancel {4 true, 5 slot, cooldown}), castable after the cooldown, ends by itself at +5 s; ChannelingCancel", Toggles),
         ("effects: terrain: a dash ends a radius before a wall and the cluster edge, a blink lands behind a wall or on a lake's shore, a Move deep in blocked ground is corrected with MoveResponse", Terrain),
@@ -521,6 +522,46 @@ public static class EffectsTest
         Check(staleIgnored && me.Movement is { Speed: 5.5f } moved && Vector2.Distance(moved.From, aim) < 0.01f
               && me.Effects.Forced is null,
               "DMG_BLINK drops a Move from the old spot and takes the walk Move from its landing at once, without the echo");
+    }
+
+    private static void SelfPulls()
+    {
+        foreach (var (item, spellName, effectName, effectIndex, speed) in new[]
+        {
+            ("T4_2H_CLAWPAIR", "CHAINDASH", "CHAINDASH_EFFECT", 4, 50f),
+            ("T4_2H_DUALSICKLE_UNDEAD", "GHOSTSTRIKE", "GHOSTSTRIKE", 0, 40f),
+        })
+        {
+            using var arena = new Arena();
+            arena.Setup = c => c.Equipment[0] = new InventoryItem(item) { Active = [spellName] };
+            var world = arena.World;
+            var spell = T(spellName);
+            var effect = T(effectName);
+            var (session, peer, me) = arena.Join("SelfPuller", new InventoryItem("T4_MAIN_SWORD"));
+            var mob = arena.Spawn("T8_MOB_ROAMING_KEEPER_FANATIC_SPEAR_CHAMPION", new Vector2(5, 0));
+            var from = me.PositionAt(DateTime.UtcNow);
+            var target = mob.Position;
+            var direction = Vector2.Normalize(target - from);
+            var past = spellName == "CHAINDASH" ? 2f : 5f;
+            var expectedEnd = target + direction * past;
+            var expectedMs = (long)Math.Round((Vector2.Distance(from, target) + past) / speed * 1000);
+            var mark = peer.Events.Count;
+
+            Send(session, new CastStartRequest { wf = world.GameNow, dx = 0, d0 = spell.Id, d1 = mob.Id, d2 = target, d4 = 1 });
+            var events = Since(peer, mark);
+            var pull = events.FirstOrDefault(e => e.Code == EventCodes.ForcedMovement && Is(e.P, me.Id)).P;
+            var actualIndex = pull is not null && pull.TryGetValue(8, out var index) ? Convert.ToByte(index) : (byte)0;
+            Check(pull is not null && Convert.ToByte(pull[1]) == SpellMovement.KindOf("pull") && pull[5] is float[] path
+                  && Vector2.Distance(new Vector2(path[0], path[1]), from) < 0.02f && Vector2.Distance(new Vector2(path[2], path[3]), expectedEnd) < 0.05f
+                  && L(pull, 3) - L(pull, 2) == expectedMs * TimeSpan.TicksPerMillisecond && L(pull, 7) == effect.Id && actualIndex == effectIndex,
+                  $"{spellName}: the caster receives a {expectedMs} ms kind-4 pull through {effectName} to {past:0} m beyond the target (got {Show(events)})");
+            if (pull is null) continue;
+
+            arena.Run(expectedMs / 1000.0 + 0.05);
+            var landed = me.PositionAt(DateTime.UtcNow);
+            Check(Vector2.Distance(landed, expectedEnd) < 0.05f,
+                  $"{spellName}: the server moves the caster to the pull path's end (got {landed.X:0.##}, {landed.Y:0.##}; expected {expectedEnd.X:0.##}, {expectedEnd.Y:0.##})");
+        }
     }
 
     /// <summary>

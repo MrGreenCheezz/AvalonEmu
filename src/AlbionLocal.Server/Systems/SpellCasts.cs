@@ -714,6 +714,15 @@ public static partial class SpellCasts
         /// <summary>Where a knockback or fear pushes away from: an area's centre; null = the caster.</summary>
         public Vector2? Source { get; init; }
 
+        /// <summary>Where a forced move of <paramref name="unit"/> is directed: an area centre, the caster for an enemy pull,
+        /// or the original target/point for a caster pulling itself.</summary>
+        public Vector2 MovementSource(IUnit unit)
+        {
+            if (Source is { } source) return source;
+            if (unit.Id != Caster.Id) return SpellMovement.PositionOf(Caster, Ticks);
+            return Target is { } target ? SpellMovement.PositionOf(target, Ticks) : Point;
+        }
+
         /// <summary>The cast end that placed a ground area's origin and direction; 0 for a context without a player cast.</summary>
         public long CastEnd { get; init; }
 
@@ -814,7 +823,7 @@ public static partial class SpellCasts
         foreach (var (a, _) in entries)
             foreach (var sub in a.Subs)
                 if (sub is { Tag: "knockback" or "pull" or "forcedmovement" })
-                    SpellMovement.Push(world, a.Context.Caster, a.Spell, sub, a.Unit, a.Context.Source ?? SpellMovement.PositionOf(a.Context.Caster, a.Context.Ticks),
+                    SpellMovement.Push(world, a.Context.Caster, a.Spell, sub, a.Unit, a.Context.MovementSource(a.Unit),
                         a.Context.Ticks, a.Context.FromArea, sourceContext: a.Context);
         // The caster's own dash or blink goes out before its list (stageM movement NOTES §1 E: the official own dashes, 8 of 8, send
         // CastSpell, ForcedMovement and the ActiveSpellEffectsUpdate after them): its list waits for Run.
@@ -947,7 +956,7 @@ public static partial class SpellCasts
                     plan.Removals.Add((c, node, unit));
                     continue;
                 }
-                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow) is not { } sub) continue;
+                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow, c.MovementSource(unit)) is not { } sub) continue;
                 if (!own.TryGetValue(unit.Id, out var a))
                 {
                     own[unit.Id] = a = new Application(c, spell, unit, new SubEffect?[spell.Effects.Count]);

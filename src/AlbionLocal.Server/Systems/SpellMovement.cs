@@ -94,7 +94,19 @@ public static class SpellMovement
         if (speed <= 0) return 0;
         if (node.Name.LocalName == "knockback") return SpellTemplate.Float(node, "distance") / speed;
         if (caster == target) return 0;
-        var length = Vector2.Distance(PositionOf(caster, now), PositionOf(target, now)) - SpellTemplate.Float(node, "enddistance", 1);
+        return Seconds(node, target, PositionOf(caster, now), now);
+    }
+
+    /// <summary>
+    /// The path time when the pull destination is already known. This is needed when the caster pulls itself toward the
+    /// original enemy target: the moving unit and the spell caster are the same, but the destination is still the enemy.
+    /// </summary>
+    public static double Seconds(XElement node, IUnit moving, Vector2 destination, long now)
+    {
+        var speed = SpellTemplate.Float(node, "movespeed", 10);
+        if (speed <= 0) return 0;
+        if (node.Name.LocalName == "knockback") return SpellTemplate.Float(node, "distance") / speed;
+        var length = Vector2.Distance(PositionOf(moving, now), destination) - SpellTemplate.Float(node, "enddistance", 1);
         return Math.Max(0, length) / speed;
     }
 
