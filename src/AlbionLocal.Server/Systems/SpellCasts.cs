@@ -998,6 +998,7 @@ public static partial class SpellCasts
                             if (applied.HasOnSpellHitVfx && !applied.EmitsHitDirectly
                                 && !plan.OnSpellHits.Any(h => h.Spell == applied && h.Unit == unit))
                                 plan.OnSpellHits.Add((child, applied, unit));
+                            TriggerSuccessfulHit(child, node, plan);
                         }
                     break;
                 case "pulsingspell":
