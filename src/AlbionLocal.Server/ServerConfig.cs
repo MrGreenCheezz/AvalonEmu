@@ -790,6 +790,9 @@ public sealed record ServerConfig
     /// </summary>
     public Content.BossLoot? WorldBossesLoot { get; init; } = Content.BossLoot.Killer;
 
+    /// <summary>The shared empty <see cref="FeatureSwitchOverrides"/> (one instance, so that configs without the key compare equal). Before <see cref="PveDefaults"/>, which is built with it.</summary>
+    public static readonly IReadOnlyDictionary<int, bool> NoSwitchOverrides = new Dictionary<int, bool>();
+
     /// <summary>The values <see cref="ServerPreset.Pve"/> gives the keys a config leaves out (see <see cref="Preset"/>).</summary>
     public static ServerConfig PveDefaults { get; } = new()
     {
@@ -863,9 +866,6 @@ public sealed record ServerConfig
     /// cluster layout follows it). For [171] an entry here wins over Party:Finder.
     /// </summary>
     public IReadOnlyDictionary<int, bool> FeatureSwitchOverrides { get; init; } = NoSwitchOverrides;
-
-    /// <summary>The shared empty <see cref="FeatureSwitchOverrides"/> (one instance, so that configs without the key compare equal).</summary>
-    public static readonly IReadOnlyDictionary<int, bool> NoSwitchOverrides = new Dictionary<int, bool>();
 
     /// <summary>
     /// Guilds:Enabled (true): guilds (stageH guilds SPEC, <see cref="Systems.Guilds"/>). False: every guild request is refused and
