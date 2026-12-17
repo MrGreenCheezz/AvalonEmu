@@ -43,6 +43,7 @@ public static class EconomyTest
         ("economy: split 10 into 6 + 4 (revision echoed), stack all, destroy", Housekeeping),
         ("economy: bank: tab-0 Guid, RegisterToObject attaches the default tab (items first, 128 slots), deposit, relog, withdraw, shift+click both ways, relog; refusals (keys 0-2 echoed, out of range, slots, weight); two views; LoadoutReadHeaders echo", Bank),
         ("economy: bank add to stacks (op 38): the vault's ore at 999, the bag's other ore goes into free vault slots, the wood (not in the vault) stays", BankAddToStacks),
+        ("economy: manual stack movement, overflow, vault weight and persistence", BankMoveStacks),
         ("economy: market: DTO fields, empty market, fees and tax, filters and pages, offer bought and collected, buy order sold into (quick-sell query first) and aborted, overbuy refused, an offline seller's silver at its next Join", Market),
         ("economy: market price history (op 95/96, econ SPEC §1): two buys of ore summed in the current hour, average 100; another city's and another quality's sales left out", PriceHistory),
         ("economy: gathering extras (econ SPEC §2): T4 wood's bonus loot rolls its gathering tome; T1 fishing bait used from the bag: fishingspeed 0.5, 10 charges, the bite 1.5x faster, the 10th strike takes the buff", GatheringExtras),
@@ -1015,6 +1016,122 @@ public static class EconomyTest
               && bag.Items.All(i => i.Template.Name == "T4_WOOD") && bag.Count == 1
               && puts.Count == 2 && puts.All(p => new Guid((byte[])p.P[2]!) == vault.Id && L(p.P, 3) == 4),
               $"op 38 with the vault's ore at 999: the other 999 and 20 go into free vault slots (2 × InventoryPutItem {{2 vault, 3 revision 4}}), the wood stays (vault: {string.Join(", ", vault.Items.Select(i => i.Count))})");
+    }
+
+    private static void BankMoveStacks()
+    {
+        using var town = new Town();
+        var world = town.World;
+        var (session, peer, me) = town.Join("Mover", 0,
+            new InventoryItem("T4_ORE", 980),
+            new InventoryItem("T4_ORE", 30),
+            new InventoryItem("T4_WOOD", 5),
+            new InventoryItem("T4_WOOD", 10));
+
+        var bank = town.Station("T1_BANK");
+        lock (world.Sync)
+            session.OnRequest(Request(new RegisterToObjectRequest
+                { zg = bank.Id }, null), encrypted: false);
+
+        var entry = me.OpenVaults.Single();
+        var vault = entry.Value.Container;
+        var bag = me.Inventory.Bag;
+
+        void Move(Container from, int source, Container to, int target)
+        {
+            lock (world.Sync)
+                session.OnRequest(Request(new InventoryMoveItemRequest
+                {
+                    ru = source, rv = from.Id, rw = 3,
+                    rx = target, ry = to.Id, rz = 4
+                }, null), encrypted: false);
+        }
+
+        // A complete merge within the inventory.
+        Move(bag, 2, bag, 3);
+        Check(bag[2] is null && bag[3] is { Count: 15 },
+              "manual drag: 5 + 10 wood merge into one stack");
+
+        // Incompatible items still swap.
+        var wood = bag[3];
+        var ore = bag[1];
+        Move(bag, 1, bag, 3);
+        Check(bag[1] == wood && bag[3] == ore,
+              "incompatible items still swap");
+        Move(bag, 3, bag, 1);
+
+        Move(bag, 0, vault, 0);
+        Check(vault[0] is { Count: 980 } && bag[0] is null,
+              "980 ore moved into the vault");
+
+        // Refuse a merge exceeding the vault weight limit.
+        me.OpenVaults[entry.Key] = entry.Value with { WeightLimit = 0 };
+        Move(bag, 1, vault, 0);
+        Check(vault[0] is { Count: 980 } && bag[1] is { Count: 30 },
+              "vault weight restriction: neither stack changes");
+
+        // Only the transferred 19 ore need to fit.
+        var unitWeight = double.Parse(ore!.Template.Attrs["weight"],
+            System.Globalization.CultureInfo.InvariantCulture);
+        me.OpenVaults[entry.Key] = entry.Value with
+        {
+            WeightLimit = unitWeight * (980 + 20)
+        };
+
+        var mark = peer.Events.Count;
+        Move(bag, 1, vault, 0);
+        var states = Since(peer, mark)
+            .Where(e => e.Code == EventCodes.InventoryState).ToList();
+
+        Check(vault[0] is { Count: 999 } && bag[1] is { Count: 11 },
+              "partial merge: 999 in the vault, 11 remaining");
+        Check(states.Count == 2
+              && new Guid((byte[])states[0].P[2]!) == bag.Id
+              && new Guid((byte[])states[1].P[2]!) == vault.Id
+              && L(states[0].P, 3) == 3 && L(states[1].P, 3) == 4,
+              "partial merge synchronizes both container revisions");
+
+        me.OpenVaults[entry.Key] = entry.Value;
+
+        // A full stack must not be swapped.
+        Move(bag, 1, vault, 0);
+        Check(vault[0] is { Count: 999 } && bag[1] is { Count: 11 },
+              "full destination stack: no change");
+
+        // Withdrawing into an existing stack also blocks Journey Back.
+        mark = peer.Events.Count;
+        Move(vault, 0, bag, 1);
+        Check(bag[1] is { Count: 999 } && vault[0] is { Count: 11 },
+              "withdrawal onto an existing inventory stack");
+        Check(Since(peer, mark).Any(e =>
+                  e.Code == EventCodes.TownPortalUpdateState
+                  && Convert.ToByte(e.P[1]) ==
+                      (byte)TownPortals.BlockState.MovedItemsBetweenContainers),
+              "merging from storage into the inventory blocks Journey Back");
+
+        // Restore the stacks for the remaining persistence checks.
+        Move(bag, 1, vault, 0);
+        Check(vault[0] is { Count: 999 } && bag[1] is { Count: 11 },
+              "depositing the ore again conserves both stacks");
+
+        // The remainder goes into another slot on the next move.
+        Move(bag, 1, vault, 1);
+        Check(bag[1] is null && vault[1] is { Count: 11 }
+              && vault.Items.Sum(i => i.Count) == 1010,
+              "remaining ore transferred without loss or duplication");
+
+        lock (world.Sync) peer.Disconnect();
+        world.Saves.Flush();
+
+        var (again, _, me2) = town.Rejoin(me.Character.Id);
+        lock (world.Sync)
+            again.OnRequest(Request(new RegisterToObjectRequest
+                { zg = bank.Id }, null), encrypted: false);
+
+        var kept = me2.OpenVaults.Values.Single().Container;
+        Check(kept[0] is { Count: 999 } && kept[1] is { Count: 11 }
+              && me2.Inventory.Bag[3] is { Count: 15 },
+              "all merged stacks persist after relog");
     }
 
     private static void Market()

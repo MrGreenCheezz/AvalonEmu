@@ -192,7 +192,9 @@ public sealed partial class WorldSession
     /// no response-expecting request; the official server answers with InventoryPutItem per moved
     /// object (revision = request key 5) and CharacterEquipmentChanged when the equipment changed
     /// (capture 113433), preceded by RegenerationPlayerComboChanged when the bars
-    /// changed. An occupied target swaps the two objects. The client checks unlocks itself before
+    /// changed. An occupied target swaps incompatible items.
+    /// Compatible stacks merge up to their stack limit [infer: overflow
+    /// stays in the source, and a full target refuses the move]. The client checks unlocks itself before
     /// sending the move (ItemNotUnlockedToEquip), so the server only checks the slot type
     /// (<see cref="Container.Fits"/>). An item leaving the equipment gets its script's OnUnequip, one entering it
     /// OnEquip (unequip first), before the bars are recalculated. StageD mounts (SPEC §4.4, §4.9): the mount slot does not move while
@@ -241,6 +243,40 @@ public sealed partial class WorldSession
             SendEvent(new InventoryPutItemEvent { ckw = moved.Id, ckx = req.ru, cky = req.rv, ckz = req.rw });
             return null;
         }
+        // Merge compatible stacks before considering an ordinary swap [infer: same mechanism as loot moves].
+        var max = MaxStack(moved.Template);
+        if (from != inventory.Equipment && to != inventory.Equipment
+            && other is not null && other != moved
+            && max > 1 && other.StacksWith(moved))
+        {
+            var count = Math.Min(moved.Count, max - other.Count);
+            if (count <= 0 || !VaultTakes(player, to, moved.Template, count, from))
+            {
+                SendEvent(new InventoryStateEvent { ck0 = from.ObjectIds(), ck2 = from.Id });
+                if (from != to)
+                    SendEvent(new InventoryStateEvent { ck0 = to.ObjectIds(), ck2 = to.Id });
+                return null;
+            }
+
+            other.Count += count;
+            moved.Count -= count;
+
+            SendCount(other);
+            if (moved.Count == 0)
+                from.Take(req.ru);
+            else
+                SendCount(moved);
+
+            if (from != to)
+                SendEvent(new InventoryStateEvent { ck0 = from.ObjectIds(), ck2 = from.Id, ck3 = req.rw });
+            SendEvent(new InventoryStateEvent { ck0 = to.ObjectIds(), ck2 = to.Id, ck3 = req.rz });
+
+            if (from != to)
+                Systems.TownPortals.StorageWithdrawal(player, from, to);
+            player.SaveItems();
+            Log.Info(Name, $"merged {count} x '{moved.Template.Name}' into {to.Id}#{req.rx}");
+            return null;
+        }
         if (!to.Fits(moved, req.rx) || !from.Fits(other, req.ru)
             || to == inventory.Equipment && from != to && moved.Count > 1 || from == inventory.Equipment && from != to && other is { Count: > 1 } // a stack never goes into the equipment (stageR items SPEC §4)
             || !VaultTakes(player, to, moved.Template, moved.Count, from) || other is not null && !VaultTakes(player, from, other.Template, other.Count, to))
@@ -248,6 +284,8 @@ public sealed partial class WorldSession
             // Put the item back where it was so the client does not keep it in the target slot.
             Log.Info(Name, $"'{moved.Template.Name}' does not fit {req.ry}#{req.rx}");
             SendEvent(new InventoryPutItemEvent { ckw = moved.Id, ckx = req.ru, cky = req.rv, ckz = req.rw });
+            if (from == inventory.Equipment || to == inventory.Equipment)
+                ResyncTarget(player, inventory.Equipment);
             return null;
         }
         to.Put(req.rx, moved);
