@@ -109,6 +109,13 @@ public sealed partial class WorldSession
         world.LoadTemplate(map);
         Systems.TutorialWorld.Prepare(map, c);
         world.SafePortals.Arriving(c, map); // stageR: an ended binding goes, a live one's return portal stands (safe-portal SPEC §4)
+        // Outside every instance the way back has done its job (PR #81): one left by a random dungeon kept its character out of the arena and
+        // would have been an invader's exit from a corrupted dungeon.
+        if (c.DungeonReturn is not null && !InstanceIds.IsInside(c.Cluster))
+        {
+            c.DungeonReturn = null;
+            world.Saves.MarkDirty(c);
+        }
         // Join key 118: the last PLAYERCITY_* cluster (world.xml type; the bank and market interiors count, captured "1001"
         // in the Lymhurst bank); known when the cluster is resolved, as it normally is by the Join (prefetched at
         // SelectCharacter, resolved at the cluster change).

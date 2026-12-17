@@ -28,7 +28,7 @@ public static class ArenaTest
         ("arena: a duel won moves the duel ladder (saved), .ladder and .rating, a 3-player tournament (a bye, a duel decides, the final)", Ladder),
         ("arena: without bots (official, or Arena:Bots on but Bots:Enabled off) a lone registration never gets a match against empty slots", NoBots),
         ("arena: Bots:World:Enabled false with Bots:Arena:Enabled: no city bots, but a lone 1v1 gets a bot opponent; Bots:Arena:Enabled false: none", BotsWithoutWorld),
-        ("arena: a stale dungeon return in a city is cleared and does not block registration", StaleReturn),
+        ("arena: a way back left by a dungeon goes on arrival in a city and does not block registration (PR #81); islands are no instance to come back from", StaleReturn),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -160,9 +160,12 @@ public static class ArenaTest
         hero.DungeonReturn = new DungeonReturn("1207", -53, 243, 0);
         Check(characters.Create(hero), "character with a stale dungeon return created");
         var (session, peer, _) = Join(world, hero.Id);
+        Check(session.Player!.Character.DungeonReturn is null && InstanceIds.IsInside(DungeonLayout.InstancePrefix + Guid.NewGuid()) && InstanceIds.IsInside(ArenaIds.Prefix + Guid.NewGuid())
+              && !InstanceIds.IsInside(IslandData.InstanceId(Guid.NewGuid())) && !InstanceIds.IsInside(HideoutData.InstanceId(Guid.NewGuid())) && !InstanceIds.IsInside("0000"),
+              "the arrival outside every instance clears the way back; an island and a hideout are outside");
         var registered = Call(world, session, peer, new ArenaRegisterRequest { bo = 1, bp = 2, bq = false, br = [], bs = -1, bt = -1 });
-        Check(registered.ReturnCode == 0 && session.Player!.Character.DungeonReturn is null && Statuses(peer).SequenceEqual([3, 5]),
-              $"a city registration clears the stale return and queues (RC {registered.ReturnCode}, statuses {string.Join(",", Statuses(peer))})");
+        Check(registered.ReturnCode == 0 && Statuses(peer).SequenceEqual([3, 5]),
+              $"the registration queues (RC {registered.ReturnCode}, statuses {string.Join(",", Statuses(peer))})");
         Cleanup(world, characters, dir);
     }
 

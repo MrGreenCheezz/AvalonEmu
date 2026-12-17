@@ -297,13 +297,7 @@ public sealed partial class Arenas(World world)
             if (EntryOf(q.Character.Id) is { } queued) return $"{who} in the {queued.Mode.Name} queue already (.arena leave)";
             if (MatchOf(q.Character.Id) is not null) return $"{who} in an arena match";
             if (q.Map is not { } map) return $"{who} not on a map";
-            if (IsInstanceCluster(map.Cluster)) return $"{who} inside an instance";
-            if (q.Character.DungeonReturn is { } stale)
-            {
-                Log.Info("arena", $"'{q.Character.Name}' had a stale dungeon return {stale.Cluster} while in {map.Cluster}: cleared");
-                q.Character.DungeonReturn = null;
-                world.Saves.MarkDirty(q.Character);
-            }
+            if (InstanceIds.IsInside(map.Cluster)) return $"{who} inside an instance";
             if (q.Combat.Down is not null) return $"{who} knocked down";
         }
         var entry = new ArenaEntry
@@ -321,10 +315,6 @@ public sealed partial class Arenas(World world)
         Log.Info("arena", $"{string.Join(", ", entry.Players.Select(x => $"'{x.Name}'"))} queue for {mode.Name} (category {entry.Category})");
         return null;
     }
-
-    // Every dynamic instance cluster id starts with '@'; a saved dungeon return only blocks registration while the player is inside one.
-    private static bool IsInstanceCluster(string? cluster) =>
-        cluster is { Length: > 0 } && cluster[0] == '@';
 
     /// <summary>
     /// <paramref name="p"/> leaves the queue (ArenaRegisterCancel, ArenaLeave, .arena leave) or declines its ready check (DeclineArenaInvitation):
@@ -476,7 +466,7 @@ public sealed partial class Arenas(World world)
         foreach (var id in m.Team.Keys.ToList())
         {
             var p = Online(id);
-            if (p?.Map is not null && p.Combat.Down is null && p.Character.DungeonReturn is null && !ArenaIds.IsInstance(p.Map.Cluster)) continue;
+            if (p?.Map is not null && p.Combat.Down is null && !InstanceIds.IsInside(p.Map.Cluster)) continue;
             m.Team.Remove(id);
             Info(id, StatusOut, category);
             Tell(id, $"Arena {m.Mode.Name}: you could not join the match.");
