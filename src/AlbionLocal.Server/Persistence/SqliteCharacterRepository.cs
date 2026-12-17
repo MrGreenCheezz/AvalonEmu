@@ -934,6 +934,18 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         }
     }
 
+    public IReadOnlyList<CharacterName> Names()
+    {
+        lock (_sync)
+        {
+            var list = new List<CharacterName>();
+            using var select = Command("SELECT id, name, account FROM characters ORDER BY rowid", null);
+            using var r = select.ExecuteReader();
+            while (r.Read()) list.Add(new CharacterName(Guid.Parse(r.GetString(0)), r.GetString(1), Guid.Parse(r.GetString(2))));
+            return list;
+        }
+    }
+
     public IReadOnlyList<CharacterSummary> Summaries(Guid account)
     {
         lock (_sync)

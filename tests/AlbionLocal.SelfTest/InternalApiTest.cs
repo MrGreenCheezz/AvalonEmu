@@ -183,6 +183,10 @@ public static class InternalApiTest
             Check(gmPeer.StatusCode == HttpStatusCode.Forbidden && ErrorCode(gmPeer) == "ADMIN_HIERARCHY",
                 "a GameMaster cannot manage another GameMaster");
 
+            var otherAdmin = NewAccount(s, "apiadmin2", "ApiAdminTwo", AccountLevel.Admin);
+            var adminPeer = Post(s.Http, $"internal/v1/admin/accounts/{otherAdmin.Id}/ban", new { actorId = admin.Id, durationMinutes = 60 });
+            Check(adminPeer.StatusCode == HttpStatusCode.Forbidden && ErrorCode(adminPeer) == "ADMIN_HIERARCHY", "an Admin cannot manage another Admin");
+
             var missingDuration = Post(s.Http, $"internal/v1/admin/accounts/{gm.Id}/ban", new { actorId = admin.Id });
             Check(missingDuration.StatusCode == HttpStatusCode.BadRequest && ErrorCode(missingDuration) == "BAN_DURATION_REQUIRED",
                 "a ban without durationMinutes or permanent is refused");

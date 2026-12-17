@@ -206,7 +206,7 @@ The hierarchy is:
 | `GameMaster` | ordinary `Player` accounts |
 | `Admin` | `Player` and `GameMaster` accounts |
 
-No actor may manage itself or the legacy local account.
+No actor may manage itself, an account of its own level or above, or the legacy local account.
 
 List accounts:
 

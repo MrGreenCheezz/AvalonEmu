@@ -185,15 +185,17 @@ public sealed class InternalApi : IDisposable
             var data = await OnWorld(() =>
             {
                 var now = DateTime.UtcNow;
-                var charactersByAccount = _world.Characters.List()
+                var charactersByAccount = _world.Characters.Names() // not List(): every character with its items
                     .GroupBy(c => c.Account)
                     .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Name).ToList());
-                var rows = _world.Characters.Accounts()
+                var found = _world.Characters.Accounts()
                     .Where(a => query.Length == 0
                         || a.Shown.Contains(query, StringComparison.OrdinalIgnoreCase)
                         || a.Id.ToString("D").Contains(query, StringComparison.OrdinalIgnoreCase)
                         || charactersByAccount.GetValueOrDefault(a.Id)?.Any(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) == true)
                     .OrderByDescending(a => a.Created)
+                    .ToList();
+                var accounts = found.Skip((page - 1) * limit).Take(limit)
                     .Select(a => new
                     {
                         accountId = a.Id,
@@ -210,7 +212,7 @@ public sealed class InternalApi : IDisposable
                         canManage = CanManageAccount(actor, a),
                     })
                     .ToList();
-                return new { total = rows.Count, page, limit, accounts = rows.Skip((page - 1) * limit).Take(limit).ToList() };
+                return new { total = found.Count, page, limit, accounts };
             });
             Audit(actor, r, "list accounts", $"query '{query}', page {page}, limit {limit}", "ok");
             return Ok(data);
@@ -228,9 +230,7 @@ public sealed class InternalApi : IDisposable
         try
         {
             var actor = AdminActor(body.ActorId);
-            var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
-            if (!CanManageAccount(actor, target))
-                throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+            var target = Managed(actor, id);
             if (body.Permanent == true && body.DurationMinutes is not null)
                 throw new ApiError(400, "BAN_DURATION_CONFLICT", "Give either durationMinutes or permanent, not both.");
             if (body.Permanent != true && body.DurationMinutes is null)
@@ -244,12 +244,12 @@ public sealed class InternalApi : IDisposable
             var until = permanent ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(body.DurationMinutes!.Value);
             var closed = await OnWorld(() =>
             {
-                _world.Characters.UpdateAccount(target with { BannedUntil = until, BanReason = reason });
+                _world.Characters.UpdateAccount(Managed(actor, id) with { BannedUntil = until, BanReason = reason });
                 return AccountCommands.Kick(_world, id, "the account was banned from the web admin panel");
             });
             var detail = permanent
-                ? $"permanent, reason '{OneLine(reason)}', {closed} session(s) closed"
-                : $"for {body.DurationMinutes} minute(s), reason '{OneLine(reason)}', {closed} session(s) closed";
+                ? $"permanent, reason '{reason}', {closed} session(s) closed"
+                : $"for {body.DurationMinutes} minute(s), reason '{reason}', {closed} session(s) closed";
             Audit(actor, r, "ban account", target.ToString(), $"ok: {detail}");
             return Ok(new
             {
@@ -274,10 +274,8 @@ public sealed class InternalApi : IDisposable
         try
         {
             var actor = AdminActor(body.ActorId);
-            var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
-            if (!CanManageAccount(actor, target))
-                throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
-            await OnWorld(() => _world.Characters.UpdateAccount(target with
+            var target = Managed(actor, id);
+            await OnWorld(() => _world.Characters.UpdateAccount(Managed(actor, id) with
             {
                 BannedUntil = null,
                 BanReason = "",
@@ -309,19 +307,34 @@ public sealed class InternalApi : IDisposable
         return actor;
     }
 
+    /// <summary>
+    /// Account <paramref name="id"/> as it is now, when <paramref name="actor"/> may manage it. A write reads it again on the world thread, where the
+    /// commands write accounts: a password or level set since the first look stays.
+    /// </summary>
+    private Account Managed(Account actor, Guid id)
+    {
+        var target = _world.Characters.FindAccount(id) ?? throw new ApiError(404, "ACCOUNT_NOT_FOUND", "No such account.");
+        return CanManageAccount(actor, target) ? target
+            : throw new ApiError(403, "ADMIN_HIERARCHY", "This account cannot be managed by the current account.");
+    }
+
+    /// <summary>A GameMaster manages Players, an Admin Players and GameMasters; nobody itself, an equal or the local account.</summary>
     private static bool CanManageAccount(Account actor, Account target) =>
-        actor.Id != target.Id
-        && target.Id != AlbionLocal.Server.Persistence.Account.LocalId
+        target.Id != AlbionLocal.Server.Persistence.Account.LocalId
         && actor.Level >= AccountLevel.GameMaster
-        && (actor.Level == AccountLevel.Admin || target.Level == AccountLevel.Player);
+        && target.Level < actor.Level;
 
     private static void Audit(AlbionLocal.Server.Persistence.Account actor, WebRequest request, string action, string target, string result) =>
-        Log.Always("api", $"audit: {actor} from {request.Remote}: {action} {target}: {result}");
+        Log.Always("api", OneLine($"audit: {actor} from {request.Remote}: {action} {target}: {result}"));
 
     private static void AuditActor(string? actorId, WebRequest request, string action, string target, string result) =>
-        Log.Always("api", $"audit: actor {actorId ?? "(missing)"} from {request.Remote}: {action} {target}: {result}");
+        Log.Always("api", OneLine($"audit: actor {actorId ?? "(missing)"} from {request.Remote}: {action} {target}: {result}"));
 
-    private static string OneLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
+    /// <summary>An audit line holds what the request sent (actorId, q, reason): it stays one line of the log whatever that is.</summary>
+    private static string OneLine(string text) => string.Create(text.Length, text, (line, from) =>
+    {
+        for (var i = 0; i < line.Length; i++) line[i] = char.IsControl(from[i]) || from[i] is '\u2028' or '\u2029' ? ' ' : from[i];
+    });
 
     private async Task<WebResponse> GuildRoutes(WebRequest r, string tail)
     {
@@ -573,7 +586,8 @@ public sealed class InternalApi : IDisposable
         {
             var guild = _world.Guilds.ById(id);
             if (guild is null) return null;
-            var online = OnlineCharacterIds();
+            var online = _world.Maps.Maps.SelectMany(m => m.Players.Values).Select(p => p.Character).DistinctBy(c => c.Id).ToDictionary(c => c.Id);
+            var profiles = _world.Social.StoredProfiles([.. guild.Members.Select(m => m.Id).Where(m => !online.ContainsKey(m))]); // those columns only, in one read
             return new
             {
                 guildId = guild.Id,
@@ -583,18 +597,19 @@ public sealed class InternalApi : IDisposable
                     .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(m =>
                     {
-                        var character = _world.LoadCharacter(m.Id);
+                        var live = online.GetValueOrDefault(m.Id);
+                        var stored = profiles.GetValueOrDefault(m.Id);
                         return new
                         {
                             characterId = m.Id,
                             name = m.Name,
-                            avatar = character?.Template,
-                            avatarRing = character?.AvatarRing,
-                            appearance = character?.Appearance,
+                            avatar = live?.Template ?? stored?.Avatar,
+                            avatarRing = live?.AvatarRing ?? stored?.AvatarRing,
+                            appearance = live?.Appearance ?? stored?.Appearance,
                             role = m.Role.ToString(),
                             joinedAt = m.Joined,
                             lastSeenAt = m.LastSeen,
-                            online = online.Contains(m.Id),
+                            online = live is not null,
                         };
                     }).ToList(),
             };

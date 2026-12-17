@@ -21,7 +21,7 @@ public static class RepositoryContractTest
     [
         ("repository contract: SQLite accounts, snapshots and reopen", () => RoundTrip(new SqliteRepositoryFactory())),
         ("repository contract: SQLite joint saves and market batches roll back", () => AtomicWrites(new SqliteRepositoryFactory())),
-        ("repository contract: SQLite narrow reads (CharacterCounts, Summaries, FactionRows, Profiles) equal what List gives", () => NarrowReads(new SqliteRepositoryFactory())),
+        ("repository contract: SQLite narrow reads (CharacterCounts, Names, Summaries, FactionRows, Profiles) equal what List gives", () => NarrowReads(new SqliteRepositoryFactory())),
         ("repository composition: host uses the injected backend and releases it", HostBackend),
         ("repository composition: failed legacy import releases the backend", FailedImport),
     ];
@@ -45,6 +45,7 @@ public static class RepositoryContractTest
             ICharacterRepository full = new ListOnly(repository);
             Check(repository.CharacterCounts().OrderBy(x => x.Key).SequenceEqual(full.CharacterCounts().OrderBy(x => x.Key)) && repository.CharacterCounts().Count == 3,
                   "CharacterCounts: one count per account with characters, as List grouped");
+            Check(repository.Names().SequenceEqual(full.Names()) && repository.Names().Count == repository.List().Count, "Names: id, name and account as List, in creation order");
             foreach (var a in accounts.Append(Guid.NewGuid()))
                 Check(repository.Summaries(a).SequenceEqual(full.Summaries(a)), $"Summaries({a}): as List(account), in creation order");
             Check(repository.FactionRows().Select(r => (r.Id, r.Name, r.Faction, string.Join(",", r.FactionStanding), string.Join(",", r.FactionPoints)))

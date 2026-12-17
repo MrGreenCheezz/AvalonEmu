@@ -124,6 +124,9 @@ public interface ICharacterRepository : IDisposable
     /// </summary>
     IReadOnlyDictionary<Guid, int> CharacterCounts() => List().GroupBy(c => c.Account).ToDictionary(g => g.Key, g => g.Count());
 
+    /// <summary>The id, name and account of every character in creation order (the internal API's account list and its search by character name).</summary>
+    IReadOnlyList<CharacterName> Names() => [.. List().Select(c => new CharacterName(c.Id, c.Name, c.Account))];
+
     /// <summary>
     /// The id, name, silver, fame and cluster of each character of <paramref name="account"/> in creation order (the admin panel's account
     /// page): what <see cref="List(Guid)"/> gives for them, without the rest of each character and its items.
@@ -172,6 +175,9 @@ public interface ICharacterRepository : IDisposable
 
 /// <summary>A character's few fields of the admin panel's account page (<see cref="ICharacterRepository.Summaries"/>).</summary>
 public sealed record CharacterSummary(Guid Id, string Name, long Silver, long Fame, string Cluster);
+
+/// <summary>A character and whose it is (<see cref="ICharacterRepository.Names"/>).</summary>
+public sealed record CharacterName(Guid Id, string Name, Guid Account);
 
 /// <summary>A character's faction fields (<see cref="ICharacterRepository.FactionRows"/>).</summary>
 public sealed record FactionRow(Guid Id, string Name, byte Faction, long[] FactionStanding, long[] FactionPoints);
