@@ -18,6 +18,7 @@ public static class ItemsTest
         ("items: study (ACT 4) a T4 sword at the forge: famevalue 540 × 2.75 = 1485 fame into CRAFT_SWORDS, the sword deleted; ore and a damaged sword refused", StudyItem),
         ("items: fame credits: a re-spec from level 3 to 1 of COMBAT_SWORDS_SWORD gives (progress + 2 levels) × 0.5 × 0.8 credits for that much silver, 1 → 2 costs a level × 0.5; a maxed node turns 20 % of its kill fame into credits; Join key 43 after a relog", FameCreditsRespec),
         ("items: equipment stacks: stack all merges two equal T4 swords (NewEquipmentItem count 2), never a better-quality or a damaged one; a split keeps quality and durability; a stack cannot be equipped, one split off can; kept over a relog", EquipmentStacks),
+        ("items: the potion and food slots take a stack of up to 10 (characters.xml), the rest stays in the bag; back onto a stack in the bag", ConsumableSlots),
         ("items: overcharge (op 355) the worn sword: 10 tokens, +100 item power, status 369; extended for free; kept over a relog; at its end the break roll (deleted, or 60 % durability lost)", OverchargeItem),
     ];
 
@@ -161,6 +162,32 @@ public static class ItemsTest
         var (_, again, _) = town.Rejoin(me.Character.Id);
         var join = again.Responses.First(r => r.Parameters.TryGetValue(253, out var op) && Convert.ToInt32(op) == (int)OperationCodes.Join);
         Check(join.Parameters[43] is long[] { Length: 5 } k43 && k43[1] == kept, "after a relog: Join key 43 carries the combat credits");
+    }
+
+    private static void ConsumableSlots()
+    {
+        using var town = new EconomyTest.Town();
+        var c = StarterKit.Default.NewCharacter("Drinker");
+        c.Equipment = [];
+        c.Inventory = [new InventoryItem("T4_POTION_HEAL", 4), new InventoryItem("T1_MEAL_SOUP", 15), new InventoryItem("T4_POTION_HEAL", 8)];
+        Check(town.Characters.Create(c), "character Drinker created");
+        var (session, peer, me) = town.Rejoin(c.Id);
+        var (bag, worn) = (me.Inventory.Bag, me.Inventory.Equipment);
+        void Move(AlbionLocal.Server.Entities.Container from, int slot, AlbionLocal.Server.Entities.Container to, int target)
+        {
+            lock (town.World.Sync) session.OnRequest(Request(new InventoryMoveItemRequest { ru = slot, rv = from.Id, rw = 2, rx = target, ry = to.Id, rz = 3 }, null), encrypted: false);
+        }
+        Move(bag, 0, worn, 8);
+        Check(worn[8] is { Count: 4 } && bag[0] is null, $"4 potions go into the potion slot as a stack (got {worn[8]?.Count})");
+        Move(bag, 2, worn, 8);
+        Check(worn[8] is { Count: 10 } && bag[2] is { Count: 2 }, $"8 more onto them: 10 is the slot's limit, 2 stay (got {worn[8]?.Count} and {bag[2]?.Count})");
+        var mark = peer.Events.Count;
+        Move(bag, 1, worn, 9);
+        Check(worn[9] is { Count: 10 } food && bag[1] is { Count: 5 } && food.Id != bag[1]!.Id && Since(peer, mark).Any(e => e.Code == EventCodes.InventoryPutItem && L(e.P, 0) == food.Id)
+              && Since(peer, mark).Any(e => e.Code == EventCodes.CharacterEquipmentChanged), $"15 soups into the empty food slot: 10 go in, 5 stay (got {worn[9]?.Count} and {bag[1]?.Count})");
+        mark = peer.Events.Count;
+        Move(worn, 9, bag, 1);
+        Check(worn[9] is null && bag[1] is { Count: 15 } && Since(peer, mark).Any(e => e.Code == EventCodes.CharacterEquipmentChanged), "back onto the 5: one stack of 15, the slot is empty");
     }
 
     private static void EquipmentStacks()

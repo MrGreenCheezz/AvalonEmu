@@ -144,12 +144,12 @@ public sealed partial class WorldSession
             if (!Pvp.RulesOf(world, player.Map).AllowEquipmentSwapping) return Back($"no equipment change in {player.Map?.Cluster} (allowequipmentswapping false)");
         }
         if (!to.Fits(moved, req.rx)) return Back($"'{moved.Template.Name}' does not fit that slot");
-        if (to == equipment && moved.Count > 1) return Back("a stack does not go into the equipment"); // stageR items SPEC §4
         if (other is null && to.Unloaded[req.rx] is not null) return Back("the slot keeps an unloaded saved item");
 
-        var max = MaxStack(moved.Template);
+        var max = SlotStack(player, to, req.rx, moved.Template);
+        if (to == equipment && moved.Count > max && !(max > 1 && other?.StacksWith(moved) == true)) return Back($"the slot holds {max}"); // a stack of potions or food up to the slot's limit
         if (world.Modules.BeforeLootTake(player, loot, moved, other is not null && max > 1 && other.StacksWith(moved) ? Math.Min(moved.Count, max - other.Count) : moved.Count)) return Back("a module refused it"); // the modules' Items.OnBeforeLootTake
-        if (other is not null && max > 1 && to != equipment && other.StacksWith(moved))
+        if (other is not null && max > 1 && other.StacksWith(moved))
         {
             if (other.Count >= max) return Back("the stack there is full");
             var n = Math.Min(moved.Count, max - other.Count);

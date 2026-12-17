@@ -193,8 +193,8 @@ public sealed partial class WorldSession
     /// object (revision = request key 5) and CharacterEquipmentChanged when the equipment changed
     /// (capture 113433), preceded by RegenerationPlayerComboChanged when the bars
     /// changed. An occupied target swaps incompatible items.
-    /// Compatible stacks merge up to their stack limit [infer: overflow
-    /// stays in the source, and a full target refuses the move]. The client checks unlocks itself before
+    /// Compatible stacks merge up to the slot's limit (<see cref="SlotStack"/>): overflow stays in the source and a full target
+    /// refuses the move, as the client predicts it (a6b.v 0x1809262A0: 1 = some left, 4 = full). The client checks unlocks itself before
     /// sending the move (ItemNotUnlockedToEquip), so the server only checks the slot type
     /// (<see cref="Container.Fits"/>). An item leaving the equipment gets its script's OnUnequip, one entering it
     /// OnEquip (unequip first), before the bars are recalculated. StageD mounts (SPEC §4.4, §4.9): the mount slot does not move while
@@ -243,11 +243,9 @@ public sealed partial class WorldSession
             SendEvent(new InventoryPutItemEvent { ckw = moved.Id, ckx = req.ru, cky = req.rv, ckz = req.rw });
             return null;
         }
-        // Merge compatible stacks before considering an ordinary swap [infer: same mechanism as loot moves].
-        var max = MaxStack(moved.Template);
-        if (from != inventory.Equipment && to != inventory.Equipment
-            && other is not null && other != moved
-            && max > 1 && other.StacksWith(moved))
+        // Merge compatible stacks before considering an ordinary swap (the same mechanism as loot moves).
+        var max = SlotStack(player, to, req.rx, moved.Template);
+        if (other is not null && other != moved && max > 1 && other.StacksWith(moved))
         {
             var count = Math.Min(moved.Count, max - other.Count);
             if (count <= 0 || !VaultTakes(player, to, moved.Template, count, from))
@@ -270,6 +268,11 @@ public sealed partial class WorldSession
             if (from != to)
                 SendEvent(new InventoryStateEvent { ck0 = from.ObjectIds(), ck2 = from.Id, ck3 = req.rw });
             SendEvent(new InventoryStateEvent { ck0 = to.ObjectIds(), ck2 = to.Id, ck3 = req.rz });
+            if (from == inventory.Equipment && moved.Count == 0)
+            {
+                world.Scripts.OnUnequip(player, moved);
+                SendEquipmentChanged(player, intoEquipment: false);
+            }
 
             if (from != to)
                 Systems.TownPortals.StorageWithdrawal(player, from, to);
@@ -277,8 +280,25 @@ public sealed partial class WorldSession
             Log.Info(Name, $"merged {count} x '{moved.Template.Name}' into {to.Id}#{req.rx}");
             return null;
         }
+        // More potions or food than the empty slot holds: as many as fit go in as a new stack, the rest stays (the client's partial put).
+        if (to == inventory.Equipment && from != to && other is null && max > 1 && moved.Count > max && to.Fits(moved, req.rx) && to.Unloaded[req.rx] is null)
+        {
+            moved.Count -= max;
+            SendCount(moved);
+            moved = CreateItem(moved.Template, PartOf(moved, max), SpellUsable(player.Progression));
+            to.Put(req.rx, moved);
+            world.Scripts.OnEquip(player, moved);
+            Systems.Consumables.Equipped(player, req.rx);
+            SendEvent(new InventoryPutItemEvent { ckw = moved.Id, ckx = req.rx, cky = req.ry, ckz = req.rz });
+            SendEquipmentChanged(player, intoEquipment: true);
+            Systems.TownPortals.StorageWithdrawal(player, from, to);
+            player.SaveItems();
+            Log.Info(Name, $"{max} x '{moved.Template.Name}' to {Inventory.SlotNames[req.rx]}, the rest stays");
+            return null;
+        }
         if (!to.Fits(moved, req.rx) || !from.Fits(other, req.ru)
-            || to == inventory.Equipment && from != to && moved.Count > 1 || from == inventory.Equipment && from != to && other is { Count: > 1 } // a stack never goes into the equipment (stageR items SPEC §4)
+            || to == inventory.Equipment && from != to && moved.Count > max // only potions and food go into the equipment as a stack
+            || from == inventory.Equipment && from != to && other is not null && other.Count > SlotStack(player, from, req.ru, other.Template)
             || !VaultTakes(player, to, moved.Template, moved.Count, from) || other is not null && !VaultTakes(player, from, other.Template, other.Count, to))
         {
             // Put the item back where it was so the client does not keep it in the target slot.

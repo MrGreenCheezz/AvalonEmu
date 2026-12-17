@@ -25,6 +25,18 @@ public sealed partial class WorldSession
     internal static int MaxStack(ItemTemplate type) =>
         type.IsEquipment && !StackableEquipment(type) ? 1 : type.MaxStackSize > 0 ? type.MaxStackSize : Harvesting.DefaultMaxStack;
 
+    /// <summary>
+    /// How many × <paramref name="type"/> slot <paramref name="slot"/> of <paramref name="to"/> holds at most, as the client's container rule
+    /// (a6c.jq 0x1809320A0): an equipment slot one, but the potion slot 8 and the food slot 9 a stack (characters.xml maxpotionslotstacksize
+    /// and maxfoodslotstacksize, 10); any other container the stack limit.
+    /// </summary>
+    private int SlotStack(Player player, Container to, int slot, ItemTemplate type)
+    {
+        if (to != player.Inventory.Equipment) return MaxStack(type);
+        var d = world.GameData?.Defaults ?? CharacterDefaults.Default;
+        return slot switch { 8 => Math.Min(MaxStack(type), d.PotionSlotStack), 9 => Math.Min(MaxStack(type), d.FoodSlotStack), _ => 1 };
+    }
+
     /// <summary>The equipment kinds that stack (stageR items SPEC §4): weapon and equipmentitem.</summary>
     internal static bool StackableEquipment(ItemTemplate type) => type.Kind is "weapon" or "equipmentitem";
 
