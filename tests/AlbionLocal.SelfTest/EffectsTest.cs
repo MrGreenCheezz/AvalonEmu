@@ -33,6 +33,7 @@ public static class EffectsTest
         ("effects: DMG_BLINK applies its damage buff and immunity, then sends DMG_BLINK_BUFF's OnSpellHit CastHit for the repeating light VFX", DmgBlinkVisual),
         ("effects: BLINK shoes through CastStart: Teleport keeps the walking speed, stale pre-blink Moves are ignored, and a newer Move continues immediately", BlinkCast),
         ("effects: DMG_BLINK sends Teleport rather than ForcedMovement and accepts a newer walk Move immediately", DmgBlinkContinuity),
+        ("effects: GHOSTSTRIKE keeps its cooldown without charges and resets it with three Assassin Spirit stacks", GhostStrikeCooldown),
         ("effects: ENERGY_BARRIER shield (DamageShieldUpdate, absorb without HealthUpdate, bare at +3 s), ENRAGE stacks on damage, PARRY channel end and cancel", ShieldsAndChannels),
         ("effects: ENFEEBLEAURA toggle: TerminateToggleSpell takes it off (CastCancel {4 true, 5 slot, cooldown}), castable after the cooldown, ends by itself at +5 s; ChannelingCancel", Toggles),
         ("effects: terrain: a dash ends a radius before a wall and the cluster edge, a blink lands behind a wall or on a lake's shore, a Move deep in blocked ground is corrected with MoveResponse", Terrain),
@@ -449,6 +450,31 @@ public static class EffectsTest
         Send(session, new MoveRequest { wf = world.GameNow, v6 = [end.X, end.Y], v7 = 90, v8 = [end.X + 3, end.Y], v9 = 5.5f, wb = L(fm, 2) });
         Check(me.Movement is { Speed: 5.5f } && me.Effects.Forced is null && Vector2.Distance(end, arena.Stand) > 5,
               $"the caster ends {Vector2.Distance(end, arena.Stand):0.0} m away, and the Move with key 6 = the ForcedMovement's key 2 is taken");
+    }
+
+    private static void GhostStrikeCooldown()
+    {
+        using var arena = new Arena();
+        arena.Setup = c => c.Equipment[0] = new InventoryItem("T4_2H_DUALSICKLE_UNDEAD")
+        {
+            Active = ["SUNDERARMOR2", "CHAINDASH", "GHOSTSTRIKE"],
+        };
+        var world = arena.World;
+        var ghost = T("GHOSTSTRIKE");
+        var spirit = T("ASSASSINSPIRIT_STACK");
+        var (session, peer, me) = arena.Join("GhostCooldown", new InventoryItem("T4_MAIN_SWORD"));
+        var mob = arena.Spawn("T8_MOB_ROAMING_KEEPER_FANATIC_SPEAR_CHAMPION", new Vector2(5, 0));
+        var planned = spirit.Effects.Select((node, i) => SpellEffects.Make(world, me, 100, 100, node, i, me, world.GameNow)).ToArray();
+        for (var i = 0; i < 3; i++) SpellEffects.Apply(world, me, spirit, me.Id, 100, 100, world.GameNow, planned);
+        Check(me.Effects.Find(spirit.Id, me.Id) is { Stacks: 3 }, "three Assassin Spirit stacks are active on the caster");
+        var mark = peer.Events.Count;
+
+        Send(session, new CastStartRequest { wf = world.GameNow, dx = 2, d0 = ghost.Id, d1 = mob.Id, d2 = mob.Position, d4 = 1 });
+        var events = Since(peer, mark);
+        var reset = events.Any(e => e.Code == EventCodes.SpellCooldownUpdate && e.P[0] is byte[] { Length: 1 } s && s[0] == 2);
+        var cooldown = me.Combat.Cooldowns.GetValueOrDefault(ghost.Id);
+        Check(reset && cooldown <= world.GameNow + SpellCasts.Seconds(0.1) && me.Effects.Find(spirit.Id, me.Id) is null,
+              $"three Assassin Spirit stacks consume the charges and reset GHOSTSTRIKE (reset event {reset}, {(cooldown - world.GameNow) / TimeSpan.TicksPerSecond:0.##} s left)");
     }
 
     /// <summary>

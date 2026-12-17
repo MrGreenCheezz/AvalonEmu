@@ -1025,7 +1025,7 @@ public static partial class SpellCasts
                     Blink(c, spell, node, i);
                     break;
                 case "resetcooldowns":
-                    ResetCooldowns(c, node);
+                    if (Holds(plan, c, node)) ResetCooldowns(c, node);
                     break;
                 case "resurrect": // stageN revive: ResurrectionOffer to the knocked-down friend
                     foreach (var target in TargetsHolding(plan, c, node))
@@ -1086,7 +1086,7 @@ public static partial class SpellCasts
                     RemoveStored(c, node);
                     break;
                 case "setcooldowns":
-                    ResetCooldowns(c, node, set: true);
+                    if (Holds(plan, c, node)) ResetCooldowns(c, node, set: true);
                     break;
                 case var _ when NoOps.Contains(tag):
                     Combat.LogOnce("noop:" + tag, $"spell effect <{tag}> of {spell.Name} is a no-op (no account unlocks yet)");
