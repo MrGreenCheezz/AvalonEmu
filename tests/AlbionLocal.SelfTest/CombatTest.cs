@@ -433,11 +433,12 @@ public static class CombatTest
         Check(L(hit, 0) == ghoul.Id && L(hit, 1) == t0 + 2_500_000 && F(hit, 2) == -39 && F(hit, 3) == 346 && Convert.ToByte(hit[4]) == 1 && Convert.ToByte(hit[5]) == 0
               && L(hit, 6) == me.Id && Convert.ToInt16(hit[7]) == -1 && !hit.ContainsKey(8) && Since(watcherPeer, wmark).Count(e => e.Code == EventCodes.HealthUpdate) == 1,
               $"HealthUpdate {{2: -39, 3: 346, 4: 1, 5: 0, 6: me, 7: -1}} stamped request + 250 ms, to both (got {Show([(EventCodes.HealthUpdate, hit)])})");
-        // A swing before the interval (1/1.1 s - 150 ms) is dropped silently.
+        // A swing before the interval (1/1.1 s - 150 ms) is refused with 922, as recorded (002835).
         mark = peer.Events.Count;
         Send(session, new AttackStartRequest { wf = world.GameNow, co = ghoul.Id, cp = 1 });
         arena.Run(0.5);
-        Check(peer.Responses.Count == responses && !Since(peer, mark).Any(e => e.Code == EventCodes.HealthUpdate), "an AttackStart 0.8 s after the last is dropped: no answer, no hit");
+        Check(peer.Responses.Count == ++responses && peer.Responses[^1].ReturnCode == WorldSession.AttackTooEarly && !Since(peer, mark).Any(e => e.Code == EventCodes.HealthUpdate),
+              "an AttackStart too soon after the last: a bare 922, no hit");
 
         // 2. AXESMASH (0.4 s cast): nothing for the caster before its end, then energy, CastFinished, CastSpell, the ghoul's list
         //    with AXESMASH_EFFECT (stageD: before the hit), CastHit, HealthUpdate (the debuff acts after the damage: 201).

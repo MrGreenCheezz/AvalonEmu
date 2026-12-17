@@ -19,13 +19,20 @@ public sealed partial class WorldSession
     /// <summary>AttackStart refused for a dead, unknown or invisible target: RcGeneric.InvalidState (seen officially).</summary>
     public const short AttackInvalidTarget = -501;
 
-    /// <summary>AttackStart refused out of range (922, seen officially; its meaning is not confirmed, SPEC §5b.6, §9 Q5).</summary>
-    public const short AttackOutOfRange = 922;
+    /// <summary>
+    /// AttackStart refused as too early: the one 922 recorded (002835) says the client's time was 35 ms before its
+    /// "NextAttackPossibleClientTimeStamp". Ours allows <see cref="SpellCasts.Early"/> (150 ms).
+    /// </summary>
+    public const short AttackTooEarly = 922;
+
+    /// <summary>AttackStart refused out of range: its own code was never recorded; the client takes every one the same way (cvy.ai7 0x1809d4b90) [assume].</summary>
+    public const short AttackOutOfRange = AttackTooEarly;
 
     /// <summary>
     /// Extra auto-attack distance allowed beyond the normal one-metre range tolerance. The check uses the request's timestamp,
     /// but this margin covers residual movement and position quantization at the client's range edge
-    /// [infer: the 0.5 m interpolation allowance is a server-side margin, not a traced client constant].
+    /// [infer: the 0.5 m interpolation allowance is a server-side margin, not a traced client constant]. Of 97 recorded attacks
+    /// the farthest was 0.9 m beyond the weapon's range at the request's time.
     /// </summary>
     public const float AttackRangeTolerance = 0.5f;
 
@@ -40,8 +47,8 @@ public sealed partial class WorldSession
     /// The client sends it for every swing and predicts the animation and the next swing itself. Refused with a bare
     /// response {code 23, ReturnCode} (the client stops its auto-attack, cvy.ai7 0x1809d4b90): -501 when the player is knocked down (5e),
     /// stunned or under cannotattack (stageD effects SPEC §3.2), or the target is not a
-    /// living mob the player sees, 922 when it is farther than attackrange + 1 m (edge to edge). A request earlier than the
-    /// swing interval (1 / attackspeed) − 150 ms after the last accepted one is dropped without an answer. Accepted: the
+    /// living mob the player sees, 922 when it was farther than attackrange + 1.5 m (edge to edge) at the request's time, or for a request earlier than the
+    /// swing interval (1 / attackspeed) − 150 ms after the last accepted one. Accepted: the
     /// swing (<see cref="SpellCasts.Swing"/>), no response. StageE (pvp SPEC §1.2, §1.3): a player as the target needs to be
     /// in view and Hostile to the attacker (<see cref="Pvp.Refusal"/>: the duel opponent once the duel has started, else the
     /// cluster's flag rules), else -501 as for an invalid mob; the swing is <see cref="Pvp.Swing"/>.
@@ -83,8 +90,8 @@ public sealed partial class WorldSession
         var last = player.Combat.LastSwing;
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks)
         {
-            Log.Debug(Name, $"'{player.Character.Name}' AttackStart {(start - last) / TimeSpan.TicksPerMillisecond} ms after the last swing: too early, dropped");
-            return null;
+            Log.Debug(Name, $"'{player.Character.Name}' AttackStart {(start - last) / TimeSpan.TicksPerMillisecond} ms after the last swing: too early, refused ({AttackTooEarly})");
+            return new GenericResponse { ReturnCode = AttackTooEarly };
         }
         Knockdown.Acted(player, "attacks");
         Mounts.BeforeAction(player, "attacks"); // stageD mounts SPEC §4.3: the server dismounts first (the client does too, dyl.as5)
@@ -113,7 +120,7 @@ public sealed partial class WorldSession
             return new GenericResponse { ReturnCode = AttackOutOfRange };
         }
         var last = player.Combat.LastSwing;
-        if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks) return null; // too early: dropped
+        if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks) return new GenericResponse { ReturnCode = AttackTooEarly };
         Knockdown.Acted(player, "attacks");
         Mounts.BeforeAction(player, "attacks");
         Pvp.Swing(player, victim, SpellCasts.ComboOf(player, req.cp, start), start);
