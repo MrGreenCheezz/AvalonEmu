@@ -33,6 +33,8 @@ public static class EffectsBatch3Test
         ("day 5: SOUL_LINK connects two targets and copies damage and healing by the client's pair rules", SoulLink),
         ("SOUL_LINK rework: without a link a hit's link check makes no effect list; a self-link's share never defeats its own caster", SoulLinkGateAndCredit),
         ("effects batch 3: SHAPESHIFT_PANTHER listed 12 s, SHAPESHIFT_HUMAN ends it; setcooldowns 15 s; cancelmultispell (457 at now); CLEANSE sets the stun DR to 0.3", FormsSlotsCleanse),
+        ("effects: shapeshift forms send 547/548, late observers catch up, and CharacterSpellSlots 15-20 resolve", ShapeshiftTransformations),
+        ("equipment fixes: bear W opens W2, refuses the holder, expires to its timeout cooldown, and carries W2 cooldown back", BearMultiCooldown),
         ("effects batch 3: ENERGYSHIELD2 +16 energy per hit, MOB_OPENWORLD_BUFF_Q4 × 1.15 damage and health, notinterruptible, cannotaggro, removefromthreatlist, the timed fiber weight", UnitStates),
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
@@ -716,6 +718,140 @@ public static class EffectsBatch3Test
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, cleanse, null, world), cleanse);
         var dr = SpellEffects.Diminishing(world, me, "stun", world.GameNow);
         Check(Math.Abs(dr - 0.3) < 1e-6 && SpellEffects.Diminishing(world, me, "root", world.GameNow) == 0, $"CLEANSE: the stun DR level 0.8 → 0.3, no root DR (got {dr})");
+    }
+
+    private static void ShapeshiftTransformations()
+    {
+        Check(Client.Transformations?.IdOf("PANTHER") == 2 && Client.Transformations.IdOf("BEAR") == 4
+              && Client.Transformations.SpellNameOf(2, 15) == "PANTHER_CLAWS"
+              && Client.Transformations.SpellNameOf(2, 17) == "SHAPESHIFT_HUMAN"
+              && Client.Transformations.SpellNameOf(4, 15) == "BEAR_GROUND_SMASH",
+              "transformations.bin: PANTHER 2 and BEAR 4 map to CharacterSpellSlots 15-20");
+
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T5_2H_SHAPESHIFTER_SET1")
+        {
+            Active = ["SHAPE_Q_DAMAGE_AND_SHIELD", "SHAPE_W_DAMAGE_AOE", "SHAPESHIFT_PANTHER"],
+            Passive = ["PASSIVE_SHAPESHIFT_ATTACK_BUFF"],
+        };
+        var (_, peer, me) = arena.Join("Transform", weapon);
+        var map = world.Maps.Find("0204")!;
+        var wolf = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        var panther = T("SHAPESHIFT_PANTHER");
+        var human = T("SHAPESHIFT_HUMAN");
+        var bear = T("SHAPESHIFT_BEAR");
+        var claws = T("PANTHER_CLAWS");
+        var mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, panther, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow) { EquipmentSlot = 0 }, panther);
+        var events = Since(peer, mark);
+        Check(me.Effects.Find(panther.Id, me.Id)?.Subs.Any(s => s is { Tag: "transformation", Active: true }) == true
+              && events.Any(e => e.Code == EventCodes.Transformation && L(e.P, 1) == 2
+                  && e.P.TryGetValue(3, out var progress) && progress is true
+                  && (!e.P.TryGetValue(5, out var equipment) || Convert.ToInt32(equipment) == 0)),
+              $"SHAPESHIFT_PANTHER sends Transformation 547 for PANTHER 2 on main hand ({Show(events)})");
+        Check(SpellEffects.TransformationForNewObserver(me, world.GameNow) is { d64: 2, d65: 1f, d66: true, d67: false, d68: 0 },
+              "a late observer receives the active PANTHER transformation");
+
+        (PendingCast? Cast, CastRefusal Why) claw;
+        lock (world.Sync)
+            claw = SpellCasts.Check(me, [], 15, claws.Id, wolf.Id, default, 2, world.GameNow,
+                grantedBy: Combat.SpellSource(me.Inventory, 0));
+        Check(claw is { Why: CastRefusal.None, Cast.Source.Template.Name: "T5_2H_SHAPESHIFTER_SET1" },
+              $"PANTHER_CLAWS resolves from transformation slot 15 with the transformation weapon as source (got {claw})");
+
+        mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, human, 2, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow) { EquipmentSlot = 0 }, human);
+        Check(me.Effects.Find(panther.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 2),
+              "SHAPESHIFT_HUMAN removes PANTHER and sends TransformationEnd 548");
+
+        mark = peer.Events.Count;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bear, 3, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow) { EquipmentSlot = 0 }, bear);
+        Check(Since(peer, mark).Any(e => e.Code == EventCodes.Transformation && L(e.P, 1) == 4)
+              && SpellEffects.TransformationForNewObserver(me, world.GameNow) is { d64: 4, d68: 0 },
+              "SHAPESHIFT_BEAR sends Transformation 547 and late observers receive BEAR 4");
+
+        mark = peer.Events.Count;
+        arena.Run(30.1);
+        Check(me.Effects.Find(bear.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4),
+              "the end of the BEAR timer sends TransformationEnd 548");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bear, 6, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow) { EquipmentSlot = 0 }, bear);
+        mark = peer.Events.Count;
+        lock (world.Sync) Knockdown.Start(me, me.Id, "@self", world.GameNow);
+        Check(me.Effects.Find(bear.Id, me.Id) is null
+              && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4),
+              "a knockdown clears BEAR and sends TransformationEnd 548");
+    }
+
+    private static void BearMultiCooldown()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var weapon = new InventoryItem("T5_2H_SHAPESHIFTER_SET3")
+        {
+            Active = ["SHAPE_Q_SKILLSHOT", "SHAPE_W_DAMAGE_AOE", "SHAPESHIFT_BEAR"],
+            Passive = ["PASSIVE_SHAPESHIFT_ATTACK_BUFF"],
+        };
+        var (_, _, me) = arena.Join("BearMulti", weapon);
+        var map = world.Maps.Find("0204")!;
+        var bear = T("SHAPESHIFT_BEAR");
+        var w = T("BEAR_DASH_THROUGH");
+        var w2 = T("BEAR_ROAR");
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, bear, 1, 100, null,
+                me.PositionAt(DateTime.UtcNow), world.GameNow) { EquipmentSlot = 0 }, bear);
+        var slots = new int[30];
+
+        PendingCast FirstW()
+        {
+            PendingCast? cast;
+            CastRefusal why;
+            lock (world.Sync)
+                (cast, why) = SpellCasts.Check(me, slots, 16, w.Id, 0,
+                    me.PositionAt(DateTime.UtcNow) + new Vector2(10, 0), 2, world.GameNow);
+            return cast ?? throw new Exception($"the bear W was refused: {why}");
+        }
+
+        lock (world.Sync) SpellCasts.Start(me, FirstW());
+        arena.Run(0.4);
+        Check(me.Combat.Multi.TryGetValue(16, out var multi) && multi.Spell == w2 && multi.Holder == w
+              && Math.Abs(multi.TimeoutCooldown - 7) < 0.001,
+              "bear W starts BEAR_ROAR's 8 s multispell window with its authored 7 s timeout cooldown");
+        CastRefusal holder;
+        lock (world.Sync)
+            (_, holder) = SpellCasts.Check(me, slots, 16, w.Id, 0,
+                me.PositionAt(DateTime.UtcNow) + new Vector2(10, 0), 3, world.GameNow);
+        Check(holder == CastRefusal.NotInSlot, "the holder W cannot be recast during the W2 window");
+
+        arena.Run(8.1);
+        Check(!me.Combat.Multi.ContainsKey(16) && me.Combat.Cooldowns.TryGetValue(w.Id, out var timedOut)
+              && timedOut > world.GameNow + TimeSpan.FromSeconds(6).Ticks,
+              "an unused W2 window expires into the authored 7 s cooldown");
+        arena.Run(7.1);
+
+        lock (world.Sync) SpellCasts.Start(me, FirstW());
+        arena.Run(0.4);
+        PendingCast? follow;
+        CastRefusal followWhy;
+        lock (world.Sync)
+            (follow, followWhy) = SpellCasts.Check(me, slots, 16, w2.Id, 0,
+                me.PositionAt(DateTime.UtcNow), 4, world.GameNow);
+        if (follow is null) throw new Exception($"the bear W2 was refused: {followWhy}");
+        lock (world.Sync) SpellCasts.Start(me, follow);
+        arena.Run(0.7);
+        Check(!me.Combat.Multi.ContainsKey(16) && me.Combat.Cooldowns.TryGetValue(w.Id, out var holderReady)
+              && me.Combat.SlotCooldowns.TryGetValue(16, out var roarReady) && holderReady >= roarReady.End,
+              "casting W2 closes the window and carries W2's cooldown back to the returned holder W");
     }
 
     private static void UnitStates()

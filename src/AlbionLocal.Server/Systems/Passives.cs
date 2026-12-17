@@ -86,11 +86,14 @@ public static class Passives
 
     /// <summary>
     /// CharacterSpellSlot of a castfinishedslot / multispell slot name: mainhand1 0, mainhand2 1, offhandormainhand3 2, armor 3, head 4,
-    /// shoes 5, potion 12, food 13; null for the others (the transformation slots).
+    /// shoes 5, potion 12, food 13, transformationmainhand1 15 ... transformationshoes 20; null for the others.
     /// </summary>
     public static byte? SlotOf(string? name) => name switch
     {
-        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5, "potion" => 12, "food" => 13, _ => null,
+        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5,
+        "potion" => 12, "food" => 13, "transformationmainhand1" => 15, "transformationmainhand2" => 16,
+        "transformationoffhandormainhand3" => 17, "transformationarmor" => 18, "transformationhead" => 19,
+        "transformationshoes" => 20, _ => null,
     };
 
     /// <summary>The passives of <paramref name="p"/>'s worn items, made anew when the equipment (or a passive choice) changed.</summary>
@@ -248,7 +251,7 @@ public static class Passives
             foreach (var node in ps.Spell.Effects)
             {
                 if (node.Name.LocalName != "applyeffectoneventpassive" || (string?)node.Attribute("event") != e) continue;
-                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != slot) continue;
+                if (node.Attribute("castfinishedslot") is { } wanted && SlotOf(wanted.Value) != BaseSlot(slot)) continue;
                 if (spells.Template((string?)node.Attribute("spell")) is not { } spell) continue;
                 var enemy = (string?)node.Attribute("applyeffecttarget") is "enemy" or "groundatenemy";
                 if (enemy && !SpellEffects.Hostile(owner, other, ticks)) continue;
@@ -261,6 +264,9 @@ public static class Passives
                 SpellCasts.Execute(c, spell);
             }
     }
+
+    /// <summary>The ordinary slot a transformation CharacterSpellSlot 15-20 corresponds to.</summary>
+    private static byte? BaseSlot(byte? slot) => slot is >= 15 and <= 20 ? (byte)(slot - 15) : slot;
 
     /// <summary>The world tick of <paramref name="p"/>: the pulsingspellpassive pulses that are due run their spell on it.</summary>
     public static void Update(Player p)

@@ -190,9 +190,12 @@ public sealed partial class WorldSession
             };
         }
         var slots = townPortal ? TownPortalSlots(req.d0) : SpellSlots(player.Inventory);
+        var grantedBy = SpellEffects.TransformationSpellForSlot(player, req.dx, start) is not null
+            ? Combat.SpellSource(player.Inventory, 0)
+            : null;
         var (cast, why) = mountSpell
             ? SpellCasts.Check(player, Mounts.SpellSlots(player)!, req.dx, req.d0, req.d1, req.d2, req.d4, start, Mounts.ItemOf(player))
-            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start);
+            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start, grantedBy: grantedBy);
         if (cast is null)
         {
             Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: {why}");

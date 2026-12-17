@@ -12,7 +12,7 @@ namespace AlbionLocal.Server.Systems;
 /// whose node set it (<see cref="Holder"/>, ReplaceSpellSlotWithMultiSpell key 0), until <see cref="End"/>; castableonlyonce ends it
 /// with its cast.
 /// </summary>
-public sealed record MultiSlot(SpellTemplate Spell, SpellTemplate Holder, long End, bool Once, byte Index = 0);
+public sealed record MultiSlot(SpellTemplate Spell, SpellTemplate Holder, long End, bool Once, byte Index = 0, double TimeoutCooldown = 0);
 
 /// <summary>
 /// A stored target of storetargets (stageN spells2): its tag (null: none), the unit (null: a point), where and until a
@@ -190,12 +190,31 @@ public static partial class SpellCasts
         if (spell.Name == "KNUCKLE_COUNTER_MULTI" && p.Combat.Channel is { Template.Name: "KNUCKLE_COUNTER_CHANNELING" })
             EndChannel(p, ChannelEnd.Completed);
         var end = c.Ticks + Seconds(SpellTemplate.Float(node, "timewindow"));
-        p.Combat.Multi[slot] = new MultiSlot(next, spell, end, SpellTemplate.Bool(node, "castableonlyonce", true), (byte)index);
+        var timeout = SpellTemplate.Float(node, "timeoutcooldown");
+        var state = new MultiSlot(next, spell, end, SpellTemplate.Bool(node, "castableonlyonce", true), (byte)index, timeout);
+        p.Combat.Multi[slot] = state;
         p.Session.Send(new ReplaceSpellSlotWithMultiSpellEvent { dva = spell.Id, dvb = (byte)index, dvc = end, Extra = new() { [1] = (byte)index } }); // key 1 sent at 0 too, as captured
+        if (p.Map is { } map && timeout > 0)
+            At(p.World, map, end, () => ExpireMulti(p, map, slot, state));
         if (spell.Name == "KNUCKLE_COUNTER_MULTI")
             Log.Info("combat", $"'{p.Character.Name}' Knuckle Counter ready: stored target "
                 + $"{Stored(p, next, c.Ticks)?.Unit?.Id ?? 0}, W2 -> {next} for {(end - c.Ticks) / (double)TimeSpan.TicksPerSecond:0.#} s");
         Log.Debug("combat", $"'{p.Character.Name}' slot {slot}: {next} until its window ends");
+    }
+
+    /// <summary>An unused multi window ends; its authored timeout cooldown starts on the returned holder spell.</summary>
+    private static void ExpireMulti(Player p, Map map, byte slot, MultiSlot state)
+    {
+        if (p.Map != map || !p.Combat.Multi.TryGetValue(slot, out var current) || !ReferenceEquals(current, state)) return;
+        p.Combat.Multi.Remove(slot);
+        if (state.TimeoutCooldown <= 0) return;
+        var span = Seconds(state.TimeoutCooldown * CooldownFactorOf(p));
+        var ready = state.End + span;
+        p.Combat.Cooldowns[state.Holder.Id] = ready;
+        p.Session.Send(new SpellCooldownUpdateEvent
+        {
+            dy7 = [slot], dy8 = [ready], dy9 = [state.End], dza = [span], dzb = [0],
+        });
     }
 
     /// <summary>
@@ -223,7 +242,11 @@ public static partial class SpellCasts
     /// <summary>A finished cast of a multispell's follow-up ends its window when it is castableonlyonce (its own multispell, if any, sets the next one at its hit).</summary>
     private static void MultiCast(Player p, PendingCast cast)
     {
-        if (p.Combat.Multi.TryGetValue(cast.Slot, out var m) && m.Spell == cast.Spell && m.Once) p.Combat.Multi.Remove(cast.Slot);
+        if (!p.Combat.Multi.TryGetValue(cast.Slot, out var m) || m.Spell != cast.Spell || !m.Once) return;
+        p.Combat.Multi.Remove(cast.Slot);
+        // The client replaces the follow-up with its holder after the cast. Keep the returned holder on the same cooldown.
+        if (p.Combat.SlotCooldowns.TryGetValue(cast.Slot, out var ready))
+            p.Combat.Cooldowns[m.Holder.Id] = Math.Max(p.Combat.Cooldowns.GetValueOrDefault(m.Holder.Id), ready.End);
     }
 
     // ---- teleport (blink, SPEC §5.2) ----

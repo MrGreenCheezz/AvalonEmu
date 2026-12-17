@@ -86,6 +86,9 @@ public sealed class ActiveSpell
 
     public required SubEffect[] Subs { get; init; }
 
+    /// <summary>The EquipmentSlot of the source item; -1 when unknown. Transformation uses main hand as its form socket.</summary>
+    public int EquipmentSlot { get; internal set; } = -1;
+
     /// <summary>
     /// Listed already but not in force yet: a spell applied in this hit acts only once the hit's effects before it in document
     /// order have run (AXESMASH's damage before its AXESMASH_EFFECT debuff), while the list goes out before the CastHit.
@@ -315,8 +318,8 @@ public static class SpellEffects
         "castspellaftermoving", "cannotattackplayers",
         // Batch 2/3: heal and energy on hit, reflected damage, the health floor, invisibility to mobs, no healing, the gathering food.
         "healonhit", "reflectdamageactive", "clamphitpoints", "invisibility", "cannotreceivehealing", "resourcegatheringbuffovertime",
-        // Batch 3: the shapeshifter forms (listed only, TODO the Transformation event 547), casts that nothing interrupts, mobs that do not
-        // aggro, energy per hit taken, the mob strength buffs, the timed carry load.
+        // Batch 3: the shapeshifter forms (Transformation 547/548), casts that nothing interrupts, mobs that do not aggro,
+        // energy per hit taken, the mob strength buffs, the timed carry load.
         "transformation", "notinterruptible", "cannotaggro", "gainenergyondamage", "mobdamagemodifier", "mobhealthmodifier", "weightbonusovertime",
         // StageN spells-bosses: the fame buffs by mob category (Combat.FameBuff reads them at a kill).
         "mobfamebycategoryovertime",
@@ -398,6 +401,7 @@ public static class SpellEffects
         unit.Effects.Prune(now);
         unit.SendAround(Update(unit.Id, unit.Effects.Spells, now));
         SoulLinks.SendLinks(world, unit);
+        SyncTransformation(world, unit);
     }
 
     /// <summary>The list of <paramref name="unit"/> for a client that has just got its NewCharacter / NewMob; null when it is empty.</summary>
@@ -405,6 +409,51 @@ public static class SpellEffects
     {
         unit.Effects.Prune(now);
         return unit.Effects.Count == 0 ? null : Update(unit.Id, unit.Effects.Spells, now);
+    }
+
+    /// <summary>Transformation 547 for a player who already has a form, sent after NewCharacter to a new observer.</summary>
+    public static TransformationEvent? TransformationForNewObserver(IUnit unit, long now)
+    {
+        if (unit is not Player player || ActiveTransformation(player, now) is not { } form) return null;
+        return new TransformationEvent { ddn = player.Id, d64 = form.Id, d65 = 1f, d66 = true, d67 = false, d68 = form.Slot };
+    }
+
+    /// <summary>
+    /// Sends TransformationEnd 548 and Transformation 547 when the authoritative form changes. Ordinary updates send
+    /// ActiveSpellEffectsUpdate first; a silent timeout calls this directly before refreshing stats.
+    /// </summary>
+    public static void SyncTransformation(World world, IUnit unit)
+    {
+        if (unit is not Player player) return;
+        var current = ActiveTransformation(player, world.GameNow);
+        var id = current?.Id ?? -1;
+        var slot = current?.Slot ?? -1;
+        if (id == player.TransformationId && slot == player.TransformationSlot) return;
+
+        if (player.TransformationId >= 0)
+            player.SendAround(new TransformationEndEvent { ddn = player.Id, d63 = player.TransformationId });
+        if (current is { } start)
+            player.SendAround(new TransformationEvent { ddn = player.Id, d64 = start.Id, d65 = 1f, d66 = true, d67 = false, d68 = start.Slot });
+
+        player.TransformationId = id;
+        player.TransformationSlot = slot;
+    }
+
+    /// <summary>The spell granted in transformation CharacterSpellSlot 15-20 while the player has that form.</summary>
+    public static string? TransformationSpellForSlot(Player player, int slot, long now) =>
+        ActiveTransformation(player, now) is { } form
+            ? player.World.Transformations?.SpellNameOf(form.Id, slot)
+            : null;
+
+    private static (int Id, int Slot)? ActiveTransformation(Player player, long now)
+    {
+        player.Effects.Prune(now);
+        foreach (var entry in player.Effects.Spells.Reverse())
+            foreach (var sub in entry.Subs)
+                if (sub is { Tag: "transformation", Active: true } && entry.EndOf(sub) > now
+                    && player.World.Transformations?.IdOf((string?)sub.Node.Attribute("type")) is { } id)
+                    return (id, Math.Max(0, entry.EquipmentSlot));
+        return null;
     }
 
     // ---- application (SPEC §1, §3) ----
@@ -465,7 +514,7 @@ public static class SpellEffects
     /// effects before it have run, <see cref="SpellCasts.Execute"/>).
     /// </summary>
     public static ActiveSpell Apply(World world, IUnit unit, SpellTemplate spell, long caster, double ap, double ccAp, long start, SubEffect?[] planned,
-        bool pending = false)
+        bool pending = false, int equipmentSlot = -1)
     {
         var list = unit.Effects;
         list.Prune(world.GameNow);
@@ -486,6 +535,7 @@ public static class SpellEffects
         entry.Ap = (float)ap;
         entry.CcAp = (float)ccAp;
         entry.Start = start;
+        entry.EquipmentSlot = equipmentSlot;
         if (unit is Player movingPlayer && spell.Effects.Any(e => SpellTemplate.Float(e, "expireafterdistance") > 0))
         {
             entry.MovementOrigin = movingPlayer.PositionAt(DateTime.UtcNow);
@@ -554,6 +604,7 @@ public static class SpellEffects
     {
         if (unit.Map is null) return;
         unit.Effects.Prune(world.GameNow);
+        SyncTransformation(world, unit);
         Refresh(world, unit);
     }
 

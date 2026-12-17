@@ -212,7 +212,7 @@ public static partial class SpellCasts
     /// Returns the cast to start, or the refusal.
     /// </summary>
     public static (PendingCast? Cast, CastRefusal Why) Check(Player p, int[] slots, byte slot, int spellId, long targetId, Vector2 aim, byte counter, long start,
-        Item? mount = null)
+        Item? mount = null, Item? grantedBy = null)
     {
         var world = p.World;
         if (p.Combat.Down is not null) return (null, CastRefusal.KnockedDown);
@@ -220,8 +220,17 @@ public static partial class SpellCasts
         if (!spell.CastableWhenStunned && SpellEffects.Stunned(p, start)) return (null, CastRefusal.Stunned);
         if (!spell.CastableWhenSilenced && SpellEffects.Silenced(p, start)) return (null, CastRefusal.Silenced);
         if (!spell.UsableInCombat && (p.Combat.InCombat || p.Bot is { Fight.Active: true })) return (null, CastRefusal.InCombat);
+        if (p.Combat.Multi.TryGetValue(slot, out var multi) && start <= multi.End + Early.Ticks && spellId != multi.Spell.Id)
+            return (null, CastRefusal.NotInSlot);
         var copied = MultiAllows(p, slot, spellId, start);
-        if ((slot >= slots.Length || slots[slot] != spellId) && !copied) return (null, CastRefusal.NotInSlot);
+        var transformationSpell = SpellEffects.TransformationSpellForSlot(p, slot, start);
+        if (transformationSpell is not null)
+        {
+            if (!string.Equals(spell.Name, transformationSpell, StringComparison.OrdinalIgnoreCase) && !copied)
+                return (null, CastRefusal.NotInSlot);
+        }
+        else if ((slot >= slots.Length || slots[slot] != spellId) && !copied)
+            return (null, CastRefusal.NotInSlot);
         var here = p.IsBot ? SpellMovement.PositionOf(p, start) : p.PositionAt(DateTime.UtcNow); // a bot's samples are on the game clock (phase 4)
         IUnit? target = null;
         var point = here;
@@ -248,7 +257,7 @@ public static partial class SpellCasts
         if (!copied && p.Combat.Cooldowns.TryGetValue(spell.Id, out var ready) && start < ready - Early.Ticks) return (null, CastRefusal.Cooldown);
         // The potion and food slots keep their own cooldown (stageD consumables SPEC §2.2): a swapped potion does not skip it.
         if (p.Combat.SlotCooldowns.TryGetValue(slot, out var slotReady) && start < slotReady.End - Early.Ticks) return (null, CastRefusal.Cooldown);
-        var source = mount ?? Combat.SpellSource(p.Inventory, slot);
+        var source = mount ?? grantedBy ?? Combat.SpellSource(p.Inventory, slot);
         var cost = Combat.EnergyCost(p, spell, source);
         if (p.Energy.At(start) < cost) return (null, CastRefusal.NoEnergy);
         if (spell.SilverCosts > 0 && p.Character.Silver < spell.SilverCosts * 10000) return (null, CastRefusal.NoSilver); // stageR: silvercosts
@@ -425,6 +434,7 @@ public static partial class SpellCasts
         {
             CcAbilityPower = cast.CcAbilityPower, Item = consumable ? cast.Source?.Template : null, Toggle = toggle,
             CastEnd = cast.End,
+            EquipmentSlot = cast.Source is { } source ? Array.IndexOf(Inventory.SlotNames, source.Template.Slot) : -1,
         };
         SpellEffects.Trigger(p, "CastFinished", cast.Target, cast.End, cast.Slot);
         SpellEffects.Break(world, p, "casting", cast.End);
@@ -717,6 +727,9 @@ public static partial class SpellCasts
         /// <summary>The cast end that placed a ground area's origin and direction; 0 for a context without a player cast.</summary>
         public long CastEnd { get; init; }
 
+        /// <summary>The EquipmentSlot of the item that granted the cast; -1 when unknown or not equipment.</summary>
+        public int EquipmentSlot { get; init; } = -1;
+
         /// <summary>
         /// Applied by an area (stageD SPEC §4): the hit goes out as CastHits {2 [the effect, the spells it applies…]} after the list,
         /// the damage without its own CastHit, and ForcedMovement without key 9.
@@ -801,7 +814,8 @@ public static partial class SpellCasts
         var entries = new List<(Application A, ActiveSpell Entry)>();
         foreach (var a in plan.Applications)
         {
-            var entry = SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs, pending: true);
+            var entry = SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower,
+                a.Context.Ticks, a.Subs, pending: true, equipmentSlot: a.Context.EquipmentSlot);
             entries.Add((a, entry));
             if (entry.Pending)
             {
@@ -862,7 +876,8 @@ public static partial class SpellCasts
         var entries = new List<(Application A, ActiveSpell Entry)>();
         foreach (var a in plan.Applications)
         {
-            entries.Add((a, SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower, a.Context.Ticks, a.Subs)));
+            entries.Add((a, SpellEffects.Apply(world, a.Unit, a.Spell, a.Context.Caster.Id, a.Context.AbilityPower, a.Context.CcAbilityPower,
+                a.Context.Ticks, a.Subs, equipmentSlot: a.Context.EquipmentSlot)));
             if (!changed.Contains(a.Unit)) changed.Add(a.Unit);
         }
         foreach (var u in changed) SpellEffects.Refresh(world, u);

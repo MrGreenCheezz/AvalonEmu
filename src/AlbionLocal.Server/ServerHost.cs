@@ -122,7 +122,7 @@ public sealed class ServerHost : IDisposable
         World = new World(Config, Characters, Items, GameData, Spells, Scripts)
         {
             OpeningTutorial = opening,
-            Sync = Sync, Clusters = Client.Clusters, Combat = Combat, Fishing = Fishing, DungeonSettings = Dungeons, Journals = Journals, BossSettings = Bosses, BossData = BossData, GvgSeasons = GvgSeasons, EventSettings = Events, ExpeditionSettings = Expeditions, Goals = Goals, BotSettings = Bots, CorruptedSettings = Corrupted, HellgateSettings = Hellgates, MistsSettings = Mists, Crafting = Client.Crafting, Legendary = Client.Legendary, Stations = StationSpawns.Load(Config.SpawnsPath),
+            Sync = Sync, Clusters = Client.Clusters, Combat = Combat, Fishing = Fishing, DungeonSettings = Dungeons, Journals = Journals, BossSettings = Bosses, BossData = BossData, GvgSeasons = GvgSeasons, EventSettings = Events, ExpeditionSettings = Expeditions, Goals = Goals, BotSettings = Bots, CorruptedSettings = Corrupted, HellgateSettings = Hellgates, MistsSettings = Mists, Crafting = Client.Crafting, Legendary = Client.Legendary, Transformations = Client.Transformations, Stations = StationSpawns.Load(Config.SpawnsPath),
             // Checked against the item table of real client data (spells.bin with it); a self-test's hand-made table lacks the kits' items.
             Kits = Config.Corrupted is { Enabled: true, MapsOpenDungeons: true } ? Kits.Load(Config.KitsPath, Spells is null ? null : Items).MoveTickets()
                 : Kits.Load(Config.KitsPath, Spells is null ? null : Items),
