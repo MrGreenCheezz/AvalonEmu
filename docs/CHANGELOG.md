@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-17 (evening) — Seven missing rules of the game data, and every item and mob spell checked against it
+
+The maintainers compared the server with what the client's own data and code say, and closed what was found. Seven mechanics were missing altogether; after that all 691 spells of weapons, off-hands, armour, shoes and capes and all 1825 spells mobs cast were read field by field. No schema change. New configuration keys: `Combat:ZoneItemPowerCap`, `Combat:FightWear`, `Pvp:Disarray`; `World:LogoutSeconds` takes `"zone"`. None of it has been checked in the game client yet, so reports are welcome, best with the spell's name and what the client showed.
+
+What was missing:
+
+- **Logout**: takes the zone's own time, as the client counts it down: 10 seconds in cities and blue zones (30 with a faction flag), 60 in red and black zones, 300 in their dungeons. A number in `World:LogoutSeconds` still sets one time for every zone; the `pve` preset keeps 10.
+- **Item power caps**: each worn item's power above the zone's cap counts only in part, in fights with mobs and players and for the health and energy bars: 1200 and a fifth of the rest in blue and yellow zones, 900 to 1300 in corrupted dungeons and hellgates, 600 to 1000 and half of the rest in expeditions, none in red and black zones (`Combat:ZoneItemPowerCap`, off under `pve`).
+- **Fights wear the equipment**: on average 0.1 durability per auto-attack off the weapon, 1 per spell off its item, 1 per hit received off everything else worn and the ridden mount (`Combat:FightWear`, a factor; 0 under `pve`).
+- **Auto-attack series**: 300 kinds of weapons and the mobs have their own damage, speed and hit time per swing, for example 80 %, 80 % and 180 % for a fire staff. Worn damage bonuses now count for auto-attacks too, and projectiles fly at their own speed.
+- **Area spells** grow with the units they hit, from the third on up to the eighth, by the spells' own factors, mostly 8 % a unit (`AoeEscalation` in `content/combat.json`; which unit the growth starts with is inferred).
+- **Disarray**: in the black zones, their dungeons and on the Avalonian roads, groups of more than 20 members of one alliance or guild do less damage and crowd control to smaller groups (`Pvp:Disarray`).
+- **Crafting**: special capes keep the quality of their base cape, and an enchanted recipe takes the enchanted resource.
+
+Item spells, the changes most likely to be noticed:
+
+- Charges are counted apart from stacks, and every effect of a hit sees what the ones before it put on or took off: a dagger slash with three charges no longer strikes for three, two and one.
+- A condition asks the unit it names; passives and reactions get the events they wait for (a stun received, a shield broken).
+- Damage areas that grow, turn or move hit where the client draws them. Knockback and pull distances, hit delays and flights follow the data.
+- Casts marked as uninterruptible cannot be interrupted. Cooldown and cast speed work as rates, with off-hands included.
+- Shapeshifter forms have their own attributes, spells and cooldowns. A changed maximum keeps the share of health.
+
+Mob spells:
+
+- Mobs heal, shield and hurt other mobs where the data says so, and their death spells keep their conditions, delay and place.
+- A stun, a silence or a hit ends a mob's cast or channel where the spell allows it.
+- What a mob leaves behind (areas, summons, effects) goes with it or stays, by its own flags. Mobs blink, leap back, reflect damage and say their lines, and a mob's shield shows as soon as it goes up.
+- A pulse that comes once and late was lost on players and now lands. A blow's own damage no longer breaks the stun it brings, nor is it raised by the armour the same blow takes away (up to twice the damage before).
+
+Not done yet for mobs: `disruptionfactor`, `usecombatgroup`, `returnhomebehavior`, executions, and the energy a mob's channel uses per tick.
+
+The self-test can cast every one of these spells in a sweep and write what each did to a file: `--sweep=<file>` for the item spells, `--sweep-mobs --sweep=<file>` for the mobs'.
+
 ## 2026-12-17 — Dungeon entrances drawn as a cyan square, stack merging, log file ownership
 
 One issue and two pull requests. Both pull requests are merged as they came, after a review and a full self-test run; the two other changes are the maintainers'. No schema change, no new configuration keys. Checked in the game client only where a line says so.

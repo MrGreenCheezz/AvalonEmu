@@ -134,8 +134,8 @@ folder yourself:
 dotnet run --project tests/AlbionLocal.SelfTest -- --client-gamedata="C:/Games/AlbionOnline/game/Albion-Online_Data/StreamingAssets/GameData"
 ```
 
-`--only=<text>` runs the tests whose names contain the text, `--report=<file>` writes a JSON report, `--help` lists the
-options.
+`--only=<text>` runs the tests whose names contain the text, `--report=<file>` writes a JSON report, `--sweep=<file>` casts
+every item spell instead and writes what each did (with `--sweep-mobs` every mob spell), `--help` lists the options.
 
 Comparisons against generated "golden" data files are skipped, because those files are not published.
 
