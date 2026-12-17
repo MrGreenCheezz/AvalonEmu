@@ -63,6 +63,9 @@ public abstract class MobAI(Mob me)
     /// <summary><paramref name="healer"/> healed <paramref name="target"/> by <paramref name="amount"/>.</summary>
     public virtual void OnHealed(Player healer, Player target, double amount) { }
 
+    /// <summary>A shield of <paramref name="by"/> on <paramref name="target"/> took <paramref name="amount"/> of a hit.</summary>
+    public virtual void OnShielded(Player by, Player target, double amount) { }
+
     /// <summary><paramref name="p"/> is no target any more (it left the map, or went down): off the threat list.</summary>
     public virtual void Forget(Player p) { }
 
@@ -143,6 +146,14 @@ public abstract class MobAI(Mob me)
         if (amount <= 0) return;
         foreach (var o in map.ObjectValues) // the map's mobs in Objects order, without OfType's iterator
             if (o is Mob mob && mob.Threat.ContainsKey(target)) mob.AI.OnHealed(healer, target, amount);
+    }
+
+    /// <summary>A shield <paramref name="by"/> gave <paramref name="target"/> took <paramref name="amount"/> of a hit: threat for it, as a heal by shieldaggrofactor.</summary>
+    public static void Shielded(Map map, Player by, Player target, double amount)
+    {
+        if (amount <= 0) return;
+        foreach (var o in map.ObjectValues)
+            if (o is Mob mob && mob.Threat.ContainsKey(target)) mob.AI.OnShielded(by, target, amount);
     }
 }
 

@@ -31,6 +31,7 @@ public static class SpellConditions
         "IfEquipmentSlotEmpty", "IfTargetIsInFaction", "IfTargetIsInAnyFaction", "IfCasterIsInAnyFaction", "IfTargetIsInOpposingFaction",
         "IfClusterBiome", "IfIsTargetCarryingObject", "IfIsAnyMobWithVariableInRange", "IfTargetCCEffect", "IfTargetPositionIsInPursuitRange",
         "IfTargetMobIsMoving", "IfTargetHasPowerCrystal",
+        "IfOwnHealthPercentage", "IfOwnEnergyPercentage", "IfClusterArcheType",
     };
 
     /// <summary>The unit <c>who</c> names (EffectTarget when missing).</summary>
@@ -52,6 +53,19 @@ public static class SpellConditions
                 return Compare(e, Share(unit, f.Ticks, energy: false));
             case "IfTargetEnergyPercentage":
                 return Compare(e, Share(unit, f.Ticks, energy: true));
+            case "IfOwnHealthPercentage": // the caster's health share (the capes' low-health triggers, the wounded king's immunity below 8 %)
+                return Compare(e, Share(f.Caster, f.Ticks, energy: false));
+            case "IfOwnEnergyPercentage": // the caster's energy share (IMMORTAL_CONDITION: less 0.02 ends the toggle; how large a dying shade's blast is)
+                return Compare(e, Share(f.Caster, f.Ticks, energy: true));
+            case "IfClusterArcheType": // stageG: the worldsettings archetype of the cluster's type (the dungeon maps: GREEN, TUNNEL, …; the elites' fame buff: BLACK)
+            {
+                var type = f.Map.Template?.Info.Type;
+                string? archetype = null;
+                try { archetype = type is null ? null : world?.Clusters?.Archetypes.Of(type).Archetype; }
+                catch (Exception x) when (x is InvalidDataException or IOException) { }
+                var equal = string.Equals(archetype, (string?)e.Attribute("value"), StringComparison.OrdinalIgnoreCase);
+                return Op(e) is "" or "equals" or "equal" ? equal : !equal;
+            }
             case "IfTargetMobCategory": // mobs.xml category (hidemob, territoryguards, rd_elite, avalon)
                 return unit is Mob mc && Text(e, "category").Equals(mc.Template.FameCategory, StringComparison.OrdinalIgnoreCase);
             case "IfTargetMobTier":

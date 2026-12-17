@@ -309,7 +309,15 @@ public sealed class EffectList
         return true;
     }
 
-    /// <summary>Every spell gone (death, reset, knockdown), a forced movement under way with them; the diminishing returns stay.</summary>
+    /// <summary>Every spell gone (death, reset, knockdown), a forced movement under way with them; the diminishing returns stay. <paramref name="keep"/>: those that stay (a mob's keeponretreat at its reset).</summary>
+    public void Clear(Func<ActiveSpell, bool> keep)
+    {
+        var kept = _spells.Where(keep).ToList();
+        if (kept.Count > 0) _spells.RemoveAll(kept.Contains);
+        Clear();
+        _spells.AddRange(kept);
+    }
+
     public void Clear()
     {
         foreach (var s in _spells) s.Cancelled = true;
@@ -488,9 +496,10 @@ public static class SpellEffects
         }
         if (CcTypeOf(node) is { } cc)
         {
-            // What the caster does to itself passes its immunity: AIR_RAID is immune to roots in the air and roots itself there (spell-check SPEC §2.27).
-            if ((target != caster && CcImmune(target, cc, now)) || target is Mob { Template.CrowdControlResistance: >= ImmuneResistance }) return null;
-            if (cc is "knockback" or "forcedmovement" && target is Mob { Template.ImmuneToForcedMovement: true }) return null;
+            // What the caster does to itself passes its immunity: AIR_RAID is immune to roots in the air and roots itself there (spell-check SPEC
+            // §2.27), and a boss nothing holds or throws stuns itself in its danger phase or leaps away (mob-spell-check SPEC §2.8).
+            if (target != caster && (CcImmune(target, cc, now) || target is Mob { Template.CrowdControlResistance: >= ImmuneResistance })) return null;
+            if (target != caster && cc is "knockback" or "forcedmovement" && target is Mob { Template.ImmuneToForcedMovement: true }) return null;
             if ((moved || tag == "forcedmovement") && seconds <= 0) return null; // nowhere to go
             sub.CcType = cc;
             // A knockback's distance scales as a stun's time does (spell-check SPEC §2.7; captured: PYROBLAST_SKILLSHOT_IMPACT_KNOCKBACK 2.5 m with
@@ -594,11 +603,13 @@ public static class SpellEffects
 
     /// <summary>
     /// A stunned player's cast under way is cancelled (CastCancel {1 true}, SPEC §3.2), and its channel (ChannelingEnded {1 2}); since stageJ
-    /// pvp-spells (D7, phase 2) its flag cast and execute too (<see cref="SpellCasts.InterruptPlayer"/>), a mob's stun as a player's.
+    /// pvp-spells (D7, phase 2) its flag cast and execute too (<see cref="SpellCasts.InterruptPlayer"/>), a mob's stun as a player's. A stunned mob's
+    /// cast or channel ends the same way (mob-spell-check SPEC §2.5).
     /// </summary>
     internal static void Interrupt(IUnit unit, long now)
     {
         if (unit is Player p && Stunned(unit, now)) SpellCasts.InterruptPlayer(p, now, "stunned");
+        else if (unit is Mob { AI: AI.BehaviourAI ai } && Stunned(unit, now)) ai.Interrupt(stunned: true);
     }
 
     /// <summary>
@@ -633,6 +644,23 @@ public static class SpellEffects
         }
         if (changed && unit is Player { Combat.Toggles.Count: > 0 } owner) SpellCasts.ToggleEntriesGone(owner);
         return changed;
+    }
+
+    /// <summary>
+    /// Mob <paramref name="caster"/> died, reset or left <paramref name="map"/>: its spells that <paramref name="ends"/> picks (removeoncasterdeath, removeoncasterreset,
+    /// removewhencastergone) come off every unit there (the drake's swipe, the werewolf's bleeding, the marks of the crystal cobra; mob-spell-check SPEC §2.4).
+    /// </summary>
+    internal static void CasterGone(World world, Map map, long caster, Func<SpellTemplate, bool> ends)
+    {
+        void Clear(IUnit unit)
+        {
+            if (!unit.Effects.Spells.Any(s => s.Caster == caster && ends(s.Spell)) || !Remove(world, unit, s => s.Caster == caster && ends(s.Spell))) return;
+            Send(world, unit);
+            Refresh(world, unit);
+        }
+        foreach (var p in map.Fighters.ToList())
+            if (p.Effects.Count > 0) Clear(p);
+        foreach (var m in map.Objects.Values.OfType<Mob>().Where(m => m.ExistingEffects is { Count: > 0 } && !m.Dead).ToList()) Clear(m);
     }
 
     /// <summary>
@@ -842,7 +870,7 @@ public static class SpellEffects
         var bonusName = vsPlayer ? "bonusccdurationvsplayers" : "bonusccdurationvsmobs";
         var bonus = power && !SpellTemplate.Bool(node, "ignorebonusccdurationscaling")
             ? caster.Effects.Sum(bonusName, now) + (caster is Player wearer ? Combat.Worn(wearer, bonusName) : 0) : 0;
-        var resistance = SpellTemplate.Bool(node, "ignorecrowdcontrolresistance") ? 0 : ResistanceOf(target, now);
+        var resistance = target == caster && target is Mob || SpellTemplate.Bool(node, "ignorecrowdcontrolresistance") ? 0 : ResistanceOf(target, now); // a mob's own
         var diminishing = SpellTemplate.Bool(node, "ignorediminishingreturns") ? 0 : Diminishing(world, target, cc, now);
         if (!SpellTemplate.Bool(node, "donttriggerdiminishingreturns") && s.Diminishing.TryGetValue(cc, out var type))
             target.Effects.Diminishing[cc] = (Math.Min(s.DiminishingMax, Diminishing(world, target, cc, now) + type.Factor * SpellTemplate.Float(node, "diminishingreturnfactor", 1)
@@ -891,12 +919,13 @@ public static class SpellEffects
     /// has just given counts for what that hit sets off: the target of the bear's strike, immune to its swipe, is not in the swipe's area, nor
     /// CONCUSSIVEBLOW_MULTI_1's target in the cone behind it (spell-check SPEC §2.32).
     /// </summary>
-    public static bool Immune(IUnit unit, SpellTemplate spell, long now)
+    public static bool Immune(IUnit unit, SpellTemplate spell, long now, long caster = 0)
     {
         if (unit.Effects.Count == 0) return false;
-        foreach (var (_, sub) in unit.Effects.Listed(now))
+        foreach (var (entry, sub) in unit.Effects.Listed(now))
         {
             if (sub.Tag != "spellimmunity") continue;
+            if (caster != 0 && entry.Caster != caster && (string?)sub.Node.Attribute("ifcastby") == "self") continue; // the avalon knight's blades: another knight's hit
             var name = (string?)sub.Node.Attribute("spellname");
             if (name is "*" || name == spell.Name) return true;
             if ((string?)sub.Node.Attribute("category") is { Length: > 0 } category && category == spell.Category) return true;
@@ -1191,6 +1220,8 @@ public static class SpellEffects
             sub.Shield -= take;
             damage -= take;
             absorbed = true;
+            if (unit is Player covered && take > 0 && world.MobAi && covered.Map is { } map && (entry.Caster == covered.Id ? covered : map.Fighters.FirstOrDefault(p => p.Id == entry.Caster)) is { } by)
+                AI.MobAI.Shielded(map, by, covered, Combat.ThreatOf(by, take));
             if (sub.Shield <= 0.0001)
             {
                 sub.Shield = 0;

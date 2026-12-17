@@ -22,7 +22,7 @@ namespace AlbionLocal.Server.Systems;
 /// <item>ttlafterreset s after the summon itself reset, ttlaftercasterreset s after its summoner reset (<see cref="Reset"/>), unless
 /// that mob fights again by then;</item>
 /// <item>its summoner despawned (<see cref="SpawnManager.Despawn"/>), died or (a player) went down or left: <see cref="SummonerGone"/>.</item>
-/// Not modelled: sharenewthreats, returnhomebehavior, inheritsummonerascaster. Touched only under <see cref="World.Sync"/>.
+/// sharenewthreats (the keeper witch's spears, the dragon's managers): <see cref="Shared"/>. Not modelled: returnhomebehavior (all nine with one go at their own reset). Touched only under <see cref="World.Sync"/>.
 /// </summary>
 public static class Summons
 {
@@ -39,10 +39,12 @@ public static class Summons
             Combat.LogOnce("summon:" + name, $"spawnmob type {name} is not in mobs.xml: nothing spawns");
             return null;
         }
+        // inheritsummonerascaster: what a summon summons belongs to its own summoner (the rocks that fall off the tracked elemental's rocks).
+        var owner = SpellTemplate.Bool(node, "inheritsummonerascaster") && summoner is Mob { Summoner: { } first } && first.Map == map ? first : summoner;
         var limit = (int)SpellTemplate.Float(node, "limit");
         if (limit > 0)
         {
-            var alive = Of(map, summoner).Where(m => m.Template == type).ToList();
+            var alive = Of(map, owner).Where(m => m.Template == type).ToList();
             if (alive.Count >= limit)
             {
                 if ((string?)node.Attribute("limitreachedbehavor") == "blockspawn") return null;
@@ -60,7 +62,7 @@ public static class Summons
         if (distance != 0) // a negative distance stands on the far side (the Morgana demon gates at −10 m)
             origin += SpellMovement.Facing(facing + SpellTemplate.Float(node, "anglefromcaster")) * distance;
         var mob = SpawnManager.SpawnAt(map, type, origin, facing, world);
-        mob.Summoner = summoner;
+        mob.Summoner = owner;
         mob.SummonNode = node;
         Log.Debug("combat", string.Create(CultureInfo.InvariantCulture, $"{summoner.Id} summoned {mob} at ({origin.X:0.##}, {origin.Y:0.##})"));
         var ttl = SpellTemplate.Float(node, "ttl");
@@ -100,18 +102,32 @@ public static class Summons
         return moved;
     }
 
+    /// <summary>
+    /// <paramref name="mob"/> has a new enemy: the summons it made with sharenewthreats, or, for such a summon, its summoner and that one's other summons of
+    /// the kind, take it on too [infer: the name].
+    /// </summary>
+    public static void Shared(Map map, Mob mob, Player enemy)
+    {
+        static bool Shares(Mob m) => m.SummonNode is { } node && SpellTemplate.Bool(node, "sharenewthreats");
+        var head = Shares(mob) && mob.Summoner is Mob { Dead: false, Removed: false } summoner ? summoner : mob;
+        foreach (var other in Of(map, head).Where(Shares).Append(head).ToList())
+            if (other != mob && !other.Threat.ContainsKey(enemy) && other.FoeOf(enemy)) other.AI.AddThreat(enemy, 1);
+    }
+
     /// <summary>The living summons of <paramref name="summoner"/> on <paramref name="map"/>, oldest first.</summary>
     public static IEnumerable<Mob> Of(Map map, IUnit summoner) =>
         map.Objects.Values.OfType<Mob>().Where(m => m.Summoner == summoner && !m.Dead && !m.Removed).OrderBy(m => m.Id);
 
     /// <summary>
-    /// <paramref name="summoner"/> died, was despawned (another summon's ttl or limit, .mob), or its player went down or left: its summons go after their ttlaftercasterdeath (at once without one, as
-    /// the official adds of a killed boss vanish).
+    /// <paramref name="summoner"/> died, was despawned (another summon's ttl or limit, .mob), or its player went down or left: its summons go after their ttlaftercasterdeath (a killed
+    /// mob's without one stay).
     /// </summary>
     public static void SummonerGone(World world, Map map, IUnit summoner)
     {
         foreach (var mob in Of(map, summoner).ToList())
         {
+            // Without ttlaftercasterdeath (the client's −1; the castle lord's guards, the heretic mage's, the crystal lord's spawn) they outlive a killed summoner.
+            if (summoner is Mob { Dead: true } && mob.SummonNode is { } own && own.Attribute("ttlaftercasterdeath") is null) continue;
             var delay = mob.SummonNode is { } node ? SpellTemplate.Float(node, "ttlaftercasterdeath") : 0;
             if (delay <= 0) Remove(world, mob, "its summoner is gone");
             else map.Timers.At(world.Clock.Now + TimeSpan.FromSeconds(delay), () => Remove(world, mob, "its summoner is gone"));

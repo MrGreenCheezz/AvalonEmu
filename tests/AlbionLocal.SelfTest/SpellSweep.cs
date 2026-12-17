@@ -99,7 +99,7 @@ public static class SpellSweep
     private static string? First(IReadOnlyList<string> list) => list.FirstOrDefault(n => Client.Spells!.Template(n)?.Kind is "activespell");
 
     /// <summary>The spells whose charges the conditions of <paramref name="spell"/> and of the spells it leads to ask for.</summary>
-    private static IReadOnlyCollection<SpellTemplate> Charges(SpellTemplate spell)
+    internal static IReadOnlyCollection<SpellTemplate> Charges(SpellTemplate spell)
     {
         var spells = Client.Spells!;
         var (been, found, todo) = (new HashSet<string> { spell.Name }, new Dictionary<string, SpellTemplate>(), new Queue<SpellTemplate>([spell]));

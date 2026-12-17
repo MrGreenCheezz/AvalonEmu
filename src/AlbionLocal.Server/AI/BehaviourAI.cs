@@ -112,6 +112,9 @@ public class BehaviourAI : AggressiveAI, IMobCaster
 
     private Vector2 _escapePoint;
 
+    /// <summary>Its facing as it began to flee: groundtargetangle of the flight's spells is measured from it, though each throw turns it (the imp's lava ahead and at ±50°).</summary>
+    private float _escapeFacing;
+
     /// <summary>Whether it is fleeing (<see cref="Escape"/>).</summary>
     public bool Escaping => _escape is not null;
 
@@ -131,16 +134,24 @@ public class BehaviourAI : AggressiveAI, IMobCaster
         _moving = null;
         _busyUntil = 0;
         _escapePoint = EscapePoint(world, map);
-        _escape = new Queue<AiSpell>(sequence.Select(s => new AiSpell { Spell = s.Spell, Target = s.Target }));
+        _escapeFacing = Me.Direction;
+        _escape = new Queue<AiSpell>(sequence.Select(s => new AiSpell
+        {
+            Spell = s.Spell, Target = s.Target, GroundOffset = s.GroundOffset, GroundAngle = s.GroundAngle, RelativeToCaster = s.RelativeToCaster,
+        }));
+        _escapeDelays = sequence.Where(s => s.Delay > 0).ToDictionary(s => s.Spell, s => s.Delay, StringComparer.OrdinalIgnoreCase);
         AlbionLocal.Photon.Log.Info("ai", $"{Me} flees ({why}): {(sequence.Count == 0 ? "no EscapeSpellSequence" : string.Join(", ", sequence.Select(s => s.Spell)))}");
         return [.. sequence.Select(s => s.Spell)];
     }
+
+    /// <summary>actiondelayaftercast of the flight's spells (s): the next one that long after the cast's end at the earliest.</summary>
+    private Dictionary<string, double> _escapeDelays = [];
 
     /// <summary>How far an escapeposition lies from the mob (m): the escape dashes' castrange.</summary>
     public const float EscapeDistance = 13;
 
     /// <summary>The EscapeSpellSequence of its template, else of the mob it references (followed with a loop guard).</summary>
-    private IReadOnlyList<(string Spell, string Target)> EscapeSequence(World world)
+    private IReadOnlyList<EscapeSpell> EscapeSequence(World world)
     {
         var t = Me.Template;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { t.Name };
@@ -175,7 +186,9 @@ public class BehaviourAI : AggressiveAI, IMobCaster
         if (Cast is not null || now < _busyUntil || Me.Effects.Forced is { } dash && dash.End > now) return;
         if (_escape!.Count > 0 && world.MobSpells && world.Spells is not null)
         {
-            TrySpell(world, map, _escape.Dequeue(), dry: false, @event: true);
+            var next = _escape.Dequeue();
+            if (TrySpell(world, map, next, dry: false, @event: true) && _escapeDelays.TryGetValue(next.Spell, out var delay)) // actiondelayaftercast: the imp's 0.85 s after its three throws of lava
+                _busyUntil = Math.Max(_busyUntil, Math.Max(now, Cast?.End ?? now) + SpellCasts.Seconds(delay));
             return;
         }
         _escape = null;
@@ -312,6 +325,8 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             return false;
         }
         var now = world.GameNow;
+        // Stunned or silenced it casts only what is castablewhenstunned (the imps' suicide) or castablewhensilenced (the punches), as a player.
+        if (SpellEffects.Stunned(Me, now) && !spell.CastableWhenStunned || SpellEffects.Silenced(Me, now) && !spell.CastableWhenSilenced) return false;
         var ready = s.Numbered ? _slotReady[Math.Min(s.Slot, _slotReady.Length - 1)] : _eventReady.GetValueOrDefault(s.Spell);
         if (ready > now || s.Group is { } g && _groupReady.GetValueOrDefault(g) > now) return false;
         var ap = Me.Template.AbilityPower;
@@ -326,6 +341,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             {
                 Me.NextCastCounter();
                 SetCooldown(s, spell, now);
+                MobCasts.Say(Me, s.SayText); // MOB_SPEAK, the talk of a fight's start
                 RunEvent(world, map, s.Events, "onCastSuccessful", null);
                 return false;
             }
@@ -344,6 +360,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             var turn = (spell.Target == "ground" || candidate != Me) && Vector2.DistanceSquared(aim, Me.Position) > 1e-4f;
             if (spell.CastingTime > 0 && Me.Motion.Moving) Me.Motion.Stop(turn ? MotionMaster.Facing(Me.Position, aim) : null);
             else if (turn && !Me.Motion.Moving) Me.Motion.Stop(MotionMaster.Facing(Me.Position, aim));
+            MobCasts.Say(Me, s.SayText);
             MobCasts.Start(world, map, cast);
             return true;
         }
@@ -352,7 +369,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
 
     /// <summary>
     /// The candidates of a Spell node (SPEC §4.2 step 2): self the mob; current the NewMob key 12 target; anythreat the valid threat
-    /// list; anyenemy the valid players within castrange; anyfriend the living mobs of its faction within castrange (itself too);
+    /// list; anyenemy the valid players within castrange; anyfriend the living mobs it is no enemy of (<see cref="MobCasts.Kin"/>) within castrange (itself too, but for a friendother spell);
     /// currentortopthreatorself; ordered by targetSelection (Closest, Furthest, Lowest/HighestHealth, Lowest/HighestEnergy; Random and
     /// the default, Q5: shuffled on the map's random when there is more than one).
     /// </summary>
@@ -369,7 +386,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             "current" => current is null ? [] : [current],
             "anythreat" => [.. threat],
             "anyenemy" => [.. map.Fighters.Where(p => MobCasts.Valid(p, map, now) && Vector2.Distance(here, p.PositionAt(DateTime.UtcNow)) <= reach)],
-            "anyfriend" => [.. map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && !m.Removed && string.Equals(m.Template.Faction, Me.Template.Faction, StringComparison.OrdinalIgnoreCase)
+            "anyfriend" => [.. map.Objects.Values.OfType<Mob>().Where(m => !m.Dead && !m.Removed && m.Attackable && MobCasts.Kin(m, Me) && (m != Me || spell.Target != "friendother")
                 && Vector2.Distance(here, m.Position) <= spell.CastRange + Me.Template.CollisionRadius + m.Template.CollisionRadius)],
             "currentortopthreatorself" => [(IUnit?)current ?? (IUnit?)threat.OrderByDescending(p => Me.Threat[p]).FirstOrDefault() ?? Me],
             "escapeposition" => _escape is null ? [] : [Me], // stageN spells2: the flight's dash, at the escape point (InRange)
@@ -451,7 +468,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
             if (s.GroundOffset != 0)
             {
                 var line = there - here;
-                var dir = line.LengthSquared() > 1e-6f ? Vector2.Normalize(line) : SpellMovement.Facing(Me.Direction);
+                var dir = line.LengthSquared() > 1e-6f ? Vector2.Normalize(line) : SpellMovement.Facing(_escape is null ? Me.Direction : _escapeFacing);
                 var a = s.GroundAngle * Math.PI / 180;
                 var turned = new Vector2((float)(dir.X * Math.Cos(a) + dir.Y * Math.Sin(a)), (float)(-dir.X * Math.Sin(a) + dir.Y * Math.Cos(a)));
                 point = (s.RelativeToCaster || candidate == Me ? here : there) + turned * (float)s.GroundOffset;
@@ -482,7 +499,7 @@ public class BehaviourAI : AggressiveAI, IMobCaster
         var now = world.GameNow;
         if (Cast is not null || _moving is not null || _moveReady.GetValueOrDefault(m) > now || m.Distance <= 0) return false;
         var speed = Me.Template.AttackMoveSpeed > 0 ? Me.Template.AttackMoveSpeed : Me.Template.MoveSpeed;
-        if (speed <= 0 || SpellEffects.Rooted(Me, now)) return false;
+        if (speed <= 0 || SpellEffects.Rooted(Me, now) || SpellEffects.Stunned(Me, now)) return false;
         Player? current = Me.Threat.Keys.FirstOrDefault(p => p.Id == Me.TargetId && MobCasts.Valid(p, map, now));
         List<IUnit> candidates = m.Target switch
         {
@@ -564,14 +581,37 @@ public class BehaviourAI : AggressiveAI, IMobCaster
     }
 
     /// <summary>
-    /// interruptcast (stageD effects batch 2): its cast under way, not finished yet, is cancelled (CastCancel {1 true}) unless its spell is
-    /// interruptiblebyspell="false" or a notinterruptible is on the mob (batch 3).
+    /// interruptcast, an interruptscasting hit, a stun (<paramref name="stunned"/>): its cast under way is cancelled (CastCancel {1 true}) and its slot waits for
+    /// recastdelayafterinterrupt (44 of the mobs' spells, mostly 2.5 s; else the whole recastdelay), its channel ends (ChannelingEnded {1 2}), and the
+    /// node's onCastInterrupted runs (mob-spell-check SPEC §2.5). Unless its spell is interruptiblebyspell="false" (751), castablewhenstunned in a stun, or
+    /// a notinterruptible is on the mob (batch 3).
     /// </summary>
-    public void Interrupt()
+    public void Interrupt(bool stunned = false)
     {
-        if (Cast is not { Finished: false } cast || !cast.Spell.InterruptibleBySpell || SpellEffects.NotInterruptible(Me, Me.World?.GameNow ?? 0)) return;
+        if (Cast is not { Over: false } cast || !cast.Spell.InterruptibleBySpell || (stunned && cast.Spell.CastableWhenStunned)
+            || SpellEffects.NotInterruptible(Me, Me.World?.GameNow ?? 0)) return;
+        Break(cast);
+    }
+
+    /// <summary>Its channel with damagecancelscasting (the heretic healer's, the totem's) ends with a hit it takes.</summary>
+    public void Struck()
+    {
+        if (Cast is { Over: false, Finished: true, Channel.Channel.DamageCancels: true } cast && !SpellEffects.NotInterruptible(Me, Me.World?.GameNow ?? 0)) Break(cast);
+    }
+
+    private void Break(MobCast cast)
+    {
+        var now = Me.World?.GameNow ?? 0;
+        var casting = !cast.Finished;
         MobCasts.Cancel(cast, interrupted: true);
         Cast = null;
+        if (casting && cast.Node is { } node) SetCooldown(node, cast.Spell, now, interrupted: true);
+        if (!casting)
+        {
+            _busyUntil = Math.Min(_busyUntil, now);
+            NextSwing = Math.Min(NextSwing, now);
+        }
+        if (cast.Node is { } own && Me.World is { } world && Me.Map is { } map) RunEvent(world, map, own.Events, "onCastInterrupted", null);
     }
 
     void IMobCaster.OnCastOver(MobCast cast)
@@ -579,9 +619,9 @@ public class BehaviourAI : AggressiveAI, IMobCaster
         if (Cast == cast) Cast = null;
     }
 
-    private void SetCooldown(AiSpell node, SpellTemplate spell, long end)
+    private void SetCooldown(AiSpell node, SpellTemplate spell, long end, bool interrupted = false)
     {
-        var ready = end + SpellCasts.Seconds(spell.RecastDelay);
+        var ready = end + SpellCasts.Seconds(interrupted && spell.RecastAfterInterrupt is { } after ? after : spell.RecastDelay);
         if (!node.Numbered) _eventReady[node.Spell] = Math.Max(_eventReady.GetValueOrDefault(node.Spell), ready);
         else
         {

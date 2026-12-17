@@ -1041,8 +1041,8 @@ public static partial class SpellCasts
         /// <summary>The units other than the caster that this hit acts on (Spells.OnAfterHit).</summary>
         public readonly HashSet<long> Hit = [];
 
-        /// <summary>The entries this hit listed but that are not in force yet, by spell (<see cref="ActiveSpell.Pending"/>).</summary>
-        public readonly Dictionary<short, List<(IUnit Unit, ActiveSpell Entry)>> Pending = [];
+        /// <summary>The entries this hit listed but that are not in force yet, by the application they came with (<see cref="ActiveSpell.Pending"/>).</summary>
+        public readonly Dictionary<(int Visit, short Spell), List<(IUnit Unit, ActiveSpell Entry)>> Pending = [];
 
         /// <summary>An area's hit: the spells that reach each unit, in pre-order (CastHits key 2).</summary>
         public readonly List<(IUnit Unit, SpellTemplate Spell)> Reached = [];
@@ -1151,7 +1151,7 @@ public static partial class SpellCasts
             }
             if (entry.Pending)
             {
-                if (!plan.Pending.TryGetValue(a.Spell.Id, out var list)) plan.Pending[a.Spell.Id] = list = [];
+                if (!plan.Pending.TryGetValue((a.Context.Visit, a.Spell.Id), out var list)) plan.Pending[(a.Context.Visit, a.Spell.Id)] = list = [];
                 list.Add((a.Unit, entry));
             }
             if (!changed.Contains(a.Unit)) changed.Add(a.Unit);
@@ -1190,7 +1190,7 @@ public static partial class SpellCasts
         if (ownMove) SpellEffects.Send(world, c.Caster);
         foreach (var (context, applied, unit) in plan.OnSpellHits)
             unit.SendAround(Combat.CastHit(unit.Id, context.Caster.Id, applied.Id, context.CounterOf(applied)));
-        foreach (var id in plan.Pending.Keys.ToList()) InForce(world, plan, id);
+        foreach (var key in plan.Pending.Keys.ToList()) InForce(world, plan, key);
         foreach (var u in shielded) SpellEffects.ShieldChanged(u, world.GameNow); // in force now: DamageShieldUpdate {1 left}
         foreach (var (context, late) in plan.Late.Values) Execute(context, late);
         return plan.Hit.Count;
@@ -1267,10 +1267,10 @@ public static partial class SpellCasts
         return shielded;
     }
 
-    /// <summary>The entries of spell <paramref name="id"/> this hit listed come in force: the stats are worked out again, a stun interrupts.</summary>
-    private static void InForce(World world, Plan plan, short id)
+    /// <summary>The entries this application of a spell listed come in force: the stats are worked out again, a stun interrupts.</summary>
+    private static void InForce(World world, Plan plan, (int Visit, short Spell) key)
     {
-        if (!plan.Pending.Remove(id, out var entries)) return;
+        if (!plan.Pending.Remove(key, out var entries)) return;
         foreach (var (unit, entry) in entries)
         {
             entry.Pending = false;
@@ -1547,7 +1547,7 @@ public static partial class SpellCasts
                     Events(Targeted(c, target), node, plan, lands ? Landed.Hit : Landed.Blocked);
                 }
         }
-        InForce(world, plan, spell.Id); // its effects have run: what it listed acts from now on
+        InForce(world, plan, (c.Visit, spell.Id)); // its effects have run: what it listed acts from now on
     }
 
     /// <summary>The context of a spell applied to <paramref name="target"/> (null = the caster).</summary>
@@ -1740,20 +1740,11 @@ public static partial class SpellCasts
         var plain = SpellTemplate.Bool(node, "ignorebonusdamagescaling"); // without the caster's bonuses (spell-check SPEC §2.21)
         double Relative(double scaled, float current, float max) => changeType switch
         {
-            "relativemax" => Capped(change * max),
-            "relativecurrent" => Capped(change * current),
-            "relativemissing" => Capped(change * Math.Max(0, max - current)),
+            "relativemax" => Capped(node, change * max, c.AbilityPower),
+            "relativecurrent" => Capped(node, change * current, c.AbilityPower),
+            "relativemissing" => Capped(node, change * Math.Max(0, max - current), c.AbilityPower),
             _ => raw ? change : scaled,
         };
-        // changevaluecap (PANTHER_CLAWS_MAX_DAMAGE: -0.4 of a mob's missing health, at most -150): grown with the ability power as a change is, times
-        // changevaluecapabilitypowerprogressionfactor, or plain with ignorechangevaluecapabilitypowerscaling (bl4.oe 0x1806DB200, bej.b 0x180623B00).
-        double Capped(double value)
-        {
-            if (SpellTemplate.Float(node, "changevaluecap") is var cap && cap == 0) return value;
-            var most = SpellTemplate.Bool(node, "ignorechangevaluecapabilitypowerscaling") ? Math.Abs(cap)
-                : Math.Abs(cap > 0 && !energy ? Combat.Heal(cap, c.AbilityPower) : Combat.SpellChange(cap, c.AbilityPower)) * SpellTemplate.Float(node, "changevaluecapabilitypowerprogressionfactor", 1);
-            return Math.Clamp(value, -most, most);
-        }
         if (change > 0)
         {
             // Heals and energy on the caster or a Friend (the node's class chose it); none on a mob (no player summons as friends yet, SPEC Q5).
@@ -1861,6 +1852,19 @@ public static partial class SpellCasts
         if (mobLate) mobModules.DamageLate(c.Caster, spell, mob, mobBefore, heal: false, energy: false, origin == HitOrigin.OverTime, inArea, type == EffectType.Magic);
         if (SpellTemplate.Bool(node, "interruptscasting") && mob.Attackable) InterruptMob(mob); // as interruptcast, after the hit
         return DamageLanded(c, spell, node, target, mobHealthBefore, mob.Health.At(c.Ticks), origin, openMob, mob.Dead);
+    }
+
+    /// <summary>
+    /// changevaluecap (PANTHER_CLAWS_MAX_DAMAGE: -0.4 of a mob's missing health, at most -150): grown with the ability power as a change is, times
+    /// changevaluecapabilitypowerprogressionfactor, or plain with ignorechangevaluecapabilitypowerscaling (bl4.oe 0x1806DB200, bej.b 0x180623B00).
+    /// </summary>
+    internal static double Capped(XElement node, double value, double ap)
+    {
+        if (SpellTemplate.Float(node, "changevaluecap") is var cap && cap == 0) return value;
+        var energy = (string?)node.Attribute("attribute") == "energy";
+        var most = SpellTemplate.Bool(node, "ignorechangevaluecapabilitypowerscaling") ? Math.Abs(cap)
+            : Math.Abs(cap > 0 && !energy ? Combat.Heal(cap, ap) : Combat.SpellChange(cap, ap)) * SpellTemplate.Float(node, "changevaluecapabilitypowerprogressionfactor", 1);
+        return Math.Clamp(value, -most, most);
     }
 
     /// <summary>
@@ -2235,15 +2239,6 @@ public static partial class SpellCasts
                 var type = (string?)e.Attribute("type");
                 return Who(c, e).Effects.On(c.Caster.World.GameNow).Any(x => x.Sub.CcType == type);
             }
-            case "IfClusterArcheType": // stageG: the worldsettings archetype of the caster's cluster type (the dungeon maps: GREEN, TUNNEL, …)
-            {
-                var type = c.Map.Template?.Info.Type;
-                string? archetype = null;
-                try { archetype = type is null ? null : c.Caster.World.Clusters?.Archetypes.Of(type).Archetype; }
-                catch (Exception x) when (x is InvalidDataException or IOException) { }
-                var equal = string.Equals(archetype, (string?)e.Attribute("value"), StringComparison.OrdinalIgnoreCase);
-                return ((string?)e.Attribute("op") ?? "equals") is "equals" or "equal" ? equal : !equal;
-            }
             case "IfOwnLoadPercent": // the carried load in % (weightbonus, maxload buffs)
             {
                 var load = (float)Passives.LoadPercent(c.Caster);
@@ -2253,10 +2248,6 @@ public static partial class SpellCasts
                     $"'{c.Caster.Character.Name}' {c.Root}: load {load:0.#} % of {Passives.MaxLoad(c.Caster):0.#} kg, its <{e.Parent?.Name.LocalName}> is skipped ({(string?)e.Attribute("op")} {(string?)e.Attribute("value")} % needed)"));
                 return false;
             }
-            case "IfOwnHealthPercentage": // the caster's health share (the capes' low-health triggers)
-                return Compare(e, c.Caster.Health.Max > 0 ? c.Caster.Health.At(c.Ticks) / c.Caster.Health.Max : 0);
-            case "IfOwnEnergyPercentage": // the caster's energy share (IMMORTAL_CONDITION: less 0.02 ends the toggle)
-                return Compare(e, c.Caster.Energy.Max > 0 ? c.Caster.Energy.At(c.Ticks) / c.Caster.Energy.Max : 0);
             case "IfNumberOfTargetsHit": // the units the condition's node reaches (ROOTFIELD's later ticks root only 3 or more)
                 return e.Parent is { } node && Compare(e, Targets(c, node).Count);
             default:

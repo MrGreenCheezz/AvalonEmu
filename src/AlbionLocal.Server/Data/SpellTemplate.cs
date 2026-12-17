@@ -188,6 +188,16 @@ public sealed class SpellTemplate
     /// <summary>interruptiblebyspell (default true): false = an interruptcast does not cancel its cast (UNDEAD_NECROMANCER_SUMMON_*).</summary>
     public bool InterruptibleBySpell { get; init; } = true;
 
+    /// <summary>keeponretreat: a mob keeps it through its reset and its walk home (94 of the mobs' spells: the hounds' auras, the traps' invincibility; false without one).</summary>
+    public bool KeepOnRetreat { get; init; }
+
+    /// <summary>removeoncasterdeath, removeoncasterreset, removewhencastergone: what it left on units ends with its caster's death, reset or leaving (false without one, bil.nv).</summary>
+    public bool EndsWithCasterDeath { get; init; }
+
+    public bool EndsWithCasterReset { get; init; }
+
+    public bool EndsWhenCasterGone { get; init; }
+
     /// <summary>storedtargettag of a target="storedtarget" spell (AFTER_IMAGE_RETURN IMAGE): the tag of the caster's stored target it is cast at; null = any.</summary>
     public string? StoredTargetTag { get; init; }
 
@@ -272,6 +282,8 @@ public sealed class SpellTemplate
             StartCharges = Math.Max(1, (int)Float(e, "startcharges", 1)),
             Category = (string?)e.Attribute("category") ?? "",
             InterruptibleBySpell = Bool(e, "interruptiblebyspell", true),
+            KeepOnRetreat = Bool(e, "keeponretreat"), EndsWithCasterDeath = Bool(e, "removeoncasterdeath"), EndsWithCasterReset = Bool(e, "removeoncasterreset"),
+            EndsWhenCasterGone = Bool(e, "removewhencastergone"),
             StoredTargetTag = (string?)e.Attribute("storedtargettag") is { Length: > 0 } stored ? stored : null,
             UsableInCombat = Bool(e, "usableincombat", true),
             UiType = (string?)e.Attribute("uitype") ?? "",

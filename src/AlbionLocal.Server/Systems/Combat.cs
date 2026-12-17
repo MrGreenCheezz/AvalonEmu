@@ -461,7 +461,12 @@ public static class Combat
                 }
             }
         }
-        if (!target.Dead) SpellEvents.Received(target, attacker, origin, reflectable: true, ticks);
+        if (!target.Dead)
+        {
+            SpellEvents.Received(target, attacker, origin, reflectable: true, ticks);
+            if (damage > 0 && target.AI is AI.BehaviourAI channelling) channelling.Struck(); // damagecancelscasting
+            if (origin != HitOrigin.Reflected) MobCasts.Reflect(target, attacker, raw, ticks);
+        }
         // The attacker's triggers (applyeffectoneventactive, stageD SPEC §3.5), after the hit, the killing one too.
         SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
         if (SpellEvents.Direct(origin)) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
@@ -526,7 +531,8 @@ public static class Combat
     {
         if (target.IsBot && !target.IsCompanion) return; // stage I: mobs never fight bots (they scan the humans and companions only; a guard)
         target.World.Modules.HitAvoided(attacker, target, amount, origin, spell, ticks); // Combat.OnHitAvoided
-        if (target.Map is not { } map || attacker.Map != map || target.Combat.Untouchable || SpellEffects.Invincible(target, ticks)
+        // A dead mob's lava and bleeding go on after its corpse is gone (mob-spell-check SPEC §2.4); its timers are the map's, so it is this one.
+        if (target.Map is not { } map || (attacker.Map != map && !(attacker is { Dead: true, Removed: true })) || target.Combat.Untouchable || SpellEffects.Invincible(target, ticks)
             || SpellEffects.NotHittable(target, ticks)) return;
         var before = target.Health.At(ticks);
         if (before <= 0) return;
@@ -544,7 +550,7 @@ public static class Combat
         {
             Mounts.Damage(target, attacker.Id, damage, type, origin, spell, ticks);
             SpellEvents.MountReceived(target, attacker, origin, ticks);
-            Dealt();
+            Dealt(damage);
             return;
         }
         var raw = damage;
@@ -571,18 +577,19 @@ public static class Combat
         {
             // The player's triggers (applyeffectoneventactive: ENRAGE, stageD SPEC §3.5), after the hit.
             SpellEvents.Received(target, attacker, origin, reflectable, ticks);
-            Dealt();
+            Dealt(raw);
             return;
         }
         var tag = attacker.Template.NameLocaTag ?? attacker.Template.Name;
         Knockdown.Start(target, attacker.Id, tag.StartsWith('@') ? tag : "@" + tag, ticks);
         KnockdownWear(target, ticks);
-        Dealt();
+        Dealt(raw);
 
-        // The mob's own triggers (MOB_ANNIVERSARY_BLOODLUST: DoDirectDamage), as a player's.
-        void Dealt()
+        // The mob's own triggers (MOB_ANNIVERSARY_BLOODLUST: DoDirectDamage), as a player's, and its healonhit.
+        void Dealt(double dealt)
         {
             if (attacker.Dead || attacker.Effects.Count == 0) return;
+            MobCasts.OnHit(attacker, dealt, origin, ticks);
             SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
             if (SpellEvents.Direct(origin)) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
         }
@@ -672,10 +679,10 @@ public static class Combat
     /// Nothing on a knocked-down player (it gets up by itself, SPEC §5e.2). An over-time tick is not rounded (stageD consumables
     /// SPEC §8.1, as the captured over-time energy 18.126; a heal potion's 0.013 × max), a direct heal is.
     /// </summary>
-    public static void HealPlayer(Player caster, Player target, double amount, HitOrigin origin, short spell, long ticks, bool linked = false)
+    public static void HealPlayer(IUnit caster, Player target, double amount, HitOrigin origin, short spell, long ticks, bool linked = false)
     {
         if (target.Map is null || target.Combat.Down is not null || SpellEffects.CannotBeHealed(target, ticks)) return;
-        if (target.World.Modules.BeforeHeal(caster, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
+        if (caster is Player hook && target.World.Modules.BeforeHeal(hook, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
         if (!linked) amount *= SoulLinks.KeptHealing(target.World, target, ticks);
         var before = target.Health.At(ticks);
         var after = Math.Min(target.Health.Max, before + Math.Max(0, origin == HitOrigin.OverTime ? (float)amount : Rounded(amount)));
@@ -686,7 +693,7 @@ public static class Combat
         target.World.Modules.HealthChanged(target, before, after, caster.Id, spell, origin); // Units.OnHealthChange
         DeathRecaps.Hit(target, caster, spell, origin, after - before, ticks); // stageP: heals in the death recap
         if (!linked && after > before) SoulLinks.HealReceived(target.World, target, after - before, ticks); // a share is never shared again
-        if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, ThreatOf(caster, after - before));
+        if (caster is Player healer && target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, healer, target, ThreatOf(healer, after - before));
     }
 
     // ---- death (SPEC §5c.1) ----
@@ -740,14 +747,7 @@ public static class Combat
         var map = mob.Map!;
         var bossLooters = world.Bosses.Looters(mob, killer); // stageH: a world boss's contributors, from its threat before the death clears it
         var mistsLooters = world.Mists.Looters(mob, killer); // stageL mists: a mist boss's reward chest takers, the same way
-        mob.Dead = true;
-        var threat = mob.Threat.Keys.ToList(); // stageN spells-bosses: its death spells and kill reward buffs, after the AI's death
-        mob.AI.OnDeath(); // 5d: no threat, its swings and return dropped, it stops where it is
-        mob.TargetId = 0;
-        mob.Health.RegenPerSecond = 0;
-        mob.Effects.Clear(); // its debuffs and the damage over time end (the death clear below tells the clients)
-        Shapes.Sync(world, mob);
-        Summons.SummonerGone(world, map, mob); // its adds go (ttlaftercasterdeath, stageD effects batch 3)
+        var threat = Fall(world, map, mob);
         var danger = DangerOf(world, map);
         // 1. The rewards of the killer (5c: the last hitter only); its party members near the mob share the fame (stageD party SPEC §5).
         var t = mob.Template;
@@ -789,9 +789,7 @@ public static class Combat
                 });
         }
         // 2. The combat end of the players whose last enemy it was: the killer's in this batch.
-        var ended = new List<Player>();
-        foreach (var p in map.Fighters)
-            if (p.Combat.Enemies.Remove(mob) && p.Combat.Enemies.Count == 0 && p.Combat.InCombat && !FightsPlayer(p)) ended.Add(p);
+        var ended = LastEnemy(map, mob);
         if (ended.Remove(killer)) EndCombat(killer);
         // 3. The loot bag, 4. the death clear and the killing hit.
         // StageH: a world boss's bag for each contributor (its own roll, Loot Personal) or one bag for all of them (Shared).
@@ -814,7 +812,6 @@ public static class Combat
         world.Corrupted.Killed(map, killer, mob); // stageL: a corrupted dungeon's points (451), the demon, its completion, the chest guards
         world.Hellgates.Killed(map, mob); // stageL: a hellgate's points (453), objective 2, the guardian, the minibosses' chest
         world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
-        world.Abyss.Killed(map, killer, mob); // stageR abyss: a floor's soul drop, a boss chest freed
         world.Mists.Killed(map, mob, mistsLooters); // stageL: a mist boss's death line and its reward chest; phase B: a wisp's portal, a shrine room
         world.Mists.Standing(map, group, gain); // stageL mists phase B: the Brecilien standing of a mists kill's fame
 
@@ -832,6 +829,90 @@ public static class Combat
             $"'{killer.Character.Name}' killed {mob}: fame {gain / 10000.0:0.####}{(group.Count > 1 ? $" each for {group.Count} party members" : "")} (total {killer.Character.Fame / 10000.0:0.####}), energy +{t.EnergyReward}"));
         // 5./6. A corpse until postDeathLifetime, then off the map; its spawn point respawns.
         map.Timers.At(world.Clock.Now + TimeSpan.FromSeconds(t.PostDeathLifetime), () => SpawnManager.Despawn(mob, world));
+    }
+
+    /// <summary>
+    /// <paramref name="mob"/> is dead from here on: its AI's death (no threat, its swings and return dropped, it stops where it is), its effects, its adds
+    /// (ttlaftercasterdeath, stageD effects batch 3) and what its spells with removeoncasterdeath left on others. Returns whom it fought, for its
+    /// death spells and kill reward buffs.
+    /// </summary>
+    private static List<Player> Fall(World world, Map map, Mob mob)
+    {
+        mob.Dead = true;
+        var threat = mob.Threat.Keys.ToList(); // stageN spells-bosses: before the AI's death
+        mob.AI.OnDeath();
+        mob.TargetId = 0;
+        mob.Health.RegenPerSecond = 0;
+        mob.Effects.Clear(); // its debuffs and the damage over time end (the death clear tells the clients)
+        Shapes.Sync(world, mob);
+        Summons.SummonerGone(world, map, mob);
+        SpellEffects.CasterGone(world, map, mob.Id, s => s.EndsWithCasterDeath);
+        return threat;
+    }
+
+    /// <summary>The players whose last enemy <paramref name="mob"/> was: their combat ends.</summary>
+    private static List<Player> LastEnemy(Map map, Mob mob)
+    {
+        var ended = new List<Player>();
+        foreach (var p in map.Fighters)
+            if (p.Combat.Enemies.Remove(mob) && p.Combat.Enemies.Count == 0 && p.Combat.InCombat && !FightsPlayer(p)) ended.Add(p);
+        return ended;
+    }
+
+    /// <summary>
+    /// <paramref name="amount"/> damage (already resisted) of mob <paramref name="attacker"/>'s spell on mob <paramref name="target"/> (mob-spell-check SPEC §2.2: the
+    /// necromancer's dying summons, the barrels, the hazards; itself: the suicides and the bosses' health resets), its damage factors, shields and
+    /// immunities as with a player's hit, none of them against its own spell. At 0 it dies: by <paramref name="credit"/>'s hand (the instigator), else that of
+    /// the player it is most angry with, who get the fame and the loot; by its own spell nobody's (<see cref="Perish"/>) [assume]. Returns whether it was open to it.
+    /// </summary>
+    public static bool DamageMob(Mob attacker, Mob target, double amount, EffectType type, HitOrigin origin, short spell, long ticks, Player? credit = null)
+    {
+        if (!target.Attackable || target.Map is not { } map || target.World is not { } world) return false;
+        var own = attacker == target;
+        if (!own && (target.Immune || SpellEffects.Invincible(target, ticks) || SpellEffects.NotHittable(target, ticks))) return false;
+        var damage = Math.Max(0, Rounded(amount * (own ? 1 : SpellEffects.TakenFactor(target, fromPlayer: false, ticks))));
+        var raw = damage;
+        if (!own) damage = Rounded(SpellEffects.Absorb(world, target, damage, ticks, attacker, origin, spell));
+        if (damage <= 0 && raw > 0) return true; // all on a damage shield: no HealthUpdate
+        var stamp = Math.Max(ticks, target.Health.Stamp);
+        var had = target.Health.At(ticks);
+        var left = had - damage;
+        var update = HealthUpdate(target.Id, ticks, -damage, Math.Max(0, left), type, origin, attacker.Id, spell);
+        target.Health.Set(Math.Max(0, left), stamp);
+        if (damage > 0 && !own) SpellEffects.Damaged(target, type, ticks);
+        world.Modules.HealthChanged(target, had, Math.Max(0, left), attacker.Id, spell, origin); // Units.OnHealthChange
+        if (left > 0)
+        {
+            map.SendToObservers(target, update);
+            if (damage > 0 && !own) SpellEffects.Break(world, target, "damage", ticks);
+            return true;
+        }
+        credit ??= own ? null : target.Threat.Where(t => t.Key.Map == map && !t.Key.IsBot).OrderByDescending(t => t.Value).Select(t => t.Key).FirstOrDefault();
+        if (credit is { } killer && killer.Map == map) Kill(world, killer, target, ticks, [update]);
+        else Perish(world, target, ticks, [update], byDamage: !own);
+        return true;
+    }
+
+    /// <summary>
+    /// <paramref name="mob"/> dies by its own spell, or by another mob's with nobody fighting it: the death batch of <see cref="Kill"/> without a killer, so without
+    /// fame, silver, loot or corpse. The expedition, the dungeon, the hellgate and the world bosses count it as dead, so that nothing waits for it.
+    /// </summary>
+    internal static void Perish(World world, Mob mob, long ticks, IReadOnlyList<AlbionEvent> killingHit, bool byDamage)
+    {
+        if (mob.Dead) return;
+        var map = mob.Map!;
+        var threat = Fall(world, map, mob);
+        var ended = LastEnemy(map, mob);
+        map.SendToObservers(mob, EffectsCleared(mob.Id));
+        foreach (var e in killingHit) map.SendToObservers(mob, e);
+        foreach (var p in ended) EndCombat(p);
+        MobEvents.Died(world, map, mob, null, threat, byDamage);
+        world.Bosses.Killed(mob);
+        world.Expeditions.Killed(map, mob);
+        world.Dungeons.Killed(map, mob);
+        world.Hellgates.Killed(map, mob);
+        Log.Debug("combat", $"{mob} died by {(byDamage ? "another mob's" : "its own")} spell");
+        map.Timers.At(world.Clock.Now + TimeSpan.FromSeconds(mob.Template.PostDeathLifetime), () => SpawnManager.Despawn(mob, world));
     }
 
     /// <summary>The gamedata ClusterDangerBonus of the map's cluster (SAFEAREA → safe); null without one (cities, no data).</summary>

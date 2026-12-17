@@ -137,6 +137,7 @@ tests.AddRange(PvpSpellTest.All);
 tests.AddRange(PvpDetailsTest.All);
 tests.AddRange(ClientGapsTest.All);
 tests.AddRange(SpellCheckTest.All);
+tests.AddRange(MobSpellCheckTest.All);
 tests.AddRange(ShrineTest.All);
 tests.AddRange(LoreTest.All);
 tests.AddRange(SmugglerTest.All);
@@ -167,7 +168,8 @@ Log.Level = options.Verbose ? LogLevel.Trace : LogLevel.Warn;
 AlbionLocal.Server.Protocol.AlbionSerializer.CompressedTimeBase = AlbionLocal.Server.Game.GameTime.StartTicks;
 // --bench=<bots>: the tick benchmark instead of the tests.
 if (options.BenchDb) return Bench.RunDb();
-// --sweep=<file>: every item spell cast on a test server, one JSON line each, instead of the tests.
+// --sweep=<file>: every item spell (--sweep-mobs: every spell of the mobs) cast on a test server, one JSON line each, instead of the tests.
+if (options is { Sweep: { } file, SweepMobs: true }) return MobSweep.Run(file, options.SweepOnly);
 if (options.Sweep is { } sweep) return SpellSweep.Run(sweep, options.SweepOnly);
 if (options.Bench is { } bench) return Bench.Run(bench, options.BenchHumans, options.BenchClusters, options.BenchFight);
 // --only=<text>: just the tests whose name contains it (a quick run while working on one system).

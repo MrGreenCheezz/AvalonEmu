@@ -497,6 +497,11 @@ passives and reactions (a stun received, a shield broken); area shapes that grow
 and cast speed as rates, off-hands included; shapeshifter forms with attributes, spells and cooldowns of their own; a changed maximum keeps the share of
 health; a soul link halves the hit instead of copying it.
 
+Mob spell check (analysis/work/mob-spell-check/SPEC.md): the same for the 1825 spells mobs cast in fights, at their spawn and death and as they flee; each is
+cast in a sweep of its own (`--sweep-mobs --sweep=<file>`). Mobs now heal, shield and hurt other mobs where the data says so; what they leave behind goes
+with them or stays by its own flags; a stun, silence or hit ends a mob's cast or channel; they blink, leap back, reflect and say their lines; a pulse that
+comes once and late is no longer lost; and a blow's own damage neither ends its stun nor meets the armour it takes.
+
 StageD mob spells (analysis/work/stageD/mobspells/SPEC.md): a fighting mob with an `<AI>` in mobs.xml casts its spells
 (`MobSpells` in content/combat.json, on; `.mob spells off` switches them off). About every 0.1 s
 (`MobAiThinkSeconds`) while it is free (not casting, standing after a cast, winding up a swing or locked out by a

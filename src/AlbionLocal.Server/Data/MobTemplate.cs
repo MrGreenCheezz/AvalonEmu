@@ -15,6 +15,52 @@ public enum NpcHostility
 }
 
 /// <summary>
+/// An &lt;escapespell&gt; of mobs.xml's EscapeSpellSequence: the spell, its target (self, escapeposition, currentortopthreatorself), the ground point of a ground
+/// spell (the tracked imp's throws of lava: 8 m ahead of it and at ±50°) and actiondelayaftercast (s) before the next one.
+/// </summary>
+public sealed record EscapeSpell(string Spell, string Target)
+{
+    public double GroundOffset { get; init; }
+
+    public double GroundAngle { get; init; }
+
+    public bool RelativeToCaster { get; init; }
+
+    public double Delay { get; init; }
+
+    public static EscapeSpell Parse(XElement e) => new((string?)e.Attribute("name") ?? "", ((string?)e.Attribute("target") ?? "self").ToLowerInvariant())
+    {
+        GroundOffset = SpellTemplate.Float(e, "groundtargetoffset"), GroundAngle = SpellTemplate.Float(e, "groundtargetangle"),
+        RelativeToCaster = (string?)e.Attribute("groundtargetrelativeto") == "caster", Delay = SpellTemplate.Float(e, "actiondelayaftercast"),
+    };
+}
+
+/// <summary>
+/// One &lt;deathspell&gt; of a mob (1461 in mobs.xml): the spell, at whom (self, killer, anythreat, anyenemy, anyfriend), and (mob-spell-check SPEC §2.3)
+/// the conditions its target has to meet (51: the summons of the necromancer hurt the one in its first phase), killerisinstigator (132: the killer's
+/// friends and enemies count, and it is credited), triggeronlyupondeathbydamage (3), groundtargetoffset (2; m short of the target) and what the mob says (4).
+/// </summary>
+public sealed record DeathSpell(string Spell, string Target)
+{
+    /// <summary>Its element, the conditions as its children.</summary>
+    public required XElement Node { get; init; }
+
+    public bool KillerIsInstigator { get; init; }
+
+    public bool OnlyByDamage { get; init; }
+
+    public float GroundOffset { get; init; }
+
+    public string? SayText { get; init; }
+
+    internal static DeathSpell From(XElement d) => new((string?)d.Attribute("name") ?? "", ((string?)d.Attribute("target") ?? "self").ToLowerInvariant())
+    {
+        Node = new XElement(d), KillerIsInstigator = SpellTemplate.Bool(d, "killerisinstigator"), OnlyByDamage = SpellTemplate.Bool(d, "triggeronlyupondeathbydamage"),
+        GroundOffset = SpellTemplate.Float(d, "groundtargetoffset"), SayText = (string?)d.Attribute("saytext"),
+    };
+}
+
+/// <summary>
 /// One &lt;Mob&gt; of mobs.xml (stage 5 SPEC §5a.1; analysis/work/stage5/SPEC.md), with the client's defaults where an
 /// attribute is missing (b3o.ms 0x1807efdf0, stage5/mobs/b3o_ms.clean.c). <see cref="Id"/> = the element's index + 16
 /// (NewMob key 1; ids 0-15 are the 2 characters and 14 transformations that share the b3h counter, stage 2 SPEC §4,
@@ -129,6 +175,9 @@ public sealed record MobTemplate
 
     public float HealingAggroFactor { get; init; } = 0.5f;
 
+    /// <summary>shieldaggrofactor: what a player's shield takes of a hit × this is threat for it, as its healing (mob-spell-check SPEC §2.7).</summary>
+    public float ShieldAggroFactor { get; init; } = 0.5f;
+
     public float MinThreatFactorInRange { get; init; } = 1.1f;
 
     public float MinThreatFactorOutOfRange { get; init; } = 1.3f;
@@ -198,7 +247,7 @@ public sealed record MobTemplate
     public XElement? AI { get; init; }
 
     /// <summary>&lt;DeathSpells&gt;&lt;deathspell name target&gt; (self, anyfriend, anythreat, anyenemy, killer): cast as it dies (stageN spells-bosses).</summary>
-    public IReadOnlyList<(string Spell, string Target)> DeathSpells { get; init; } = [];
+    public IReadOnlyList<DeathSpell> DeathSpells { get; init; } = [];
 
     /// <summary>&lt;SpawnSpells&gt;&lt;spawnspell name&gt;: cast on itself when it appears (MOB_IS_BOSS, the traps' invincibility, the hounds' auras).</summary>
     public IReadOnlyList<string> SpawnSpells { get; init; } = [];
@@ -210,7 +259,7 @@ public sealed record MobTemplate
     /// &lt;EscapeSpellSequence&gt;&lt;escapespell name target&gt; (self, escapeposition): what a tracking mob casts in order as it flees
     /// (stageN spells2, <see cref="AI.BehaviourAI.Escape"/>); empty without one. <see cref="EscapeReference"/>: the mob whose sequence it uses.
     /// </summary>
-    public IReadOnlyList<(string Spell, string Target)> EscapeSpells { get; init; } = [];
+    public IReadOnlyList<EscapeSpell> EscapeSpells { get; init; } = [];
 
     public string? EscapeReference { get; init; }
 
@@ -312,6 +361,7 @@ public sealed class MobStore
                 AlertsFactions = S("alertsfactions") ?? "all",
                 DamageAggroFactor = F("damageaggrofactor", 1),
                 HealingAggroFactor = F("healingaggrofactor", 0.5f),
+                ShieldAggroFactor = F("shieldaggrofactor", 0.5f),
                 MinThreatFactorInRange = F("minthreatfactorforchangetotargetinattackrange", 1.1f),
                 MinThreatFactorOutOfRange = F("minthreatfactorforchangetotargetoutsideattackrange", 1.3f),
                 RespawnSecondsMin = F("respawntimesecondsmin", 1),
@@ -338,13 +388,11 @@ public sealed class MobStore
                 AvatarRing = S("avatarring") ?? "",
                 Loot = e.Element("Loot") is { } loot ? new XElement(loot) : null,
                 AI = e.Element("AI") is { } ai ? new XElement(ai) : null,
-                DeathSpells = [.. (e.Element("DeathSpells")?.Elements("deathspell") ?? []).Select(d => ((string?)d.Attribute("name") ?? "", ((string?)d.Attribute("target") ?? "self").ToLowerInvariant()))
-                    .Where(d => d.Item1.Length > 0)],
+                DeathSpells = [.. (e.Element("DeathSpells")?.Elements("deathspell") ?? []).Select(DeathSpell.From).Where(d => d.Spell.Length > 0)],
                 SpawnSpells = [.. (e.Element("SpawnSpells")?.Elements("spawnspell") ?? []).Select(d => (string?)d.Attribute("name") ?? "").Where(n => n.Length > 0)],
                 KillRewardBuffs = [.. e.Elements("KillRewardBuff").Select(d => ((string?)d.Attribute("name") ?? "", ((string?)d.Attribute("target") ?? "threathistory").ToLowerInvariant()))
                     .Where(d => d.Item1.Length > 0)],
-                EscapeSpells = [.. (e.Element("EscapeSpellSequence")?.Elements("escapespell") ?? []).Select(d => ((string?)d.Attribute("name") ?? "", ((string?)d.Attribute("target") ?? "self").ToLowerInvariant()))
-                    .Where(d => d.Item1.Length > 0)],
+                EscapeSpells = [.. (e.Element("EscapeSpellSequence")?.Elements("escapespell") ?? []).Select(EscapeSpell.Parse).Where(d => d.Spell.Length > 0)],
                 EscapeReference = (string?)e.Element("EscapeSpellSequence")?.Attribute("reference"),
             });
         }

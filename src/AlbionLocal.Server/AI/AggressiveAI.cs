@@ -272,6 +272,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
             $"{Me} fights '{target.Character.Name}': first basic attack ready in {(_nextSwing - world.GameNow) / (double)TimeSpan.TicksPerSecond:0.###} s"));
         OnEnterCombat(world);
         world.Modules.MobAggro(Me, target); // the modules' Mobs.OnAggro
+        Summons.Shared(map, Me, target); // sharenewthreats
         if (!alert || Me.Template.AlertRadius <= 0) return;
         var here = Me.Position;
         foreach (var other in map.Objects.Values.OfType<Mob>())
@@ -321,7 +322,11 @@ public class AggressiveAI(Mob me) : MobAI(me)
             return;
         }
         var target = Target();
-        if (Paused(world)) return;
+        if (Paused(world))
+        {
+            if (SpellEffects.Stunned(Me, world.GameNow) && !SpellMovement.Moving(Me, world.GameNow)) Act(world, map, target); // castablewhenstunned spells
+            return;
+        }
         if (Act(world, map, target)) return;
         var here = Me.Position;
         var there = target.PositionAt(DateTime.UtcNow);
@@ -489,7 +494,9 @@ public class AggressiveAI(Mob me) : MobAI(me)
         var threat = damage * Me.Template.DamageAggroFactor;
         if (State == MobState.Combat)
         {
-            Me.Threat[attacker] = Me.Threat.GetValueOrDefault(attacker) + threat;
+            var known = Me.Threat.TryGetValue(attacker, out var had);
+            Me.Threat[attacker] = had + threat;
+            if (!known && Me.Map is { } there) Summons.Shared(there, Me, attacker);
             return;
         }
         if (Me.Map is { } map) EnterCombat(attacker.World, map, attacker, threat, alert: true); // a damaged mob always fights
@@ -499,11 +506,18 @@ public class AggressiveAI(Mob me) : MobAI(me)
     {
         if (State == MobState.Combat)
         {
-            Me.Threat[p] = Math.Max(0, Me.Threat.GetValueOrDefault(p) + threat);
+            var known = Me.Threat.TryGetValue(p, out var had);
+            Me.Threat[p] = Math.Max(0, had + threat);
+            if (!known && Me.Map is { } there) Summons.Shared(there, Me, p);
             return;
         }
         if (State == MobState.Returning || Me.Dead || Me.Map is not { } map || !Valid(p, map)) return;
         EnterCombat(p.World, map, p, Math.Max(0, threat), alert: false);
+    }
+
+    public override void OnShielded(Player by, Player target, double amount)
+    {
+        if (State == MobState.Combat) Me.Threat[by] = Me.Threat.GetValueOrDefault(by) + amount * Me.Template.ShieldAggroFactor;
     }
 
     public override void OnHealed(Player healer, Player target, double amount)
@@ -528,6 +542,9 @@ public class AggressiveAI(Mob me) : MobAI(me)
     }
 
     // ---- leash (SPEC §5d.3) ----
+
+    /// <summary>What a mob keeps through its reset and its walk home: the spells with keeponretreat (mob-spell-check SPEC §2.4); the level buff and the return buff have their own way.</summary>
+    private bool Stays(ActiveSpell s) => s.Spell.KeepOnRetreat && s.Spell != Me.LevelBuff && s.Caster != 0;
 
     /// <summary>
     /// The reset (all 8 captured ones): its swings stop, the threat and key 12 are cleared, the players it fought whose last
@@ -567,7 +584,8 @@ public class AggressiveAI(Mob me) : MobAI(me)
             return;
         }
         // The players' damage over time and debuffs end with the reset (the buff's list, then the arrival's clear, tell the clients).
-        Me.Effects.Clear();
+        Me.Effects.Clear(Stays);
+        SpellEffects.CasterGone(world, map, Me.Id, s => s.EndsWithCasterReset);
         Shapes.Sync(world, Me);
         if (Me.LevelBuff is not null) SpawnManager.LevelBuff(map, Me, world, fill: false); // stageG: keeponretreat, in the list the return buff sends
         Me.Motion.Rescale();
@@ -627,17 +645,17 @@ public class AggressiveAI(Mob me) : MobAI(me)
         Me.Health.Set(Me.Health.Max, now);
         Me.Energy.Set(Me.Energy.Max, now);
         map.SendToObservers(Me, RegenerationCombo(Me, now));
-        Me.Effects.Clear();
+        Me.Effects.Clear(Stays);
         Shapes.Sync(world, Me);
         Me.Health.Fill(SpellEffects.MobMaxHealth(Me, now), t.HitPointsRegeneration, now); // a world boss's HealthFactor stays (stageH)
         SpawnManager.LevelBuff(map, Me, world); // stageG: a dungeon level's buff stays (keeponretreat), the health full at its maximum
         Me.Energy.Fill(t.EnergyMax, t.EnergyRegeneration, now);
         map.SendToObservers(Me, RegenerationCombo(Me, now));
         Log.Debug("ai", $"{Me} is home");
-        // The clear: the empty list, or the list with the level buff alone on a dungeon floor.
+        // The clear: the empty list, or the list with what stays (the level buff on a dungeon floor, keeponretreat).
         void Clear()
         {
-            if (Me.LevelBuff is null) map.SendToObservers(Me, Combat.EffectsCleared(Me.Id));
+            if (Me.Effects.Count == 0) map.SendToObservers(Me, Combat.EffectsCleared(Me.Id));
             else SpellEffects.Send(world, Me);
         }
         if (clearNow)

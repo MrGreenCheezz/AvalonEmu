@@ -134,8 +134,10 @@ public static class SpellMovement
     /// <paramref name="source"/> (the area's centre, else the caster), the caster itself away from the point it aimed at
     /// <paramref name="point"/> (captured: MOUNTSPELL_HERETIC_MULE_JUMPSHOT 19 m straight back from the aim); a pull to
     /// <paramref name="toward"/> (<see cref="PullTo"/>; null = the caster) less enddistance; a fear away from the source (initialdirection
-    /// awayfromsource; random: any way) at movespeed, else the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the
-    /// listed time. <paramref name="fromArea"/>: no key 9. <paramref name="run"/> runs a spell on a unit at a point and time: the node's
+    /// awayfromsource, the caster's own flight from the point; random: any way) at movespeed, else the unit's attackmovespeed (movespeedpreset
+    /// run: the T4 soldier's 6.5), for the listed time, after mindirectionchangetime-maxdirectionchangetime (0.3-0.6 s without them, the
+    /// client's bkh; most have 9 s, no turn) another random way, after minwaittime-maxwaittime, until that time is over or the effect off it
+    /// [infer: a path per turn] (mob-spell-check SPEC §2.8). <paramref name="fromArea"/>: no key 9. <paramref name="run"/> runs a spell on a unit at a point and time: the node's
     /// collisioneffect when terrain stops the path, its endeffect (<see cref="EndEffectOf"/>) at the end; collisioneffecttarget and
     /// endeffecttarget moving (the default) or caster.
     /// </summary>
@@ -147,10 +149,18 @@ public static class SpellMovement
         var tag = sub.Tag;
         var here = PositionOf(unit, start);
         var seconds = sub.DurationMs / 1000.0;
+        double Between(string min, string max, double first, double second)
+        {
+            var (a, b) = (SpellTemplate.Float(node, min, (float)first), SpellTemplate.Float(node, max, (float)second));
+            return a + map.Random.NextDouble() * Math.Max(0, b - a);
+        }
+        var until = start + sub.DurationMs * TimeSpan.TicksPerMillisecond; // a fear's turns end with it
+        var turn = tag == "forcedmovement" ? Between("mindirectionchangetime", "maxdirectionchangetime", 0.3, 0.6) : 0;
+        var leg = turn > 0.05 && turn < seconds - 0.05 ? turn : seconds;
         var ahead = direction is { } d && d.LengthSquared() > 1e-6f ? Vector2.Normalize(d) : Facing(caster is Player cp ? cp.Facing : caster is Mob cm ? cm.Direction : 0);
         var from = tag != "knockback" ? "" : ((string?)node.Attribute("fromwhere"))?.ToLowerInvariant() ?? "fromcollisionpoint";
         if (from == "fromcaster") source = PositionOf(caster, start);
-        else if (from == "fromcollisionpoint" && unit == caster) source = point ?? here;
+        else if (from is "fromcollisionpoint" or "" && unit == caster) source = point ?? here;
         var away = here - source;
         // No line from the source: the way the caster faces; the caster itself goes back.
         var dir = from is "castdirection" or "parentcastdirection" && direction is not null ? ahead
@@ -177,7 +187,7 @@ public static class SpellMovement
                 }
                 speed = SpellTemplate.Float(node, "movespeed") is > 0 and var s ? s
                     : unit is Mob m ? m.Template.AttackMoveSpeed : ((Player)unit).WalkSpeed;
-                to = here + dir * (float)(speed * seconds);
+                to = here + dir * (float)(speed * leg);
                 break;
         }
         var intended = to;
@@ -185,16 +195,40 @@ public static class SpellMovement
         var collided = Vector2.DistanceSquared(to, intended) > 0.0001f;
         var durationMs = collided && speed > 0
             ? Math.Max(1, (long)Math.Round(Vector2.Distance(here, to) / speed * 1000))
-            : sub.DurationMs;
+            : leg < seconds ? (long)Math.Round(leg * 1000) : sub.DurationMs;
         var move = new ForcedMove(KindOf(tag), start, start + durationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index);
         var collision = collided && (string?)node.Attribute("collisioneffect") is { Length: > 0 } collisionName ? world.Spells?.Template(collisionName) : null;
         var end = EndEffectOf(world, spell, node);
         IUnit On(string attribute) => string.Equals((string?)node.Attribute(attribute), "caster", StringComparison.OrdinalIgnoreCase) ? caster : unit;
+        if (leg < seconds)
+        {
+            Start(world, unit, move, fromArea ? 0 : caster.Id, () => Turn(move.End));
+            return;
+        }
         Start(world, unit, move, fromArea ? 0 : caster.Id, run is null || (collision is null && end is null) ? null : () =>
         {
             if (collision is not null && unit.Map == map) run(collision, On("collisioneffecttarget"), to, move.End);
             if (end is not null && unit.Map == map) run(end, On("endeffecttarget"), to, move.End);
         });
+
+        void Turn(long at)
+        {
+            var from = at + SpellCasts.Seconds(Between("minwaittime", "maxwaittime", 0, 0));
+            if (from >= until - TimeSpan.TicksPerMillisecond * 50) return;
+            if (from > at) SpellCasts.At(world, map, from, Go);
+            else Go();
+            void Go()
+            {
+                if (unit.Map != map || unit is Mob { Dead: true } or Player { Combat.Down: not null } || Moving(unit, from)
+                    || !unit.Effects.Spells.Any(s => s.Subs.Any(q => q.Node == node && s.On(q, from)))) return;
+                var a = map.Random.NextDouble() * 2 * Math.PI;
+                var time = Math.Min(Between("mindirectionchangetime", "maxdirectionchangetime", 0.3, 0.6), (until - from) / (double)TimeSpan.TicksPerSecond);
+                var at = PositionOf(unit, from);
+                var stop = Stopped(world, map, at, at + new Vector2((float)Math.Sin(a), (float)Math.Cos(a)) * (float)(speed * time));
+                var next = new ForcedMove(move.Kind, from, from + SpellCasts.Seconds(Math.Max(0.05, time)), at, stop, speed, spell.Id, (byte)sub.Index);
+                Start(world, unit, next, fromArea ? 0 : caster.Id, () => Turn(next.End));
+            }
+        }
     }
 
     /// <summary>
@@ -263,7 +297,8 @@ public static class SpellMovement
     /// A mob's own dash (stageN spells-bosses, 5f.4: the charges and leaps of the bosses) by node <paramref name="node"/> (client index
     /// <paramref name="index"/>) of <paramref name="spell"/>: as a player's (<see cref="Dash"/>) from where it stands to <paramref name="aim"/>
     /// (+ endpositionoffset along the line with a target), the length clamped to [mindistance, maxdistance or castrange] and stopped by
-    /// the walls (<see cref="Stopped"/>); ForcedMovement kind 0 to its observers, its sample on the path; the endeffect at the end point.
+    /// the walls (<see cref="Stopped"/>); ForcedMovement kind 0 to its observers, its sample on the path; the endeffect at the end point. A
+    /// spell on itself (the panther clones' first leap) has no aim: the whole way ahead [infer].
     /// </summary>
     public static void MobDash(World world, Mob mob, SpellTemplate spell, XElement node, int index, Vector2 aim, bool hasTarget, long ticks, Action<Vector2, long>? endEffect)
     {
@@ -276,6 +311,7 @@ public static class SpellMovement
         var dir = length > 0.01f ? line / length : Facing(mob.Direction);
         if (hasTarget) length += SpellTemplate.Float(node, "endpositionoffset");
         var max = SpellTemplate.Float(node, "maxdistance") is > 0 and var m ? m : spell.CastRange;
+        if (length <= 0.01f && spell.Target == "self") length = max;
         length = Math.Max(SpellTemplate.Float(node, "mindistance"), length);
         if (max > 0) length = Math.Min(max, length);
         if (length <= 0.01f) return;
@@ -285,6 +321,19 @@ public static class SpellMovement
         var seconds = (string?)node.Attribute("ruleset") == "constanttime" && max > 0 ? max / speed : length / speed;
         var end = ticks + (long)Math.Round(seconds * 1000) * TimeSpan.TicksPerMillisecond;
         var move = new ForcedMove(0, ticks, end, here, to, speed, spell.Id, (byte)index);
+        Start(world, mob, move, mob.Id, endEffect is null ? null : () => endEffect(move.To, move.End));
+    }
+
+    /// <summary>
+    /// A mob's teleport node (the undead shades', the tracked imp's): at <paramref name="to"/> at once, short of a wall as a player's blink;
+    /// ForcedMovement kind 1 to its observers, whose client snaps it there (only a character's movement handler is known to take event 4).
+    /// </summary>
+    public static void MobTeleport(World world, Mob mob, SpellTemplate spell, int index, Vector2 to, long ticks, Action<Vector2, long>? endEffect)
+    {
+        if (mob.Map is not { } map) return;
+        var here = PositionOf(mob, ticks);
+        if (Landing(world, map, here, to) is not { } spot) return;
+        var move = new ForcedMove(TeleportKind, ticks, ticks, here, spot, 0, spell.Id, (byte)index);
         Start(world, mob, move, mob.Id, endEffect is null ? null : () => endEffect(move.To, move.End));
     }
 
