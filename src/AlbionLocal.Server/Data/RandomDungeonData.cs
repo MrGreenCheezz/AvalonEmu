@@ -39,7 +39,15 @@ public sealed class RandomDungeonData
     /// <summary>RandomDungeonNames Faction defaultname by faction name ("HERETIC" → "Hidden Mines"): a9p.w.</summary>
     public IReadOnlyDictionary<string, string> DisplayNames { get; private init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// The exits by name: every RandomExit, and the FixedExits no RandomExit shares its name with. 23 names (T4_HERETIC … T8_MORGANA,
+    /// T6-T8_AVALON_ELITE) are in both lists; the distribution, the dungeon maps and .rd mean the RandomExit (captured: T4_HERETIC on a
+    /// marker without key 5, with the prefab of its visualization), a fixed exit's tile the one of <see cref="FixedExits"/> (issue #76).
+    /// </summary>
     public IReadOnlyDictionary<string, RandomExitInfo> Exits { get; private init; } = new Dictionary<string, RandomExitInfo>();
+
+    /// <summary>Every FixedExit by name: what a randomdungeonfixedexit tile (<see cref="DungeonExitMarker.FixedExit"/>) stands for.</summary>
+    public IReadOnlyDictionary<string, RandomExitInfo> FixedExits { get; private init; } = new Dictionary<string, RandomExitInfo>();
 
     /// <summary>
     /// RandomExitDistribution by (continent name, subtype name, tier): the ClusterTier without playersarelethal, else the first of a split
@@ -113,14 +121,15 @@ public sealed class RandomDungeonData
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in r.Element("RandomDungeonNames")?.Elements("Faction") ?? []) names.TryAdd(S(f, "name"), S(f, "defaultname"));
 
-        var exits = new Dictionary<string, RandomExitInfo>(StringComparer.Ordinal);
+        var fixedExits = new Dictionary<string, RandomExitInfo>(StringComparer.Ordinal);
         foreach (var e in r.Element("FixedExits")?.Elements("FixedExit") ?? [])
-            exits.TryAdd(S(e, "name"), new RandomExitInfo
+            fixedExits.TryAdd(S(e, "name"), new RandomExitInfo
             {
                 Name = S(e, "name"), Fixed = true, ActivationSeconds = D(e, "activationtime"), CooldownSeconds = D(e, "cooldown"), MaxFillRatio = D(e, "maxfillratio", 1),
                 Reroll = (string?)e.Attribute("randomlevelrerollref"),
                 Dungeons = S(e, "generatorName") is { Length: > 0 } gen ? [(gen, I(e, "tier", 1), 1.0)] : [],
             });
+        var exits = new Dictionary<string, RandomExitInfo>(StringComparer.Ordinal);
         foreach (var e in r.Element("RandomExits")?.Elements("RandomExit") ?? [])
             exits.TryAdd(S(e, "name"), new RandomExitInfo
             {
@@ -130,6 +139,7 @@ public sealed class RandomDungeonData
                 Corrupted = e.Element("RandomDungeonGenerators")?.Element("CorruptedDungeonGenerator") is not null,
                 MistsMode = (string?)e.Element("RandomDungeonGenerators")?.Element("MistsGenerator")?.Attribute("mistsmode"),
             });
+        foreach (var (name, info) in fixedExits) exits.TryAdd(name, info);
 
         var distribution = new Dictionary<(string, string, int), ExitDistribution>();
         var lethal = new Dictionary<(string, string, int, bool), ExitDistribution>();
@@ -221,7 +231,7 @@ public sealed class RandomDungeonData
             EmptyLifetimeSeconds = life is null ? 300 : D(life, "lifetimeafteremptyseconds", 300),
             EmptyLifetimeBySubtype = bySubtype, Difficulties = difficulties, DifficultyGroups = groups, Rerolls = rerolls, TypeMappings = mappings,
             DefaultClusterType = map is null ? "DUNGEON_SAFEAREA" : S(map, "defaultClustertype") is { Length: > 0 } dt ? dt : "DUNGEON_SAFEAREA",
-            DisplayNames = names, Exits = exits, Distribution = distribution, Lethal = lethal, Visualizations = visualizations, Generators = generators, Templates = templates,
+            DisplayNames = names, Exits = exits, FixedExits = fixedExits, Distribution = distribution, Lethal = lethal, Visualizations = visualizations, Generators = generators, Templates = templates,
         };
     }
 }

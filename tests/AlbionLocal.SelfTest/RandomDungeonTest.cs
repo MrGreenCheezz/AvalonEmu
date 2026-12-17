@@ -128,6 +128,9 @@ public static class RandomDungeonTest
               && DungeonGenerator.UsageFits("LastAndOthers", 2, 3) && DungeonGenerator.UsageFits("Others", 2, 3) && !DungeonGenerator.UsageFits("Others", 3, 3)
               && DungeonGenerator.UsageFits("Last", 2, 2) && !DungeonGenerator.UsageFits("Last", 1, 2) && !DungeonGenerator.UsageFits("First", 2, 2) && DungeonGenerator.UsageFits(null, 2, 2),
               "door masks turn F → R → B → L; dungeonlevelusage per floor (all five values)");
+        Check(data.Exits["T4_HERETIC"] is { Fixed: false, Visualization: "HERETIC", LifetimeAfterLastUseSeconds: 90 } && data.FixedExits["T4_HERETIC"] is { Fixed: true, MaxFillRatio: 0.1 }
+              && data.Distribution.Values.Concat(data.Lethal.Values).SelectMany(d => d.Exits).All(c => data.Exits.GetValueOrDefault(c.Exit) is not { Fixed: true }),
+              "a name in both exit lists (T4_HERETIC): the distribution draws the RandomExit, never the FixedExit (issue #76)");
         var byName = data.Templates.SelectMany(i => i.Names.Select(n => (n.Name, Info: i))).GroupBy(x => x.Name).ToDictionary(g => g.Key, g => g.First().Info);
         var problems = new List<string>();
         var (made, branches, junctions, sizes) = (0, 0, 0, new List<int>());
@@ -253,6 +256,12 @@ public static class RandomDungeonTest
         Check(again is [{ } re] && Code(re) == (int)EventCodes.NewRandomDungeonExit && Convert.ToInt64(re.Parameters[0]) == exit.Id && re.Parameters[9] is byte l && l == level,
               "a reroll: event 324 again with the same key 0 and the new key 9, no Leave before it");
         Check(Near(exit.ArrivalOut("0204").Position, new Vector2(90, -260) + exit.SpawnPos) && exit.Rotation == 0, "the way out: the marker + R(0)·spawnpos");
+
+        // Issue #76: a group exit whose name is a FixedExit too went out with key 5 and the marker's own tile, which the client draws as a cyan square.
+        var group = world.Dungeons.SpawnOnMarker(map, t0204.DungeonMarkers.First(m => m.Type == "VETERAN"), "T4_HERETIC");
+        Check(group.BuildCreate(session.Player!).OfType<NewRandomDungeonExitEvent>().Single() is { c8s: false, c8x: false, c8t: { } tile, c8u: > 0, c85: 2 } && tile.EndsWith("_HER", StringComparison.Ordinal)
+              && group.Size == new Vector2(7, 7) && world.Dungeons.ExitsOf(map).All(e => !e.Info.Fixed && !e.Prefab.StartsWith("RandomExitPositionMarker", StringComparison.Ordinal)),
+              $"T4_HERETIC on a VETERAN marker: no key 5 or 10, 6/7 a HERETIC prefab with its index, 7 x 7 (got {group.Prefab}, {group.Visualization}, {group.Size})");
         session.OnDisconnected("test");
         world.Dispose();
         characters.Dispose();
