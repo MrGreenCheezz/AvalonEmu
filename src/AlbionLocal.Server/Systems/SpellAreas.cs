@@ -208,22 +208,27 @@ public static class SpellAreas
         if (area.End > area.Start) next = TimeSpan.FromTicks(Math.Min(next.Ticks, world.ClockAt(area.End).Ticks));
         map.Timers.At(next, () => Tick(world, area));
         // A list first: a kill drops loot onto the map (and an effect may make objects) while the effects run.
-        foreach (var unit in Candidates(area, map, now).ToList())
+        bool There(IUnit unit) => unit.Map == map && unit is not Mob { Attackable: false }
+            && Inside(area, SpellMovement.PositionOf(unit, now), HitRadius(area, unit, world), now);
+        bool Takes(IUnit unit) => area.Effect is not { } acts || (SpellTargets.Kind(acts, unit) && (unit == area.Owner || SpellCasts.Reaches(area.Owner, acts, unit, now)));
+        var candidates = Candidates(area, map, now).ToList();
+        TargetCount? reached = null; // those the area acts on now, counted at its first hit of the tick
+        foreach (var unit in candidates)
         {
-            if (unit.Map != map || unit is Mob { Attackable: false }) continue;
-            if (!Inside(area, SpellMovement.PositionOf(unit, now), HitRadius(area, unit, world), now)) continue;
+            if (!There(unit)) continue;
             inside.Add(unit.Id);
             if (area.InsideLast.Contains(unit.Id) || (once && area.Applied.Contains(unit.Id)) || (max > 0 && area.Hits >= max)) continue;
             // Nothing of the effect acts on this unit (its kind; for a unit but the owner, its nodes' classes, SpellCasts.Reaches): no hit, no
             // CastHits, not one of maxeffectareatargets. The owner keeps the reading of before (its radius nodes act around it).
-            if (area.Effect is { } acts && (!SpellTargets.Kind(acts, unit) || (unit != area.Owner && !SpellCasts.Reaches(area.Owner, acts, unit, now)))) continue;
+            if (!Takes(unit)) continue;
             area.Applied.Add(unit.Id);
             if (area.Effect is not { } effect) continue;
+            reached ??= AoeEscalation.OfArea(node, candidates.Count(u => There(u) && Takes(u)));
             if (!SpellEffects.Immune(unit, effect, now) && unit is not Mob { Immune: true }) area.Hits++;
             var target = unit == area.Owner ? null : unit;
             SpellCasts.Execute(new SpellCasts.SpellContext(area.Owner, map, area.Holder, 0, area.Ap, target, target is null ? area.Origin : SpellMovement.PositionOf(target, now), now)
             {
-                CcAbilityPower = area.CcAp, Source = area.Origin, FromArea = true, Depth = 1, Channel = area.Channel,
+                CcAbilityPower = area.CcAp, Source = area.Origin, FromArea = true, Depth = 1, Channel = area.Channel, Reached = reached.Value,
             }, effect);
             if (area.Gone) return;
         }

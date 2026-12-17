@@ -417,8 +417,9 @@ public sealed class Player(WorldSession session, World world, long id, Character
             ? calculator.Defense(Inventory.EquippedItems(), Progression?.Levels ?? NoLevels, World.Config.GearArmor, ItemPowerCap)
             : DefenseStats.None;
 
-    /// <summary>The item power cap the player's items are under now (an arena match's, Arena:ItemPowerCap); null = none.</summary>
-    public ItemPowerCap? ItemPowerCap => Map is not null ? World.Arenas.ItemPowerCapOf(this) : null;
+    /// <summary>The item power cap the player's items are under now: an arena match's (Arena:ItemPowerCap), else its zone's (<see cref="Data.ClusterPvp.ItemPowerCap"/>, Combat:ZoneItemPowerCap); null = none.</summary>
+    public ItemPowerCap? ItemPowerCap => Map is null ? null
+        : World.Arenas.ItemPowerCapOf(this) ?? (World.Config.ZoneItemPowerCap ? Systems.Pvp.RulesOf(World, Map).ItemPowerCap : null);
 
     private static readonly IReadOnlyDictionary<int, int> NoLevels = new Dictionary<int, int>();
 

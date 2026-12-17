@@ -361,20 +361,22 @@ public static class Pvp
         var world = p.World;
         var map = p.Map!;
         var weapon = Combat.WeaponOf(p);
-        var damageTime = (world.GameData?.AttackDamageTimes.GetValueOrDefault(weapon.Type) ?? 0.25) * weapon.DamageTimeFactor;
+        var damageTime = (world.GameData?.AttackDamageTimes.GetValueOrDefault(weapon.Type) ?? 0.25) * weapon.DamageTimeFactor * weapon.Step(combo).DamageTime;
         var damageAt = start + SpellCasts.Seconds(damageTime);
         var utc = DateTime.UtcNow;
-        var flight = weapon.Type == "melee" ? 0 : Vector2.Distance(p.PositionAt(utc), target.PositionAt(utc)) / world.Combat.AutoAttackProjectileSpeed;
+        var flight = weapon.Type == "melee" ? 0 : Vector2.Distance(p.PositionAt(utc), target.PositionAt(utc)) / (weapon.ProjectileSpeed ?? world.Combat.AutoAttackProjectileSpeed);
         var impact = damageAt + SpellCasts.Seconds(flight);
         p.Combat.LastSwing = start;
+        p.Combat.LastCombo = combo;
         p.SendToObservers(new AttackEvent
         {
             ddn = p.Id, bs0 = start, bs1 = target.Id, bs2 = weapon.AttackType, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = combo },
         });
+        FightWear.Attacked(p);
         Combat.EnterCombat(p, null);
         var raw = (weapon.Progression is { } prog ? Combat.AutoAttack(weapon.Damage, prog.AttackDamage, weapon.ItemPower) : weapon.Damage)
             * SpellEffects.DealtFactor(p, spell: false, weapon.Effect, vsPlayer: true, world.GameNow);
-        var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo);
+        var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo) ?? weapon.Step(combo).Damage;
         SpellCasts.At(world, map, impact, () =>
         {
             if (p.Map != map || p.Combat.Down is not null) return; // knocked down meanwhile: the swing is lost
@@ -465,11 +467,13 @@ public static class Pvp
             crime = Engage(attacker, target, ticks, origin); // judged before the hit (a knockdown, a flag change)
             if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower: Bots:Difficulty // stage I: Bots:Combat:DamageFactor, the bots' difficulty (stageL: an invader's own)
             amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection) under Pvp:Resilience
+            amount *= Disarray.Damage(attacker, target); // a bigger group's hits on a smaller one, under Pvp:Disarray
         }
         var damage = Math.Max(0, Combat.Rounded(linked ? amount : amount * DefenseFactor(target, ticks)));
         if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
             SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
         if (hit is not null) target.SendAround(hit); // a spell's CastHit before its HealthUpdate, as against mobs
+        if (!linked && damage > 0) FightWear.Struck(target, attacker.Inventory.Equipment[0]?.Template.Tier ?? 0, origin);
         if (target.IsMounted)
         {
             // The mount bar takes the hit, as from a mob; at 0 the hostile forced dismount (SPEC §3.3 [infer], see Mounts.Died).

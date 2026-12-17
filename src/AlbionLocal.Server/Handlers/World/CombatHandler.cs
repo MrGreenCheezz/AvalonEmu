@@ -80,7 +80,7 @@ public sealed partial class WorldSession
         }
         Knockdown.Acted(player, "attacks");
         Mounts.BeforeAction(player, "attacks"); // stageD mounts SPEC §4.3: the server dismounts first (the client does too, dyl.as5)
-        SpellCasts.Swing(player, mob, req.cp, start);
+        SpellCasts.Swing(player, mob, SpellCasts.ComboOf(player, req.cp, start), start);
         return null;
     }
 
@@ -106,7 +106,7 @@ public sealed partial class WorldSession
         if (last != 0 && start < last + SpellCasts.SwingInterval(player) - SpellCasts.Early.Ticks) return null; // too early: dropped
         Knockdown.Acted(player, "attacks");
         Mounts.BeforeAction(player, "attacks");
-        Pvp.Swing(player, victim, req.cp, start);
+        Pvp.Swing(player, victim, SpellCasts.ComboOf(player, req.cp, start), start);
         return null;
     }
 

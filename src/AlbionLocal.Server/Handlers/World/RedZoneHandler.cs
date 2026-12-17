@@ -15,10 +15,16 @@ public sealed partial class WorldSession
         new() { ble = world.RedZone.Standings() };
 
     /// <summary>
-    /// GetZergDebuffInfo (op 541, acy {0 long, 1 Guid group, 2 int}): agt {0 int debuff level, 1 Guid group id, 2 long mount disarray level},
-    /// which gx7 0x180da8b20 only prints as "Zerg Debuff Info" debug text. This server has no zerg debuff: level 0, the group echoed, 0 [assume].
+    /// GetZergDebuffInfo (op 541, acy {0 long, 1 Guid, 2 int level}), sent when the mouse is over a player's Disarray icon: agt {0 int level, 1 Guid
+    /// group id, 2 long the group's battle mounts' cost}, of which the tooltip shows the level, the cost and what is over the free 15
+    /// (SpellEffectDisplay.ShowTooltipForZergDebuffResponse 0x1814B77D0). Key 0 is taken for the object id of the player shown, key 1 for its
+    /// character id [infer]; the own player when neither is one here.
     /// </summary>
     [Handles(OperationCodes.GetZergDebuffInfo, Status = SessionStatus.InWorld)]
-    private GetZergDebuffInfoResponse GetZergDebuffInfo(GetZergDebuffInfoRequest req) =>
-        new() { a5a = 0, a5b = req.ajd, a5c = 0 };
+    private GetZergDebuffInfoResponse GetZergDebuffInfo(GetZergDebuffInfoRequest req)
+    {
+        var here = Player?.Map?.Players.Values;
+        var shown = (here?.FirstOrDefault(p => p.Id == req.ajc || p.Character.Id == req.ajd) ?? Player)?.PvpState.Disarray ?? default;
+        return new() { a5a = shown.Level, a5b = shown.Group, a5c = shown.MountCost };
+    }
 }

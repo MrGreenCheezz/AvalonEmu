@@ -48,7 +48,7 @@ public sealed partial class WorldSession
         var needs = new List<(ItemTemplate, int)>();
         foreach (var r in target.Upgrade!.Resources)
         {
-            var type = (r.Enchantment > 0 ? world.Items.Find($"{r.Name}@{r.Enchantment}") : null) ?? world.Items.Find(r.Name);
+            var type = world.Items.Find(r);
             if (type is null) return (null, $"unknown resource {r.Name}");
             var need = checked(r.Count * count);
             var have = CountOf(player.Inventory.Bag, type);

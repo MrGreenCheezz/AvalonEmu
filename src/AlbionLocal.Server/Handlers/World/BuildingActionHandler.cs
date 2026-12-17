@@ -404,7 +404,7 @@ public sealed partial class WorldSession
         var resources = new List<(ItemTemplate, int)>();
         foreach (var r in recipe?.Resources ?? [])
         {
-            var type = (r.Enchantment > 0 ? world.Items.Find($"{r.Name}@{r.Enchantment}") : null) ?? world.Items.Find(r.Name);
+            var type = world.Items.Find(r);
             if (type is not { CanCreate: true }) continue;
             var n = Pricing.SalvageResourceCount(r.Count, item.Count, factor, random);
             if (n > 0) resources.Add((type, n));
@@ -433,7 +433,8 @@ public sealed partial class WorldSession
     /// crafting station a batch uses <see cref="Pricing.CraftDuration"/>: silver and resources go at the start, each craft's
     /// output and returned resources arrive together when the batch timer ends, with one CraftItemFinished; a
     /// cancel gives back the silver and resources of the crafts not done. Equipment gets a rolled quality
-    /// (<see cref="RollQuality"/>). Fame is granted once for the completed output when the batch finishes or is cancelled;
+    /// (<see cref="RollQuality"/>); one made from a preservequality resource (a special cape from its base cape) that one's quality, each
+    /// craft's own when the base capes differ (client-gaps SPEC §2). Fame is granted once for the completed output when the batch finishes or is cancelled;
     /// shop purchases and dontgivefameoncraft items none. The nutrition fee is 0: ownerless stations send no fee data
     /// (SPEC §6c). A cancel gives back the focus of the crafts not done too [inference] (CraftingFocusUpdate +refund).
     /// </summary>
@@ -476,9 +477,12 @@ public sealed partial class WorldSession
         if (player.Character.Silver < req.r) return Refuse(CraftError.NotEnoughSilver, $"{player.Character.Silver / 10000} silver of {req.r / 10000}");
         var bag = player.Inventory.Bag;
         var needs = new List<(ItemTemplate Type, int Count)>();
+        var kept = new List<int>(); // the qualities of the preservequality resource taken, one per craft
+        ItemTemplate? keeps = null;
         foreach (var r in recipe.Resources)
         {
-            if (world.Items.Find(r.Name) is not { } type) return Refuse(CraftError.NotEnoughResources, $"unknown resource {r.Name}");
+            if (world.Items.Find(r) is not { } type) return Refuse(CraftError.NotEnoughResources, $"unknown resource {r.Name}");
+            if (r is { PreserveQuality: true, Count: 1 }) keeps = type;
             var need = checked(r.Count * crafts);
             if (CountOf(bag, type) < need) return Refuse(CraftError.NotEnoughResources, $"{CountOf(bag, type)} of {need} x {r.Name}");
             needs.Add((type, need));
@@ -509,7 +513,7 @@ public sealed partial class WorldSession
                 (focusUsed, focusShare) = Focus.Spend(player, Focus.Cost(recipe, crafts, Focus.Reduction(player, item, now), world.Economy.FocusCostConstant), now);
             Focus.Send(player, now, -focusUsed);                                               // 3. CraftingFocusUpdate
         }
-        foreach (var (type, need) in needs) TakeItems(player, type, need);                     // 4. the resources
+        foreach (var (type, need) in needs) TakeItems(player, type, need, type == keeps ? kept : null); // 4. the resources
         // The quality bonus (destiny board itemcraftquality + focus), fixed for the batch (enchanting SPEC §3).
         var qualityBonus = item.IsEquipment && !building.Template.IsShop ? Focus.QualityBonus(player, item, now, focusShare) : 0;
         if (!instant) StartedToObservers(player, action);
@@ -529,7 +533,7 @@ public sealed partial class WorldSession
             var made = new List<Item>();
             for (var n = 0; n < (item.IsEquipment ? done * recipe.AmountCrafted : 1); n++)
                 made.AddRange(GiveItem(player, item, item.IsEquipment ? 1 : done * recipe.AmountCrafted,
-                    item.IsEquipment ? RollQuality(world.CraftRandom, world.Economy.QualityWeights, qualityBonus) : 1));
+                    !item.IsEquipment ? 1 : kept.Count > 0 ? kept[n / recipe.AmountCrafted] : RollQuality(world.CraftRandom, world.Economy.QualityWeights, qualityBonus)));
             if (returns > 0) GiveReturns(player, recipe, done, returns);
             if (fames) AwardCraftFame(player, item, checked(done * recipe.AmountCrafted));
             world.Modules.ItemCrafted(player, item.Name, checked(done * recipe.AmountCrafted), building.Template.Name); // the modules' ItemCrafted
@@ -543,7 +547,11 @@ public sealed partial class WorldSession
             var left = crafts - done;
             if (left <= 0) return;
             foreach (var r in recipe.Resources)
-                if (world.Items.Find(r.Name) is { } type && Fits(player.Inventory.Bag, [(type, r.Count * left)])) GiveItem(player, type, r.Count * left);
+                if (world.Items.Find(r) is { } type && Fits(player.Inventory.Bag, [(type, r.Count * left)]))
+                {
+                    if (type == keeps) foreach (var quality in kept.Skip(done)) GiveItem(player, type, 1, quality);
+                    else GiveItem(player, type, r.Count * left);
+                }
             Wallet.Credit(player, req.r * left / crafts, $"{left} craft(s) of {item.Name} cancelled");
             world.OwnedBuildings.Used(building, -nutrition * left / crafts, -fee * left / crafts);
             Focus.Refund(player, focusUsed * left / crafts, world.GameNow);
@@ -581,7 +589,7 @@ public sealed partial class WorldSession
     {
         foreach (var r in recipe.Resources)
         {
-            if (world.Items.Find(r.Name) is not { } type) continue;
+            if (world.Items.Find(r) is not { } type) continue;
             var (n, carry) = Pricing.Returned(r, crafts, fraction, player.ReturnCarry.GetValueOrDefault(r.Name));
             player.ReturnCarry[r.Name] = carry;
             if (n > 0 && Fits(player.Inventory.Bag, [(type, n)])) GiveItem(player, type, n);

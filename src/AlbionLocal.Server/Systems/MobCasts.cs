@@ -335,6 +335,9 @@ public static partial class MobCasts
         /// <summary>Where a knockback pushes away from: an area's origin; null = the mob.</summary>
         public Vector2? Source { get; init; }
 
+        /// <summary>The units the effect reaches at once (<see cref="AoeEscalation"/>), as a player's.</summary>
+        public TargetCount Reached { get; init; }
+
         public byte CounterOf(SpellTemplate spell) => spell == Root ? Counter : (byte)0;
 
         public World World => Caster.World!;
@@ -422,7 +425,9 @@ public static partial class MobCasts
             var node = spell.Effects[i];
             var tag = node.Name.LocalName;
             if (tag is "spelleffectarea" or "nop" or "spawnmob" or "dash") continue;
-            foreach (var unit in Targets(c, node))
+            var targets = Targets(c, node);
+            var counted = Counted(c, node, targets.Count);
+            foreach (var unit in targets)
             {
                 if (!Holds(plan, c, node, unit)) continue;
                 if (unit is Player && SpellEffects.Immune(unit, spell, c.Ticks))
@@ -432,11 +437,11 @@ public static partial class MobCasts
                 }
                 if (tag == "applyspell")
                 {
-                    if (Sub(c, node) is { } applied && Collect(Child(c, unit), applied, plan).Contains(unit.Id)) reached.Add(unit.Id);
+                    if (Sub(c, node) is { } applied && Collect(Child(counted, unit), applied, plan).Contains(unit.Id)) reached.Add(unit.Id);
                     continue;
                 }
                 if (tag != "pulsingspell") reached.Add(unit.Id);
-                if (SpellEffects.Make(world, c.Caster, c.Ap, c.Ap, node, i, unit, c.Ticks) is not { } sub) continue;
+                if (SpellEffects.Make(world, c.Caster, c.Ap, c.Ap, node, i, unit, c.Ticks, counted.Reached) is not { } sub) continue;
                 if (!own.TryGetValue(unit.Id, out var subs))
                 {
                     own[unit.Id] = subs = new SubEffect?[spell.Effects.Count];
@@ -474,19 +479,21 @@ public static partial class MobCasts
                 continue;
             }
             if (RunOwnKind(c, plan, spell, node, tag)) continue; // stageR spell-effects: turn, teleporttohome, killmob, hideharvestable, destroybuilding
-            foreach (var unit in Targets(c, node))
+            var targets = Targets(c, node);
+            var counted = Counted(c, node, targets.Count);
+            foreach (var unit in targets)
             {
                 if (!Holds(plan, c, node, unit) || plan.Blocked.Contains((spell.Id, unit.Id))) continue;
                 switch (tag)
                 {
                     case "directattributechange":
-                        Change(c, spell, node, unit, SpellTemplate.Float(node, "effectarearadius") > 0 ? HitOrigin.Area : HitOrigin.Direct);
+                        Change(counted, spell, node, unit, SpellTemplate.Float(node, "effectarearadius") > 0 ? HitOrigin.Area : HitOrigin.Direct);
                         break;
                     case "attributechangeovertime":
-                        OverTime(c, spell, node, i, unit);
+                        OverTime(counted, spell, node, i, unit);
                         break;
                     case "applyspell":
-                        if (Sub(c, node) is { } applied) Run(Child(c, unit), applied, plan);
+                        if (Sub(c, node) is { } applied) Run(Child(counted, unit), applied, plan);
                         break;
                     case "pulsingspell":
                         if (Sub(c, node) is { } pulsed) Pulses(c, spell, node, pulsed, unit);
@@ -600,6 +607,9 @@ public static partial class MobCasts
             });
     }
 
+    private static MobHit Counted(MobHit c, XElement node, int units) =>
+        SpellTemplate.Float(node, "effectarearadius") > 0 ? c with { Reached = new TargetCount(units) } : c;
+
     private static MobHit Child(MobHit c, IUnit unit) => c with { Target = unit, Point = PositionOf(unit) ?? c.Point, Depth = c.Depth + 1 };
 
     /// <summary>
@@ -632,7 +642,7 @@ public static partial class MobCasts
     /// </summary>
     private static void Change(MobHit c, SpellTemplate spell, XElement node, IUnit unit, HitOrigin origin, int stacks = 1)
     {
-        var change = SpellConditions.Value(node, "change", Facts(c, unit)) * stacks;
+        var change = SpellConditions.Value(node, "change", Facts(c, unit)) * stacks * AoeEscalation.Factor(c.World, node, AoeEscalation.Value, c.Reached);
         if (change == 0) return;
         var attribute = (string?)node.Attribute("attribute") ?? "";
         var changeType = (string?)node.Attribute("changetype") ?? "";
@@ -927,15 +937,20 @@ public static partial class MobCasts
         var max = (int)SpellTemplate.Float(node, "maxeffectareatargets");
         var radius = world.CollisionRadius;
         var inside = new HashSet<long>();
-        foreach (var p in map.Fighters.ToList())
+        bool There(Player p) => Valid(p, map, at)
+            && SpellAreas.Inside(area.Shapes, area.Reach, area.Origin, area.Yaw, area.Start, p.PositionAt(DateTime.UtcNow), radius, at, zeroOff: true);
+        var fighters = map.Fighters.ToList();
+        TargetCount? reached = null; // those inside now, counted at its first hit of the check
+        foreach (var p in fighters)
         {
-            if (!Valid(p, map, at) || !SpellAreas.Inside(area.Shapes, area.Reach, area.Origin, area.Yaw, area.Start, p.PositionAt(DateTime.UtcNow), radius, at, zeroOff: true)) continue;
+            if (!There(p)) continue;
             inside.Add(p.Id);
             if (area.InsideLast.Contains(p.Id) || (once && area.Applied.Contains(p.Id)) || (max > 0 && area.Hits >= max)) continue;
             area.Applied.Add(p.Id);
             if (area.Effect is not { } effect) continue;
             area.Hits++;
-            Execute(new MobHit(mob, map, area.Holder, 0, area.Ap, p, p.PositionAt(DateTime.UtcNow), at) { ListHits = true, Depth = 1, Source = area.Origin }, effect);
+            reached ??= AoeEscalation.OfArea(node, fighters.Count(There));
+            Execute(new MobHit(mob, map, area.Holder, 0, area.Ap, p, p.PositionAt(DateTime.UtcNow), at) { ListHits = true, Depth = 1, Source = area.Origin, Reached = reached.Value }, effect);
             if (area.Gone) return;
         }
         if (SpellTemplate.Bool(node, "removeonleave") && area.Effect is { } left)

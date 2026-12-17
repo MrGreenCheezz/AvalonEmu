@@ -37,6 +37,10 @@ public sealed class ItemStore
     /// <summary>By uniquename (with @N for enchantments), ignoring case; null = unknown.</summary>
     public ItemTemplate? Find(string name) => _byName.GetValueOrDefault(name);
 
+    /// <summary>The item a recipe's <paramref name="resource"/> names: uniquename@enchantmentlevel where there is such an item (T4_CAPE@1), else the uniquename.</summary>
+    public ItemTemplate? Find(CraftResource resource) =>
+        (resource.Enchantment > 0 ? Find($"{resource.Name}@{resource.Enchantment}") : null) ?? Find(resource.Name);
+
     /// <summary>The known name with the fewest edits from <paramref name="name"/> (ignoring case), for "unknown item" warnings; null for an empty store.</summary>
     public string? Closest(string name)
     {
@@ -85,6 +89,7 @@ public sealed class ItemStore
         var numbers = new NumberReader(file.Name);
         double Num(Dictionary<string, string> a, string key, string item) => numbers.Num(a.GetValueOrDefault(key), key, item);
         int Int(Dictionary<string, string> a, string key, string item) => numbers.Int(a.GetValueOrDefault(key), key, item);
+        var attacks = new Dictionary<string, (AttackSeries? Series, float? Projectile)>(StringComparer.Ordinal); // the weapons, by base name
         Dictionary<string, string>? baseAttrs = null;
         string?[] baseMountSpells = [];
         foreach (var (index, item, enchantment) in ClientNumbering.Items(file.Elements()))
@@ -96,6 +101,8 @@ public sealed class ItemStore
             {
                 baseAttrs = Attributes(item, null);
                 baseMountSpells = MountSpells(item, baseName);
+                if (baseAttrs.ContainsKey("attacktype"))
+                    attacks[baseName] = (AttackSeries.Read(item, numbers, baseName), AttackSeries.ProjectileSpeed(item, numbers, baseName));
                 rows.Add((index, baseAttrs, baseName, baseName, item.Name.LocalName, baseAttrs.GetValueOrDefault("consumespell"), harvests, item, baseMountSpells));
                 if (baseName.Length > 0)
                     lists[baseName] = SpellListSource.Of(item, Math.Max(Int(baseAttrs, "activespellslots", baseName), Int(baseAttrs, "passivespellslots", baseName)));
@@ -217,6 +224,8 @@ public sealed class ItemStore
                 Recipes = [.. r.Own.Elements("craftingrequirements").Select(CraftRecipe.From)],
                 Upgrade = r.Name != r.Base && r.Own.Element("upgraderequirements") is { } up ? UpgradeCost.From(up) : null,
                 Attrs = a,
+                Attacks = attacks.GetValueOrDefault(r.Base).Series,
+                ProjectileSpeed = attacks.GetValueOrDefault(r.Base).Projectile,
                 Journal = r.Kind == "journalitem" ? journals.GetValueOrDefault(r.Base) : null,
                 Farm = r.Name == r.Base ? Farm(r) : null,
                 Animal = r.Name == r.Base ? Animal(r) : null,

@@ -126,9 +126,9 @@ public sealed partial class WorldSession
     /// <summary>
     /// Takes <paramref name="count"/> × <paramref name="type"/> from the inventory, from the last stacks first: a stack that
     /// keeps some gets NewSimpleItem with its new count, an emptied one InventoryDeleteItem {0 id}. The caller checked
-    /// <see cref="CountOf"/>. Returns the slots emptied.
+    /// <see cref="CountOf"/>. Returns the slots emptied; <paramref name="qualities"/> gets the quality of every item taken, in order.
     /// </summary>
-    internal int TakeItems(Player player, ItemTemplate type, int count)
+    internal int TakeItems(Player player, ItemTemplate type, int count, List<int>? qualities = null)
     {
         var bag = player.Inventory.Bag;
         var emptied = 0;
@@ -138,6 +138,7 @@ public sealed partial class WorldSession
             var n = Math.Min(count, stack.Count);
             count -= n;
             stack.Count -= n;
+            qualities?.AddRange(Enumerable.Repeat((int)stack.Quality, n));
             if (stack.Count > 0) SendEvent(CountEvent(stack));
             else
             {

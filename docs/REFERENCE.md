@@ -395,8 +395,11 @@ seconds; see Rates).
 
 Stages 5b and 5c (SPEC §5b, §5c): mobs take damage and die. Auto-attack (AttackStart) swings every 1 / attackspeed and
 hits after characters.xml's attack damage time (melee 0.25 s, ranged 0.32 s, magic 0.36 s, × the weapon's
-attackdamagetimefactor; ranged and magic add the projectile's flight at `AutoAttackProjectileSpeed` of
-`content/combat.json`, 20 m/s); the spells chosen in the item slots are cast with their cast time, charged energy at the
+attackdamagetimefactor; ranged and magic add the projectile's flight at its own flyspeed, 30 m/s for staffs and bows, else
+`AutoAttackProjectileSpeed` of `content/combat.json`, 20 m/s). A weapon or mob with an attack series (items.xml `attackvariations`,
+mobs.xml `AttackVariations`) has its own damage, speed and hit time per swing: a fire staff hits for 80 %, 80 % and 180 %, the third
+swing taking twice as long; the series starts anew after `attackchaintime` without a swing (`ComboDamage` of `content/combat.json`
+overrides the shares of a weapon). The spells chosen in the item slots are cast with their cast time, charged energy at the
 end (round(energyusage × 1.0918^(IP/100)) of the granting item), and hit after hitdelay and the projectile's flight.
 Damage is attackdamage × attackdamageprogression^(IP/100) for autos and change × abilitypower ×
 abilitypowerprogression^(IP/100) / 100 for spells, times 100 / (100 + armor or magic resistance) of the mob; a T4 axe
@@ -467,11 +470,23 @@ lowers them too, as its buffs and passives already did (open: no mounted capture
 Worn damage bonus (analysis/work/stageM/pvp-damage/NOTES.md): a player's spells add the worn items' physical or magic spell
 damage bonus to their damage, as the official server does: the chest's items.xml value as it stands (plate 0-0.1, leather
 0.2-0.3, cloth 0.4-0.5) and an off hand's × 1.16^(IP/100) (a T4 demon skull at IP 750: 0.049). A T4 cleric robe (0.45) with
-two damage passives makes a fire bolt 109 instead of 77 on a T4 mob, the captured number. Auto-attacks keep only buffs and
-passives (the captured autos take about a third of the robe's attack bonus; open). The heal bonus and crowd control duration
+two damage passives makes a fire bolt 109 instead of 77 on a T4 mob, the captured number. Auto-attacks add the worn attack damage
+bonus the same way (the captured 26, 26 and 58 of a fire staff's series, to the integer). The heal bonus and crowd control duration
 bonus of off hands now scale the same way. `Combat:GearDamageBonus` (true) false goes back to buffs and passives only. A bot's
 spells take the bonus only with `Bots:Gear:DamageBonus` (below). Open: a player's shields (ENERGY_BARRIER and the like) still
 absorb without it, although the same capture shows them with the same factor (804 against the server's 520 for the robe wearer).
+
+Zone item power caps (analysis/work/client-gaps/SPEC.md §5; `Combat:ZoneItemPowerCap`, pve false): each worn item's power above the
+zone's cap counts only in part, for the bars, armour, damage and spells, against mobs too: 1200 and a fifth of the rest in the blue and
+yellow zones, their Mists and the Abyssal Depths, 900 to 1300 in the corrupted dungeons and hellgates, 600 to 1000 and half of the rest
+in the expeditions; none in the red and black zones. The inspect window keeps showing the full item power.
+
+Area spells (§3; `AoeEscalation` of `content/combat.json`): the spells whose data has a factor for it hit harder, or last longer, the more
+units one use hits, from the third on up to the eighth (8 % each for most damage, so up to +48 %) [infer: where it starts].
+
+Fight wear (§7; `Combat:FightWear`, pve 0): about every tenth auto-attack takes 1 point of durability off the weapon, every tenth spell 10
+off the item it belongs to, and every tenth hit received 10 off everything else worn and the ridden mount, as in the recordings. Worn-out
+items lose item power as before; the repair station mends them.
 
 StageD mob spells (analysis/work/stageD/mobspells/SPEC.md): a fighting mob with an `<AI>` in mobs.xml casts its spells
 (`MobSpells` in content/combat.json, on; `.mob spells off` switches them off). About every 0.1 s
@@ -1255,6 +1270,8 @@ these values. Any key written in the file or on the command line wins over its p
 | `Hellgates:CheckItemPower`, `BossMapFactor`, `GroupScaling`, `KnockdownSeconds`, `LeaveCommand`, `FinishedLingerSeconds` | `false`, `3`, `true`, `30`, `true`, `300`: no server item power gate, boss maps 3 x as likely, demons scaled for a small party, 30 s knockdowns, `.hg leave` | `true`, `1`, `false`, the zone's (600), `false`, `120` |
 | `Hellgates:Matchmaking`, `RestrictedArea`, `SpawnBuffs` | `Bots`, `false`, `false`: the enemy team is always bots, no ring of fire, no hellgate spawn debuffs | `Players`, `true`, `true`: a second party of the mode may join within 60 s, the ring of fire, the spawn buffs |
 | `Roads:Command` | `All`: every player may use `.roads` and `.roads route` (see Roads of Avalon) | `Gm` |
+| `World:LogoutSeconds` | `10` seconds in every zone | `"zone"`: the zone's own, as the client counts it: 10 in cities and blue zones (30 with a faction flag), 60 in red and black zones, 300 in their dungeons |
+| `Combat:ZoneItemPowerCap`, `Combat:FightWear` | `false`, `0`: the full item power everywhere, fights wear nothing | `true`, `1` |
 | `Roads:LogoutSeconds` | `"world"`: the logout in a road takes `World:LogoutSeconds` | `900` |
 | `Roads:ThrowOutAfterMinutes` | `0`: never thrown out of a road for being away | `60` |
 | `Mists:Matchmaking`, `LifetimeFactor`, `BlockFactor` | `Private`, `2`, `0.5`: a mists zone of your own (your party in a duo mode) that lasts 40 min, its treasures twice as soon (see The Mists) | `Shared`, `1`, `1`: zones shared up to the map's player limit, 20 min |
@@ -1554,6 +1571,12 @@ target's resilience is raised to that count for 5 s, renewed by each such hit. W
 `focusfireprotectionpenetration` (the Resilience Penetration trait, its items) [infer: how penetration combines]. Mob hits neither
 count nor are reduced. The client has no spell for it and no reference to its status text was found, so it shows no icon here
 [infer; capture R1 will show how the official server displays it].
+
+**Disarray** (`Pvp:Disarray`, analysis/work/client-gaps/SPEC.md §6). In the black zones, their dungeons and the Avalonian roads the members
+of one alliance (or of one guild without one) are counted every 20 s (gamedata `<ZergDebuff>`). From 21 on each has `ZERGDEBUFF_LVLn`, n =
+the members over 20; battle mounts being ridden add their cost (2-5 each) where the group's sum is over 15. Their damage and crowd control
+times on players of a lower level shrink by 1 % per level of difference [infer: the difference], by 21 % and more while homesick. The icon's
+tooltip asks for the level and the mounts' cost and gets them. No Journey Back in Disarray. Bots are in no guild and never count.
 
 **Zone-entry protection** (`Pvp:SpawnBuffs`, `Pvp:EnterSpellCooldowns`, §2.4). On the Join that ends a cluster change (and a
 respawn's arrival) the cluster type's worldsettings `<spawnbuff>` list is applied as officially: its `SPAWN_*` buffs in document

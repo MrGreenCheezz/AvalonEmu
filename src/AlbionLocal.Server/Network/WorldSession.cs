@@ -30,7 +30,7 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
     /// <summary>The account whose character this connection joined with (<see cref="AccountStates"/>); null before Join.</summary>
     private Guid? _account;
 
-    /// <summary>Pending logout countdown (<see cref="World.LogoutTime"/>); null when none runs.</summary>
+    /// <summary>Pending logout countdown (<see cref="World.LogoutTimeIn"/>); null when none runs.</summary>
     private Timer? _logout;
 
     /// <summary>An event to this connection's client (the world objects of <see cref="VisibilityTracker"/>).</summary>

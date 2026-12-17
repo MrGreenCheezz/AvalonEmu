@@ -418,7 +418,7 @@ public static class SpellEffects
     /// and pull the time of their path (<see cref="SpellMovement.Seconds"/>), crowd control <see cref="CcDuration"/> (its
     /// diminishing return raised), every other time × 1000 (0 = until removed). damageshield: its <see cref="SubEffect.Shield"/>.
     /// </summary>
-    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now)
+    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now, TargetCount reached = default)
     {
         var tag = node.Name.LocalName;
         if (!Listed.Contains(tag)) return null;
@@ -432,6 +432,7 @@ public static class SpellEffects
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
         var moved = tag is "knockback" or "pull";
         if (moved) seconds = SpellMovement.Seconds(node, caster, target, now); // the path's time, not scaled
+        else seconds *= AoeEscalation.Factor(world, node, AoeEscalation.Duration, reached);
         var sub = new SubEffect(node, index) { Active = true };
         if (tag == "damageshield")
         {
@@ -441,7 +442,7 @@ public static class SpellEffects
         if (tag == "buffovertime")
         {
             sub.Attribute = (string?)node.Attribute("type") ?? "";
-            var value = SpellTemplate.Float(node, "value");
+            var value = SpellTemplate.Float(node, "value") * AoeEscalation.Factor(world, node, AoeEscalation.Value, reached);
             sub.Value = SpellTemplate.Bool(node, "ignoreabilitypowerscaling") ? value : Scale(sub.Attribute, value, ap, Settings(world));
         }
         if (CcTypeOf(node) is { } cc)
@@ -633,10 +634,10 @@ public static class SpellEffects
 
     /// <summary>
     /// The damage <paramref name="attacker"/> deals × (1 + Σ physical|magic attack|spell damagebonus) × (1 + bonusdamagevsmobs
-    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json). A player's spells add its worn items'
-    /// physical|magic spelldamagebonus to the sum (<see cref="Combat.Worn"/>, Combat:GearDamageBonus; stageM pvp-damage NOTES §3: T4 cloth
-    /// set 2's 0.45 with two passives' 0.095 gives the captured FIRESTAFFBOLT2 109, not 77). Its auto-attacks do not (the captured
-    /// fire-staff autos need about a third of the robe's attackdamagebonus; that share is open, NOTES §6 Q2). A bot's spells add it only
+    /// or vsplayers) (SPEC §3.1); × a world boss's DamageFactor (stageH, content/bosses.json). A player adds its worn items'
+    /// physical|magic attack|spell damagebonus to the sum (<see cref="Combat.Worn"/>, Combat:GearDamageBonus; stageM pvp-damage NOTES §3: T4
+    /// cloth set 2's 0.45 with two passives' 0.095 gives the captured FIRESTAFFBOLT2 109, not 77; client-gaps SPEC §4: with the fire staff's
+    /// series 0.8 / 0.8 / 1.8 the same 1.545 gives the captured autos 26, 26, 58, and 27 on MR 109). A bot adds it only
     /// with Bots:Gear:DamageBonus (true; the pve preset false, so cloth and leather bots do not hit harder than before).
     /// </summary>
     public static double DealtFactor(IUnit attacker, bool spell, EffectType type, bool vsPlayer, long now)
@@ -644,7 +645,7 @@ public static class SpellEffects
         var e = attacker.Effects;
         var boss = attacker is Mob { DamageFactor: var f } ? f : 1;
         var name = $"{(type == EffectType.Magic ? "magic" : "physical")}{(spell ? "spell" : "attack")}damagebonus";
-        var worn = spell && attacker is Player { World.Config.GearDamageBonus: true } p && (p.Bot is null || (p.IsCompanion ? p.World.Config.Companions.GearDamageBonus : p.World.Config.Bots.GearDamageBonus))
+        var worn = attacker is Player { World.Config.GearDamageBonus: true } p && (p.Bot is null || (p.IsCompanion ? p.World.Config.Companions.GearDamageBonus : p.World.Config.Bots.GearDamageBonus))
             ? Combat.Worn(p, name) : 0;
         if (e.Idle) return Math.Max(0, 1 + worn) * boss;
         var bonus = worn + e.Sum(name, now);
@@ -738,6 +739,7 @@ public static class SpellEffects
         var diminishing = SpellTemplate.Bool(node, "ignorediminishingreturns") ? 0 : Diminishing(world, target, cc, now);
         if (!SpellTemplate.Bool(node, "donttriggerdiminishingreturns") && s.Diminishing.TryGetValue(cc, out var type))
             target.Effects.Diminishing[cc] = (Math.Min(s.DiminishingMax, Diminishing(world, target, cc, now) + type.Factor), now);
+        if (caster is Player by && target is Player on) seconds *= Disarray.CrowdControl(by, on);
         return CcDuration(seconds, power ? ccAp : 100, factor, bonus, resistance, diminishing);
     }
 

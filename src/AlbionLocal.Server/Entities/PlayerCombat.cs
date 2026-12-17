@@ -35,6 +35,9 @@ public sealed class PlayerCombat
     /// <summary>GameTimeStamp of the last accepted AttackStart (the swing's start); 0 = none yet.</summary>
     public long LastSwing { get; internal set; }
 
+    /// <summary>The combo index of that swing: where its weapon's series stands (<see cref="Data.AttackSeries"/>).</summary>
+    public byte LastCombo { get; internal set; }
+
     /// <summary>The cast with a cast time under way (CastStart accepted, CastFinished not sent yet); null when none.</summary>
     public PendingCast? Cast { get; internal set; }
 
@@ -212,6 +215,9 @@ public sealed class PlayerPvp
     /// Join (a relog or a cluster change keeps no server lock [choice]).
     /// </summary>
     public TimeSpan? RedSince { get; internal set; }
+
+    /// <summary>Its Disarray in this cluster as of the last check (<see cref="Systems.Disarray"/>); level 0 = none.</summary>
+    public Systems.Disarray.State Disarray { get; internal set; }
 
     /// <summary>GameTimeStamp its implication ends (ReputationImplicationUpdate key 1); 0 = never implicated.</summary>
     public long ImplicatedUntil { get; internal set; }

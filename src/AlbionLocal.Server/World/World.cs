@@ -63,6 +63,7 @@ public sealed class World : IDisposable
         DragonAreas = new Systems.DragonAreas(this);
         Abyss = new Systems.AbyssalDepths(this);
         Arenas = new Systems.Arenas(this);
+        Disarray = new Systems.Disarray(this);
         Ratings = new Systems.Ratings(this);
         Tournament = new Systems.Tournament(this);
         Roads = new Systems.AvalonRoads(this, characters as IRoadStore);
@@ -138,6 +139,12 @@ public sealed class World : IDisposable
 
     /// <summary>The randomness of crafting (the quality roll); the self-test seeds it.</summary>
     public Random CraftRandom { get; init; } = new();
+
+    /// <summary>The roll (0-1) of each swing, cast and received hit for <see cref="Systems.FightWear"/>; the self-test sets its own.</summary>
+    public Func<double> WearRoll { get; set; } = DefaultWearRoll;
+
+    /// <summary>What a new world takes for <see cref="WearRoll"/>: the self-test's worlds wear nothing but where a test asks for it.</summary>
+    public static Func<double> DefaultWearRoll { get; set; } = Random.Shared.NextDouble;
 
     /// <summary>The economy numbers of gamedata.xml, or 345319's without game data.</summary>
     public EconomySettings Economy => GameData?.Economy ?? EconomySettings.Default;
@@ -254,6 +261,9 @@ public sealed class World : IDisposable
 
     /// <summary>Stage N: the arena queues and matches (analysis/work/stageN/arena/SPEC.md, <see cref="Systems.Arenas"/>).</summary>
     public Systems.Arenas Arenas { get; }
+
+    /// <summary>The penalty of big alliances and guilds in the Outlands and roads (client-gaps SPEC §6).</summary>
+    public Systems.Disarray Disarray { get; }
 
     /// <summary>Stage N: the duel and arena ladders (<see cref="Systems.Ratings"/>, schema v32).</summary>
     public Systems.Ratings Ratings { get; }
@@ -505,12 +515,29 @@ public sealed class World : IDisposable
     /// </summary>
     public int? MapSeed { get => Maps.Seed; init => Maps.Seed = value; }
 
-    /// <summary>Time from LogoutStart until the server ends the session (config World:LogoutSeconds).</summary>
-    public TimeSpan LogoutTime => Config.LogoutTime;
-
-    /// <summary>The logout time on <paramref name="map"/>: in a road Roads:LogoutSeconds (official 900; stageL roads phase B), else <see cref="LogoutTime"/>.</summary>
-    public TimeSpan LogoutTimeIn(Map? map) =>
-        Config.Roads.LogoutSeconds is { } road && map?.Template?.Info.Type.StartsWith("TUNNEL_", StringComparison.Ordinal) == true ? TimeSpan.FromSeconds(road) : LogoutTime;
+    /// <summary>
+    /// The time from LogoutStart until the server ends the session of a player with FlaggingStatus <paramref name="flag"/> on <paramref name="map"/>:
+    /// in a road Roads:LogoutSeconds (official 900; stageL roads phase B), else World:LogoutSeconds, else ("zone", official; client-gaps SPEC §1) the
+    /// time the client counts itself (ctp.atc 0x1809A6ED0), in its order: with a faction flag (1-6) the cluster type's factionlogoutseconds if it has
+    /// one; in a hellgate the escape spell's time (900 s, 7 s once the fight is decided); on an Abyssal Depths floor and in a dragon area the map's
+    /// whole shutdown time + 1 s (no logout before the map is gone); the cluster type's logoutseconds; without one gamedata &lt;Logout timeseconds&gt; (60).
+    /// </summary>
+    public TimeSpan LogoutTimeIn(Map? map, byte flag = 0)
+    {
+        var type = map?.Template?.Info.Type;
+        if (Config.Roads.LogoutSeconds is { } road && type?.StartsWith("TUNNEL_", StringComparison.Ordinal) == true) return TimeSpan.FromSeconds(road);
+        if (Config.LogoutTime is { } fixedTime) return fixedTime;
+        WorldArchetypes? types;
+        try { types = type is null ? null : Clusters?.Archetypes; }
+        catch (Exception e) when (e is InvalidDataException or IOException) { types = null; }
+        if (types is null) return TimeSpan.FromSeconds(10); // no zone data: a city's
+        var (seconds, faction) = types.LogoutOf(type!);
+        if (flag is >= 1 and <= 6 && faction > 0) return TimeSpan.FromSeconds(faction);
+        if (Hellgates.Find(map!.Cluster) is { } hellgate) return TimeSpan.FromSeconds(hellgate.State >= Systems.HellgateState.Defeated ? 7 : 900);
+        if (Abyss.Find(map.Cluster) is { } floor) return TimeSpan.FromSeconds(floor.Map.ShutdownSeconds + 1);
+        if (DragonAreas.Find(map.Cluster) is { } area) return TimeSpan.FromSeconds(area.Map.ShutdownSeconds + 1);
+        return TimeSpan.FromSeconds(seconds > 0 ? seconds : GameData?.LogoutSeconds ?? 60);
+    }
 
     /// <summary>
     /// Runs <paramref name="action"/> under <see cref="Sync"/> at the start of the next tick. The way for any
@@ -674,6 +701,7 @@ public sealed class World : IDisposable
         Profile.Mark("alliances and guild goals");
         Social.Update(now); // stageJ: characters whose cluster change never arrived log out for their friends and chat
         Profile.Mark("social");
+        Disarray.Update(); // every 20 s the Disarray levels of the big groups in the Outlands and roads
         Duels.Update(); // challenges that time out, duel starts, areas and ends (stageE pvp SPEC §2)
         Trades.Update(); // stageJ: trade invitations that lapse, trades whose players are apart, offered items that left the bag
         Profile.Mark("duels and trades");
@@ -852,6 +880,9 @@ public sealed class World : IDisposable
         // cells, which must not be on the old grid (30 cells off at 0000: Leave and NewCharacter again for every pair).
         foreach (var player in map.Players.Values) player.Visibility.ForgetPlayerCell();
         foreach (var player in map.Players.Values) player.Visibility.Refresh(player.PositionAt(now));
+        // The zone's item power cap is known only now for those who joined before their cluster was read.
+        foreach (var player in map.Players.Values.Where(p => p.ItemPowerCap is not null).ToList())
+            if (player.RecalculateStats(GameNow)) player.SendAround(Systems.Combat.PlayerCombo(player, GameNow));
     }
 
     /// <summary>Saves every character with unsaved changes and waits until the writer has stored them. Safe to call twice.</summary>

@@ -288,8 +288,12 @@ public sealed record ServerConfig
     /// <summary>Accounts:Maintenance: every Login is refused with RC 204, which the client shows as maintenance (false).</summary>
     public bool Maintenance { get; init; }
 
-    /// <summary>From LogoutStart until the server ends the session; 10 s = every city and safe area.</summary>
-    public TimeSpan LogoutTime { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>
+    /// World:LogoutSeconds: from LogoutStart until the server ends the session; null ("zone", official) = the zone's own time as the client counts it
+    /// (<see cref="World.LogoutTimeIn"/>: 10 s in cities and blue zones, 30 s there with a faction flag, 60 s in red and black zones, 300 s in their
+    /// dungeons, …); the pve preset 10 s everywhere.
+    /// </summary>
+    public TimeSpan? LogoutTime { get; init; }
 
     /// <summary>World loop period (<see cref="WorldLoop"/>, ARCHITECTURE.md §4.4).</summary>
     public TimeSpan TickTime { get; init; } = TimeSpan.FromMilliseconds(50);
@@ -508,8 +512,22 @@ public sealed record ServerConfig
     /// Combat:GearDamageBonus (true, both presets): a player's spells add its worn items' physical|magic spelldamagebonus (chest armours:
     /// plate 0-0.1, leather 0.2-0.3, cloth 0.4-0.5; some off hands × 1.16^(IP/100)) to their damage bonus, as the official server does
     /// (stageM pvp-damage NOTES §3: the captured fire-staff hits to the integer); false = buffs and worn passives only, as before (A-B checks).
+    /// Its auto-attacks add the physical|magic attackdamagebonus the same way (client-gaps SPEC §4).
     /// </summary>
     public bool GearDamageBonus { get; init; } = true;
+
+    /// <summary>
+    /// Combat:FightWear (1, official; the pve preset 0): how fast a fight wears the equipment (<see cref="Systems.FightWear"/>: on average 0.1 points of
+    /// durability per auto-attack off the weapon, 1 per spell off its item and 1 per hit received off everything else worn), as a factor; 0 = not at all.
+    /// </summary>
+    public double FightWear { get; init; } = 1;
+
+    /// <summary>
+    /// Combat:ZoneItemPowerCap (true, official; the pve preset false): the item power cap of the zone's archetype on every worn item, in fights
+    /// with mobs and players and for the bars (<see cref="Data.ClusterPvp.ItemPowerCap"/>: above 1200 only a fifth counts in the blue and
+    /// yellow zones, 900-1300 in the corrupted dungeons and hellgates, 600-1000 in the expeditions); false = the full item power everywhere.
+    /// </summary>
+    public bool ZoneItemPowerCap { get; init; } = true;
 
     /// <summary>Consumables:BatchInterval (0.5 s): the time between two uses of a batch from the inventory (stageD consumables SPEC §3.2).</summary>
     public TimeSpan BatchInterval { get; init; } = TimeSpan.FromSeconds(0.5);
@@ -678,6 +696,13 @@ public sealed record ServerConfig
     public bool PvpResilience { get; init; } = true;
 
     /// <summary>
+    /// Pvp:Disarray (true in both presets; client-gaps SPEC §6): from 21 members of one alliance or guild in a black zone, Outlands dungeon or
+    /// Avalonian road on, their damage and crowd control times on players of smaller groups shrink, 1 % per member over 20 (gamedata ZergDebuff;
+    /// <see cref="Systems.Disarray"/>).
+    /// </summary>
+    public bool PvpDisarray { get; init; } = true;
+
+    /// <summary>
     /// Pvp:SpawnBuffs (true in both presets; stageP SPEC §2.4): the worldsettings spawnbuff lists' SPAWN_* buffs (SPAWN_INVULNERABILITY,
     /// SPAWN_SPEED, SPAWN_BUFFIMMUNITY, …) on a cluster change's arrival and a respawn outside the hellgates (<see cref="Systems.SpawnBuffs"/>).
     /// </summary>
@@ -769,8 +794,8 @@ public sealed record ServerConfig
     public static ServerConfig PveDefaults { get; } = new()
     {
         Preset = ServerPreset.Pve, PvpMode = PvpMode.Consensual, PvpLethalDeath = false, PvePartyRevive = true, PvpFullLoot = false, PvpKnockdownWear = 0,
-        PvpRedLockMinutes = 0, LootBlackMarketChance = 0.15, LootBlackMarketSoftCap = 4, LootTierCap = true, ChestsPoiLimit = 0, BmBuyFactor = 5,
-        NewCharacters = NewCharacterProgression.UnlockAll,
+        ZoneItemPowerCap = false, FightWear = 0, PvpRedLockMinutes = 0, LootBlackMarketChance = 0.15, LootBlackMarketSoftCap = 4, LootTierCap = true, ChestsPoiLimit = 0, BmBuyFactor = 5,
+        NewCharacters = NewCharacterProgression.UnlockAll, LogoutTime = TimeSpan.FromSeconds(10),
         // The server's own content as content/*.json has it (official audit 2026-10-26).
         EventsPlayerInvasions = true, BountiesEnabled = true, PvpGoalsEnabled = true, DungeonsDailyBonus = null, DungeonsGroupScaling = true,
         GuildBossSeasonPoints = true, GuildSeasonRewards = RuleSource.Content, SeasonRules = RuleSource.Content, ExpeditionsRules = RuleSource.Content,
@@ -1300,6 +1325,7 @@ public sealed record ServerConfig
             PvpSpells = Flag("Pvp:Spells", d.PvpSpells),
             PvpHealingSickness = Flag("Pvp:HealingSickness", d.PvpHealingSickness),
             PvpResilience = Flag("Pvp:Resilience", d.PvpResilience),
+            PvpDisarray = Flag("Pvp:Disarray", d.PvpDisarray),
             PvpSpawnBuffs = Flag("Pvp:SpawnBuffs", d.PvpSpawnBuffs),
             PvpEnterSpellCooldowns = Flag("Pvp:EnterSpellCooldowns", d.PvpEnterSpellCooldowns),
             DeathRecapEnabled = Flag("DeathRecap:Enabled", d.DeathRecapEnabled),
@@ -1312,9 +1338,10 @@ public sealed record ServerConfig
             GameEndPoint = new IPEndPoint(bind, Port("Network:GamePort", 5056)),
             ChatEndPoint = new IPEndPoint(bind, Port("Network:ChatPort", 5057)),
             PublicAddress = publicAddress,
-            LogoutTime = Take("World:LogoutSeconds") is not { } logout ? TimeSpan.FromSeconds(10)
+            LogoutTime = Take("World:LogoutSeconds") is not { } logout ? d.LogoutTime
+                : logout.Trim().Equals("zone", StringComparison.OrdinalIgnoreCase) ? null
                 : double.TryParse(logout, System.Globalization.CultureInfo.InvariantCulture, out var sec) && sec is >= 0 and <= 3600
-                    ? TimeSpan.FromSeconds(sec) : throw new InvalidDataException($"World:LogoutSeconds: '{logout}' is not 0..3600"),
+                    ? TimeSpan.FromSeconds(sec) : throw new InvalidDataException($"World:LogoutSeconds: '{logout}' is not \"zone\" or 0..3600"),
             TickTime = Take("World:TickMs") is not { } tick ? TimeSpan.FromMilliseconds(50)
                 : int.TryParse(tick, out var ms) && ms is >= 1 and <= 1000
                     ? TimeSpan.FromMilliseconds(ms) : throw new InvalidDataException($"World:TickMs: '{tick}' is not 1..1000"),
@@ -1392,6 +1419,8 @@ public sealed record ServerConfig
                     ? equipSeconds : throw new InvalidDataException($"Combat:EquipCooldownSeconds: '{equip}' is not 0..600"),
             GearArmor = Flag("Combat:GearArmor", true),
             GearDamageBonus = Flag("Combat:GearDamageBonus", true),
+            FightWear = Number("Combat:FightWear", d.FightWear, 0, 100),
+            ZoneItemPowerCap = Flag("Combat:ZoneItemPowerCap", d.ZoneItemPowerCap),
             BatchInterval = Take("Consumables:BatchInterval") is not { } batch ? TimeSpan.FromSeconds(0.5)
                 : double.TryParse(batch, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var bi) && bi is >= 0 and <= 60
                     ? TimeSpan.FromSeconds(bi) : throw new InvalidDataException($"Consumables:BatchInterval: '{batch}' is not 0..60"),

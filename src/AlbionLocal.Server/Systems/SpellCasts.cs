@@ -162,7 +162,7 @@ public static partial class SpellCasts
     /// An accepted AttackStart (op 23) of <paramref name="p"/> on <paramref name="target"/>, combo index <paramref name="combo"/>,
     /// started at <paramref name="start"/>: Attack (13) to the players who see the attacker (never to itself: it predicts)
     /// {0 attacker, 1 start, 2 target, 3 type (1 melee, 2 ranged, 4 magic), 4 start + attackdamagetime × the weapon's
-    /// attackdamagetimefactor, 5 the impact (+ the projectile's flight for ranged and magic), 6 the combo index}, the attacker
+    /// attackdamagetimefactor × its series' (<see cref="AttackSeries"/>), 5 the impact (+ the projectile's flight for ranged and magic), 6 the combo index}, the attacker
     /// in combat, and at the impact the damage: attackdamage × attackdamageprogression^(IP/100) × the combo factor × the
     /// mob's resistance, HealthUpdate {5: 0 melee, 1 ranged/magic; 7: -1} stamped at the impact.
     /// </summary>
@@ -171,19 +171,21 @@ public static partial class SpellCasts
         var world = p.World;
         var map = p.Map!;
         var weapon = Combat.WeaponOf(p);
-        var damageTime = (world.GameData?.AttackDamageTimes.GetValueOrDefault(weapon.Type) ?? 0.25) * weapon.DamageTimeFactor;
+        var damageTime = (world.GameData?.AttackDamageTimes.GetValueOrDefault(weapon.Type) ?? 0.25) * weapon.DamageTimeFactor * weapon.Step(combo).DamageTime;
         var damageAt = start + Seconds(damageTime);
-        var flight = weapon.Type == "melee" ? 0 : Vector2.Distance(p.PositionAt(DateTime.UtcNow), target.Position) / world.Combat.AutoAttackProjectileSpeed;
+        var flight = weapon.Type == "melee" ? 0 : Vector2.Distance(p.PositionAt(DateTime.UtcNow), target.Position) / (weapon.ProjectileSpeed ?? world.Combat.AutoAttackProjectileSpeed);
         var impact = damageAt + Seconds(flight);
         p.Combat.LastSwing = start;
+        p.Combat.LastCombo = combo;
         p.SendToObservers(new AttackEvent
         {
             ddn = p.Id, bs0 = start, bs1 = target.Id, bs2 = weapon.AttackType, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = combo },
         });
+        FightWear.Attacked(p);
         if (!target.Immune) Combat.EnterCombat(p, target); // a mob running home (spell immunity, 5d) does not fight: no combat with it
         var raw = (weapon.Progression is { } prog ? Combat.AutoAttack(weapon.Damage, prog.AttackDamage, weapon.ItemPower) : weapon.Damage)
             * SpellEffects.DealtFactor(p, spell: false, weapon.Effect, vsPlayer: false, world.GameNow);
-        var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo);
+        var factor = world.Combat.Combo(weapon.Item?.Template.Name, combo) ?? weapon.Step(combo).Damage;
         At(world, map, impact, () =>
         {
             if (p.Map != map || p.Combat.Down is not null) return; // knocked down meanwhile (5e): the swing is lost
@@ -192,9 +194,30 @@ public static partial class SpellCasts
         });
     }
 
-    /// <summary>The swing interval of the player's weapon: 1 / (attackspeed × (1 + Σ attackspeedbonus)) (T4_MAIN_FIRESTAFF 1.35 → 0.74 s).</summary>
-    public static long SwingInterval(Player p) =>
-        Seconds(1 / Math.Max(0.01, Combat.WeaponOf(p).Speed * Math.Max(0.01, 1 + p.Effects.Sum("attackspeedbonus", p.World.GameNow))));
+    /// <summary>
+    /// From the player's last swing to its next one: 1 / (attackspeed × (1 + Σ attackspeedbonus) × that swing's attackspeedfactor)
+    /// (T4_MAIN_FIRESTAFF 1.35 × 1.2 → 0.617 s after the first two, × 0.6 → 1.235 s after the third; recorded 0.625 and 1.237).
+    /// </summary>
+    public static long SwingInterval(Player p)
+    {
+        var weapon = Combat.WeaponOf(p);
+        return Seconds(1 / Math.Max(0.01, weapon.Speed * Math.Max(0.01, 1 + p.Effects.Sum("attackspeedbonus", p.World.GameNow)) * weapon.Step(p.Combat.LastCombo).Speed));
+    }
+
+    /// <summary>What the client's own chain time may run over (the request's way, its frame).</summary>
+    private const double ChainSlack = 0.5;
+
+    /// <summary>The combo index that follows the player's last swing at <paramref name="start"/>: the next of its weapon's series within attackchaintime, else 0.</summary>
+    public static byte NextCombo(Player p, long start, double slack = 0) =>
+        Combat.WeaponOf(p).Series is { Steps.Count: > 1 } s && p.Combat.LastSwing != 0 && start - p.Combat.LastSwing <= Seconds(s.ChainSeconds + slack)
+            ? (byte)((p.Combat.LastCombo + 1) % s.Steps.Count) : (byte)0;
+
+    /// <summary>
+    /// The combo index an AttackStart may have: the client's own when its weapon has no series, when it starts one anew (0) or when it is the
+    /// next one, else 0 (a request that skips ahead to the strong last swing).
+    /// </summary>
+    public static byte ComboOf(Player p, byte requested, long start) =>
+        requested == 0 || Combat.WeaponOf(p).Series is null || requested == NextCombo(p, start, ChainSlack) ? requested : (byte)0;
 
     // ---- casts (CastStart) ----
 
@@ -397,6 +420,7 @@ public static partial class SpellCasts
         if (spell.RecastDelay > 0 && recast != spell.RecastDelay * cooldown) cooldown = (float)(recast / spell.RecastDelay);
         p.SendAround(new EnergyUpdateEvent { ddn = p.Id, b5b = cast.End, b5c = -cast.EnergyCost, b5d = p.Energy.Value, b5e = Combat.EnergyCast, b5f = p.Id, b5g = spell.Id });
         if (consumable) Consumables.UseSlotItem(p, cast);
+        else FightWear.Cast(p, cast.Source);
         p.SendAround(new CastFinishedEvent
         {
             ddn = p.Id, bux = targetId, buy = spell.Id, bu1 = cast.End, bu2 = cooldown,
@@ -702,6 +726,9 @@ public static partial class SpellCasts
         /// <summary>The crowd control power of the cast's source (ActiveSpellEffectsUpdate key 3; the CC durations, stageD SPEC §3.2).</summary>
         public double CcAbilityPower { get; init; } = AbilityPower;
 
+        /// <summary>The units the effect reaches at once (<see cref="AoeEscalation"/>): an area's, or those of the radius node that led here.</summary>
+        public TargetCount Reached { get; init; }
+
         /// <summary>CastHit key 4: the cast counter for the cast spell itself, 0 for a spell it triggers (as the captured CastHits of FIREWALL_EFFECT).</summary>
         public byte CounterOf(SpellTemplate spell) => spell == Root ? Counter : (byte)0;
 
@@ -932,14 +959,16 @@ public static partial class SpellCasts
             var node = spell.Effects[i];
             if (!EffectTargetCondition(node) && !Holds(plan, c, node)) continue;
             var tag = node.Name.LocalName;
-            foreach (var target in TargetsHolding(plan, c, node))
+            var targets = TargetsHolding(plan, c, node);
+            var counted = Counted(c, node, targets.Count);
+            foreach (var target in targets)
             {
                 var unit = UnitOf(c, target);
                 if (Blocked(plan, c, spell, unit)) continue;
                 if (tag == "applyspell")
                 {
                     // The applied spell's own class narrows by kind (SpellTargets.Kind: ARCANEORB2_SILENCE_PLAYERS never on a mob).
-                    if (Sub(c, node) is { } applied && SpellTargets.Kind(applied, unit) && !Blocked(plan, c, applied, unit)) Collect(Child(c, target), applied, plan);
+                    if (Sub(c, node) is { } applied && SpellTargets.Kind(applied, unit) && !Blocked(plan, c, applied, unit)) Collect(Child(counted, target), applied, plan);
                     continue;
                 }
                 if (Leading(spell, i))
@@ -947,7 +976,7 @@ public static partial class SpellCasts
                     plan.Removals.Add((c, node, unit));
                     continue;
                 }
-                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow) is not { } sub) continue;
+                if (SpellEffects.Make(world, c.Caster, c.AbilityPower, c.CcAbilityPower, node, i, unit, world.GameNow, counted.Reached) is not { } sub) continue;
                 if (!own.TryGetValue(unit.Id, out var a))
                 {
                     own[unit.Id] = a = new Application(c, spell, unit, new SubEffect?[spell.Effects.Count]);
@@ -974,10 +1003,11 @@ public static partial class SpellCasts
             {
                 case "directattributechange":
                     if (!Attribute(node, spell)) break;
-                    foreach (var target in TargetsHolding(plan, c, node))
+                    var struck = TargetsHolding(plan, c, node);
+                    foreach (var target in struck)
                         if (!Blocked(plan, c, spell, UnitOf(c, target)))
                         {
-                            var hitContext = Targeted(c, target);
+                            var hitContext = Targeted(Counted(c, node, struck.Count), target);
                             if (Change(hitContext, spell, node, target, Radius(node) > 0 ? HitOrigin.Area : HitOrigin.Direct,
                                 !c.FromArea && hits.Add(target?.Id ?? c.Caster.Id)))
                                 TriggerSuccessfulHit(hitContext, node, plan);
@@ -985,15 +1015,17 @@ public static partial class SpellCasts
                     break;
                 case "attributechangeovertime":
                     if (!Attribute(node, spell)) break;
-                    foreach (var target in TargetsHolding(plan, c, node))
-                        if (!Blocked(plan, c, spell, UnitOf(c, target))) OverTime(c, spell, node, i, target);
+                    var burning = TargetsHolding(plan, c, node);
+                    foreach (var target in burning)
+                        if (!Blocked(plan, c, spell, UnitOf(c, target))) OverTime(Counted(c, node, burning.Count), spell, node, i, target);
                     break;
                 case "applyspell":
                     if (Sub(c, node) is not { } applied) break;
-                    foreach (var target in TargetsHolding(plan, c, node))
+                    var reached = TargetsHolding(plan, c, node);
+                    foreach (var target in reached)
                         if (UnitOf(c, target) is var unit && SpellTargets.Kind(applied, unit) && !Blocked(plan, c, spell, unit) && !Blocked(plan, c, applied, unit))
                         {
-                            var child = Child(c, target);
+                            var child = Child(Counted(c, node, reached.Count), target);
                             Run(child, applied, plan);
                             if (applied.HasOnSpellHitVfx && !applied.EmitsHitDirectly
                                 && !plan.OnSpellHits.Any(h => h.Spell == applied && h.Unit == unit))
@@ -1152,6 +1184,9 @@ public static partial class SpellCasts
     private static SpellContext Targeted(SpellContext c, IUnit? target) =>
         c with { Target = target, Point = target is null ? c.Caster.PositionAt(DateTime.UtcNow) : SpellMovement.PositionOf(target, c.Ticks) };
 
+    /// <summary>The context of a node that reaches <paramref name="units"/>: a radius node counts its own, any other keeps the count of what led to it.</summary>
+    private static SpellContext Counted(SpellContext c, XElement node, int units) => Radius(node) > 0 ? c with { Reached = new TargetCount(units) } : c;
+
     private static SpellContext Child(SpellContext c, IUnit? target) => Targeted(c, target) with { Depth = c.Depth + 1 };
 
     /// <summary>
@@ -1288,7 +1323,8 @@ public static partial class SpellCasts
     /// </summary>
     private static bool Change(SpellContext c, SpellTemplate spell, XElement node, IUnit? target, HitOrigin origin, bool firstHit, int stacks = 1)
     {
-        var change = SpellConditions.Value(node, "change", Facts(c) with { EffectTarget = target ?? c.Caster }) * stacks;
+        var change = SpellConditions.Value(node, "change", Facts(c) with { EffectTarget = target ?? c.Caster }) * stacks
+            * AoeEscalation.Factor(c.Caster.World, node, AoeEscalation.Value, c.Reached);
         if (change == 0) return false;
         var energy = (string?)node.Attribute("attribute") == "energy";
         var changeType = (string?)node.Attribute("changetype") ?? "";

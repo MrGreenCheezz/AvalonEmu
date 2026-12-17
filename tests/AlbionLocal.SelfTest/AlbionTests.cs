@@ -319,7 +319,7 @@ public static class AlbionTests
         var dir = NewDir();
         var path = Path.Combine(dir, "albionlocal.json");
         var none = LoadTestConfig(path, []);
-        Check(none.LoginEndPoint.Port == 5055 && none.GameEndPoint.Port == 5056 && none.LogoutTime == TimeSpan.FromSeconds(10)
+        Check(none.LoginEndPoint.Port == 5055 && none.GameEndPoint.Port == 5056 && none.LogoutTime is null && LoadTestConfig(path, ["--Preset=pve"]).LogoutTime == TimeSpan.FromSeconds(10)
               && none.SavesPath == new ServerConfig().SavesPath
               && !none.JoinByCharacterId
               && none.ClientGameDataPath == Path.GetFullPath(Path.Combine("..", "game-local", "Albion-Online_Data", "StreamingAssets", "GameData"))

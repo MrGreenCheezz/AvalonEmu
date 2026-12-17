@@ -165,7 +165,7 @@ public sealed class CityBrain(BotManager bots) : IBotBrain
                 }
         bots.StopEmote(bot);
         _phase = Phase.Logout;
-        _until = now + bot.World.LogoutTime;
+        _until = now + bot.World.LogoutTimeIn(bot.Map);
     }
 
     private int PickEmote()

@@ -37,7 +37,7 @@ public static class Study
         if (item.Recipes is not [var recipe, ..] || !path.Add(item.Name)) return 0;
         var sum = 0.0;
         foreach (var r in recipe.Resources)
-            if (((r.Enchantment > 0 ? items.Find($"{r.Name}@{r.Enchantment}") : null) ?? items.Find(r.Name)) is { } resource)
+            if (items.Find(r) is { } resource)
                 sum += Value(items, cache, resource, path) * r.Count;
         path.Remove(item.Name);
         if (recipe.AmountCrafted > 1) sum /= recipe.AmountCrafted;

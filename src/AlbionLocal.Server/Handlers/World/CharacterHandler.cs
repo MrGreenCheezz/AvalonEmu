@@ -385,8 +385,7 @@ public sealed partial class WorldSession
     /// to the login screen once the server disconnects the game peer (GameGui.Update 0x1813d77f0 →
     /// FadeoutThenGoToLoginScreen on PhotonClient state 0), closes its login peer itself and later logs in
     /// from scratch. No response: any op-128 response or event 72 cancels the client's countdown.
-    /// The time is the cluster type's logoutseconds, 10 s in every city and safe area (worldsettings);
-    /// open world (60 s) and faction-flagged (30 s) are not modelled yet. Exit also sends op 128 and quits
+    /// The time is the zone's as the client counts it (<see cref="World.LogoutTimeIn"/>). Exit also sends op 128 and quits
     /// 0.4 s later on its own; <see cref="OnDisconnected"/> drops the timer then.
     /// </summary>
     [Handles(OperationCodes.LogoutStart, Status = SessionStatus.InWorld)]
@@ -414,7 +413,7 @@ public sealed partial class WorldSession
         }
         Timer? timer = null;
         // A little after the client's countdown, which it started just before sending op 128 (stageL roads: 900 s in a road under official).
-        var time = world.LogoutTimeIn(Player?.Map);
+        var time = world.LogoutTimeIn(Player?.Map, Player?.Flag ?? 0);
         timer = new Timer(_ => EndLogout(timer!), null, time + TimeSpan.FromMilliseconds(200), Timeout.InfiniteTimeSpan);
         _logout = timer;
         Log.Info(Name, $"'{c.Name}' logging out in {time.TotalSeconds:0.#} s");

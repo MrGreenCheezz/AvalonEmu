@@ -2,17 +2,20 @@
 // Read at server start; every key is optional, a missing key keeps the built-in value shown here. A bad file is logged and
 // the built-in values are used.
 {
-  // m/s of a ranged or magic auto-attack's projectile: its damage comes at request + attackdamagetime + distance / this.
-  // Not in the client data; the captured fire staff hits came 240-760 ms after the request (SPEC §5b.5), 626 ms at about
-  // 5 m (0.36 s + 5.3 / 20).
+  // m/s of a ranged or magic auto-attack's projectile when the weapon or mob has no <projectile flyspeed> of its own (staffs and
+  // bows have 30, most mobs 10-30): its damage comes at request + attackdamagetime + distance / speed. 20 is the client's default.
   "AutoAttackProjectileSpeed": 20,
 
-  // Damage factor per auto-attack combo index (AttackStart key 2: 0, 1, 2) by item uniquename pattern ('?' one character,
-  // '*' any run; the first match wins; default 1). Measured once: the third hit of a T4_MAIN_FIRESTAFF_CRYSTAL@1 did 58
-  // after 26 and 26 (SPEC §5b.2, §9 Q9: weapon data or a passive is open).
-  "ComboDamage": {
-    "T?_MAIN_FIRESTAFF*": [1, 1, 2.2]
-  },
+  // Overrides of a weapon's auto-attack series: the damage factor per combo index (AttackStart key 2: 0, 1, 2) by item uniquename
+  // pattern ('?' one character, '*' any run; the first match wins). Empty = the client's items.xml <attackvariations>: 0.8, 0.8, 1.8
+  // for the one-handed staffs, 1, 1, 3 for the quarterstaff, 1, 1, 2 for the brawler gloves (analysis/work/client-gaps/SPEC.md §4).
+  // Example: "T?_MAIN_FIRESTAFF*": [1, 1, 2.2]
+  "ComboDamage": {},
+
+  // Area spells grow with the units they reach (spells.xml targetcountvaluebonusfactor / targetcountdurationbonusfactor, mostly 0.08;
+  // gamedata AoeEscalation 1-7): +8 % damage, heal, debuff or crowd control time for each unit from the third on, +48 % at eight
+  // (analysis/work/client-gaps/SPEC.md §3). false = the same on every unit.
+  "AoeEscalation": true,
 
   // Seconds a mob's loot bag stays on the map before it vanishes with what is left in it (SPEC §5c.4).
   "LootBagSeconds": 120,

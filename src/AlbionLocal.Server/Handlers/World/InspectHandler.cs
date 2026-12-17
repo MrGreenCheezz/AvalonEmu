@@ -79,7 +79,7 @@ public sealed partial class WorldSession
     internal static double AverageItemPower(Player p)
     {
         var e = p.Inventory.Equipment;
-        double Ip(int slot) => e[slot] is { } item ? Systems.Combat.ItemPower(p, item) : 0;
+        double Ip(int slot) => e[slot] is { } item ? Systems.Combat.ItemPower(p, item, capped: false) : 0;
         var off = e[1] is null && e[0]?.Template.Attrs.GetValueOrDefault("twohanded") == "true" ? Ip(0) : Ip(1);
         return (Ip(0) + off + Ip(2) + Ip(3) + Ip(4) + Ip(6)) / 6;
     }

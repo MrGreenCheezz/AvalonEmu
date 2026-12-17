@@ -146,7 +146,8 @@ public static class EconomyTest
         /// <param name="blackMarket">Also a Black Market building (blackmarketbuilding BLACKMARKET) at (-3, 6).</param>
         /// <param name="stable">Also a stable (T8_STABLE) at (6, 0).</param>
         /// <param name="meld">Also the meld building (T8_MELDBUILDING) at (6, 3).</param>
-        public Town(JournalSettings? journals = null, ServerConfig? config = null, bool blackMarket = false, bool stable = false, bool meld = false)
+        /// <param name="extra">Also this building at (6, -3).</param>
+        public Town(JournalSettings? journals = null, ServerConfig? config = null, bool blackMarket = false, bool stable = false, bool meld = false, string? extra = null)
         {
             Characters = new SqliteCharacterRepository(Path.Combine(Dir, "albionlocal.db"));
             _ = Client.Clusters!.Get("0000"); // resolved before the Join: its objects (the stations) go out with it
@@ -160,6 +161,7 @@ public static class EconomyTest
                     new("T8_CARPENTERSWORKSHOP", new Vector2(-3, -3), 0), new("T8_FORGE", new Vector2(-3, 3), 0),
                     .. blackMarket ? [new StationSpawns.Entry("BLACKMARKET", new Vector2(-3, 6), 0)] : Array.Empty<StationSpawns.Entry>(),
                     .. stable ? [new StationSpawns.Entry("T8_STABLE", new Vector2(6, 0), 0)] : Array.Empty<StationSpawns.Entry>(),
+                    .. extra is not null ? [new StationSpawns.Entry(extra, new Vector2(6, -3), 0)] : Array.Empty<StationSpawns.Entry>(),
                     .. meld ? [new StationSpawns.Entry("T8_MELDBUILDING", new Vector2(6, 3), 0)] : Array.Empty<StationSpawns.Entry>(),
                 ],
             });

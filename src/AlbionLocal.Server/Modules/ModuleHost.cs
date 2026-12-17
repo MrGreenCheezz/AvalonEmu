@@ -631,7 +631,7 @@ public sealed partial class ModuleHost
     internal bool BeforeDamage(Player attacker, Player target, ref double amount, long ticks, EffectType type, HitOrigin origin, short spell, AlbionEvent? hit)
     {
         if (!Hooks.BeforeDamage.Any) return false;
-        var factor = Pvp.DefenseFactor(target, ticks) * PvpDetails.ResilienceInForce(attacker, target, ticks)
+        var factor = Pvp.DefenseFactor(target, ticks) * PvpDetails.ResilienceInForce(attacker, target, ticks) * Disarray.Damage(attacker, target)
             * (attacker.IsBot ? World.Config.Bots.DamageFactor * World.Config.Bots.Difficulty * attacker.Bot!.DamageFactor : 1);
         var shown = Math.Max(0, Combat.Rounded(amount * factor));
         var changed = shown;

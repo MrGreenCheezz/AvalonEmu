@@ -6,7 +6,7 @@
   "Network": { "GamePort": 5056 },
   "Tutorial": { "Opening": true },  // new characters start in the tutorial, as officially (also without the key, both presets); false = content/starter.json
   "World": {
-    "LogoutSeconds": 10,      // logout countdown (cities and safe areas: 10)
+    // "LogoutSeconds": "zone", // [10] logout countdown: "zone" = the zone's own, as the client counts it (cities and blue zones 10, there with a faction flag 30, red and black zones 60, their dungeons 300); or seconds for every zone
     "TickMs": 50              // world loop period; a tick that holds the lock over 20 ms is logged
     // "EventLayers": [],     // seasonal cluster layers to switch on: halloween, christmas, easter, anniversary, anniversary_prelude
     // "AnnounceAll": false,  // debug: every world object of the cluster at Join, never a Leave (rendering vs visibility problems)
@@ -43,7 +43,9 @@
   // "Crafting": { "Returns": true },  // a craft at a station gives back part of the resources by the city's bonus (craftingmodifiers.xml); false = none
   // "Combat": { "EquipCooldownSeconds": 0, "GearArmor": true }, // seconds of the potion/food slot cooldown after an item goes into it (gamedata onequipmentchange is 10; whether it applies is open); 0 = none.
   //   GearArmor: armour, magic and crowd control resistance from the worn items with their item power, as the client shows them (both presets); false = the raw items.xml sum of before (A-B checks only)
-  //   "GearDamageBonus": true: a player's spells add the worn items' physical/magic spell damage bonus (cloth chests 0.4-0.5, leather 0.2-0.3, plate 0-0.1; off hands × 1.16^(IP/100)), as official (both presets); false = buffs and passives only, as before
+  //   "FightWear": 1: how fast fights wear the equipment, as a factor: on average 0.1 durability per auto-attack off the weapon, 1 per spell off its item, 1 per hit received off everything else worn and the ridden mount (pve: 0 = none)
+  //   "ZoneItemPowerCap": true: each worn item's power above the zone's cap counts in part, as official: 1200 + 20 % in the blue and yellow zones, 900-1300 in corrupted dungeons and hellgates, 600-1000 + 50 % in the expeditions; none in the red and black zones (pve: false)
+  //   "GearDamageBonus": true: a player's spells and auto-attacks add the worn items' physical/magic spell/attack damage bonus (cloth chests 0.4-0.5, leather 0.2-0.3, plate 0-0.1; off hands × 1.16^(IP/100)), as official (both presets); false = buffs and passives only, as before
   // "Consumables": { "BatchInterval": 0.5 }, // seconds between two uses of a "use all" from the inventory (captured 0.5)
   // "Party": { "MaxSize": 20, "ResendAfterClusterChange": false, "Finder": true }, // members per party (with open invitations); true = PartyJoined again after every cluster change (if the client loses the party frame there);
   //   Finder: the party finder window (feature switch 171 on, as official); false = the client's default (off, "feature disabled")
@@ -198,6 +200,7 @@
   //   "DuelIsolation": true,   // both presets: no friendly spell reaches a duelist or comes from one (but its own)
   //   "Spells": true,          // both presets: enemy spells (damage, DoTs, debuffs, stuns, knockbacks) reach the players and bots a sword may hit; false = mobs only
   //   "HealingSickness": true, // both presets: HEALINGSICKNESS_n on a player healed by n ≥ 2 distinct others within 10 s (gamedata PlayerHealingSickness); false = none
+  //   "Disarray": true,        // both presets: 21 or more members of one alliance or guild in a black zone, its dungeon or an Avalonian road do less damage and crowd control to smaller groups (gamedata ZergDebuff: 1 % per member over 20; battle mounts over the free 15 count too); false = none
   //   "Resilience": true,      // both presets: focus fire protection, a player hit by n ≥ 2 distinct players within 10 s takes less player damage (gamedata PlayerFocusFire); false = none
   //   "SpawnBuffs": true,      // both presets: worldsettings spawn buffs on a zone change / respawn (SPAWN_INVULNERABILITY 30 s, SPAWN_SPEED, SPAWN_BUFFIMMUNITY); false = only the hellgates' own
   //   "EnterSpellCooldowns": true, // both presets: spellcooldownsonenteringseconds (15 s in yellow/red/black zones) on the gear spells on arrival; false = none

@@ -90,6 +90,11 @@ public class AggressiveAI(Mob me) : MobAI(me)
     /// </summary>
     private TimeSpan _lastSwing;
 
+    /// <summary>Where its series of swings stands (mobs.xml AttackVariations) and when that swing started.</summary>
+    private int _combo;
+
+    private long _swungAt;
+
     /// <summary>Where it aimed its chase (the target's position then).</summary>
     private Vector2? _aim;
 
@@ -447,20 +452,23 @@ public class AggressiveAI(Mob me) : MobAI(me)
     private void Swing(World world, Map map, Player target, long now)
     {
         var t = Me.Template;
-        var interval = SpellCasts.Seconds(1 / (t.AttackSpeed * Math.Max(0.01, 1 + Me.Effects.Sum("attackspeedbonus", now))));
+        _combo = t.Attacks is { Steps.Count: > 1 } series && _swungAt != 0 && now - _swungAt <= SpellCasts.Seconds(series.ChainSeconds) ? (_combo + 1) % series.Steps.Count : 0;
+        _swungAt = now;
+        var step = t.Attacks?[_combo] ?? AttackSeries.Plain; // the Caerleon camp guards' 0.5, 0.5 (client-gaps SPEC §4)
+        var interval = SpellCasts.Seconds(1 / (t.AttackSpeed * step.Speed * Math.Max(0.01, 1 + Me.Effects.Sum("attackspeedbonus", now))));
         _lastSwing = world.Now;
         _nextSwing = now + interval;
         var melee = t.AttackType == "melee";
-        var damageAt = now + SpellCasts.Seconds(t.MeleeAttackDamageTime);
+        var damageAt = now + SpellCasts.Seconds(t.MeleeAttackDamageTime * step.DamageTime);
         WindupEnd = damageAt;
-        var flight = melee ? 0 : Vector2.Distance(Me.Position, target.PositionAt(DateTime.UtcNow)) / world.Combat.AutoAttackProjectileSpeed;
+        var flight = melee ? 0 : Vector2.Distance(Me.Position, target.PositionAt(DateTime.UtcNow)) / (t.ProjectileSpeed ?? world.Combat.AutoAttackProjectileSpeed);
         var impact = damageAt + SpellCasts.Seconds(flight);
         if (Log.Level <= LogLevel.Debug) Log.Debug("ai", string.Create(CultureInfo.InvariantCulture,
             $"{Me} starts a basic attack on '{target.Character.Name}': hit in {(impact - now) / (double)TimeSpan.TicksPerSecond:0.###} s"));
         byte type = t.AttackType switch { "ranged" => 2, "magic" => 4, _ => 1 };
         map.SendToObservers(Me, new AttackEvent
         {
-            ddn = Me.Id, bs0 = now, bs1 = target.Id, bs2 = type, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = (byte)0 },
+            ddn = Me.Id, bs0 = now, bs1 = target.Id, bs2 = type, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = (byte)_combo },
         });
         var effect = t.AttackType == "magic" ? EffectType.Magic : EffectType.Physical;
         var origin = melee ? HitOrigin.MeleeAutoAttack : HitOrigin.RangedAutoAttack;
@@ -469,7 +477,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         {
             if (generation != _generation || Me.Dead || Me.Removed || State != MobState.Combat || !Valid(target, map)) return;
             if (melee && Vector2.Distance(Me.Position, target.PositionAt(DateTime.UtcNow)) > Reach(world) + SpellCasts.RangeTolerance) return;
-            Combat.DamagePlayer(Me, target, t.AttackDamage * SpellEffects.DealtFactor(Me, spell: false, effect, vsPlayer: true, damageAt) * Combat.ResistanceOf(target, effect),
+            Combat.DamagePlayer(Me, target, t.AttackDamage * step.Damage * SpellEffects.DealtFactor(Me, spell: false, effect, vsPlayer: true, damageAt) * Combat.ResistanceOf(target, effect),
                 effect, origin, -1, damageAt);
         });
     }

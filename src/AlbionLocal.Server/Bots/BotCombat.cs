@@ -218,7 +218,7 @@ public static class BotCombat
             if (SpellEffects.CannotAttack(bot, ticks)) return true; // cannotattack without a stun (a player's spell, stageJ pvp-spells phase 2): it turns and walks, no swing
             Knockdown.Acted(bot, "attacks");
             Mounts.BeforeAction(bot, "attacks"); // a riding bot is dismounted first, as the handler does for a player
-            Pvp.Swing(bot, target, 0, ticks);
+            Pvp.Swing(bot, target, SpellCasts.NextCombo(bot, ticks), ticks);
             return true;
         }
         // Out of range: up to the weapon's reach less half a metre, centre to centre (the edges plus both collision radii).

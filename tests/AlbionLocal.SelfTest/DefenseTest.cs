@@ -21,7 +21,7 @@ public static class DefenseTest
         ("armour: T4 plate set 1 / T4 shield / head and shoes at IP 700 (bej.a_5), a naked player takes the whole hit", Items),
         ("armour: the captured hits on T4 cloth set 2 q4 at IP 865.4 with the head and shoe passives (431 → 200, 417 → 194, 55 → 26, magic 133 → 56)", Capture),
         ("armour: <ActiveBuffScaling> clamp (121 armour −43.4 → 77.6, −200 → 48.4; naked −50 → 0)", Clamp),
-        ("damage: the worn spell damage bonus (T4 cloth set 2 0.45 + two passives at AP 250.64 on MR 121: FIRESTAFFBOLT2 109, tick 7, FLAMEDASH 312 / 37; autos and Combat:GearDamageBonus false: 77; an off hand × 1.16^(IP/100))", WornDamage),
+        ("damage: the worn spell damage bonus (T4 cloth set 2 0.45 + two passives at AP 250.64 on MR 121: FIRESTAFFBOLT2 109, tick 7, FLAMEDASH 312 / 37, autos 26 / 26 / 58; Combat:GearDamageBonus false: 77; an off hand × 1.16^(IP/100))", WornDamage),
         ("damage: a spawned T7 gatherer on 0221 at Bots:Gear:Mastery 1 vs the pve preset (Mastery 0.5, HealthFactor 0.7, no worn bonus on bot spells): less HP, armour and AP, a VAULT_ATTACK at AP 313.4 takes a larger share; the cast path adds the player's worn bonus", BotStrength),
     ];
 
@@ -108,9 +108,13 @@ public static class DefenseTest
                 var r = Combat.Resistance(121);
                 int Hit(double change) => (int)Combat.Rounded(Combat.SpellChange(change, 250.64) * spell * r);
                 var hits = (Hit(62), Hit(4), Hit(178), Hit(21));
+                // The same fight's autos (client-gaps SPEC §4): 26, 26, 58 on MR 121, 27 on MR 109, with the fire staff's series.
+                var series = items.Find("T4_MAIN_FIRESTAFF_CRYSTAL@1")!.Attacks!;
+                double[] autos = [.. series.Steps.Select(s => Combat.Rounded(22 * 250.64 / 120 * auto * r * s.Damage)), Combat.Rounded(22 * 250.64 / 120 * auto * Combat.Resistance(109) * series[0].Damage)];
+                Check(!gear || autos.SequenceEqual([26, 26, 58, 27]), $"the captured autos 26, 26, 58 and 27 (got {string.Join(", ", autos)})");
                 if (gear)
-                    Check(Near(spell, 1.545, 1e-6) && Near(auto, 1.095, 1e-6) && hits == (109, 7, 312, 37),
-                          $"worn 0.45 + passives 0.095: spells × 1.545 (bolt 109, tick 7, FLAMEDASH 312 / 37), autos × 1.095 (got {spell:0.####}, {auto:0.####}, {hits})");
+                    Check(Near(spell, 1.545, 1e-6) && Near(auto, 1.545, 1e-6) && hits == (109, 7, 312, 37),
+                          $"worn 0.45 + passives 0.095: spells × 1.545 (bolt 109, tick 7, FLAMEDASH 312 / 37), autos too (got {spell:0.####}, {auto:0.####}, {hits})");
                 else
                     Check(Near(spell, 1.095, 1e-6) && hits.Item1 == 77,
                           $"Combat:GearDamageBonus false: spells × 1.095, the bolt 77 as before (got {spell:0.####}, {hits})");

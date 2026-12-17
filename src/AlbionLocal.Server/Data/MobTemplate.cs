@@ -90,6 +90,11 @@ public sealed record MobTemplate
 
     public float MeleeAttackDamageTime { get; init; }
 
+    /// <summary>&lt;AttackVariations&gt; (15 mobs) and &lt;projectile flyspeed&gt; (m/s; null = none), as a weapon's.</summary>
+    public AttackSeries? Attacks { get; init; }
+
+    public float? ProjectileSpeed { get; init; }
+
     /// <summary>melee, ranged, magic or none.</summary>
     public string AttackType { get; init; } = "none";
 
@@ -291,6 +296,8 @@ public sealed class MobStore
                 AbilityPower = F("abilitypower"),
                 MeleeAttackDamageTime = F("meleeattackdamagetime"),
                 AttackType = S("attacktype") ?? "none",
+                Attacks = AttackSeries.Read(e, numbers, name),
+                ProjectileSpeed = AttackSeries.ProjectileSpeed(e, numbers, name),
                 AggroRadius = F("aggroradius"),
                 AggroConeAngle = cone ? coneAngle : 0,
                 AggroConeLength = cone ? coneLength : 0,

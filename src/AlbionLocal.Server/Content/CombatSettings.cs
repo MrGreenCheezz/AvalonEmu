@@ -15,11 +15,14 @@ public sealed record CombatSettings
 {
     public static CombatSettings Default { get; } = new();
 
-    /// <summary>m/s of a ranged or magic auto-attack's projectile (20; SPEC §5b.5, §5d.1 "use 20 m/s when the mob has no projectile data").</summary>
+    /// <summary>m/s of a ranged or magic auto-attack's projectile when the weapon or mob has no &lt;projectile&gt; (20, the client's default flyspeed).</summary>
     public float AutoAttackProjectileSpeed { get; init; } = 20;
 
-    /// <summary>Damage factor per combo index by item uniquename pattern (<see cref="GameData.Glob"/>), first match wins (SPEC §9 Q9).</summary>
-    public IReadOnlyList<(string Pattern, float[] Factors)> ComboDamage { get; init; } = [("T?_MAIN_FIRESTAFF*", [1, 1, 2.2f])];
+    /// <summary>
+    /// Damage factor per combo index by item uniquename pattern (<see cref="GameData.Glob"/>), first match wins: overrides of the
+    /// weapons' own series (<see cref="Data.AttackSeries"/>, client-gaps SPEC §4). None by default.
+    /// </summary>
+    public IReadOnlyList<(string Pattern, float[] Factors)> ComboDamage { get; init; } = [];
 
     /// <summary>How long a mob's loot bag stays (120 s, SPEC §5c.4).</summary>
     public TimeSpan LootBagTime { get; init; } = TimeSpan.FromSeconds(120);
@@ -71,13 +74,16 @@ public sealed record CombatSettings
     /// <summary>Whether mobs cast the spells of their &lt;AI&gt; (stageD mobspells, BehaviourAI; on). Off: they fight as in 5d (.mob spells on|off).</summary>
     public bool MobSpells { get; init; } = true;
 
-    /// <summary>The factor of combo index <paramref name="combo"/> for weapon <paramref name="item"/> (null = bare hands): 1 unless the table says otherwise.</summary>
-    public float Combo(string? item, int combo)
+    /// <summary>Whether area effects grow with the units they reach (<see cref="Systems.AoeEscalation"/>; on, the client's spell data).</summary>
+    public bool AoeEscalation { get; init; } = true;
+
+    /// <summary>The table's factor of combo index <paramref name="combo"/> for weapon <paramref name="item"/> (null = bare hands); null = not in the table, the weapon's own.</summary>
+    public float? Combo(string? item, int combo)
     {
-        if (item is null) return 1;
+        if (item is null) return null;
         foreach (var (pattern, factors) in ComboDamage)
             if (GameData.Glob(pattern, item)) return combo >= 0 && combo < factors.Length ? factors[combo] : 1;
-        return 1;
+        return null;
     }
 
     public static CombatSettings Load(string path)
@@ -91,7 +97,7 @@ public sealed record CombatSettings
         {
             var settings = Parse(File.ReadAllText(path), path);
             Log.Info("content", string.Create(CultureInfo.InvariantCulture,
-                $"combat: auto-attack projectiles {settings.AutoAttackProjectileSpeed} m/s, {settings.ComboDamage.Count} combo table(s), loot bags {settings.LootBagTime.TotalSeconds} s"));
+                $"combat: auto-attack projectiles {settings.AutoAttackProjectileSpeed} m/s, {settings.ComboDamage.Count} combo override(s), loot bags {settings.LootBagTime.TotalSeconds} s"));
             return settings;
         }
         catch (Exception e) when (e is JsonException or InvalidDataException or InvalidOperationException or FormatException)
@@ -105,7 +111,7 @@ public sealed record CombatSettings
     /// The file: { "AutoAttackProjectileSpeed": n, "ComboDamage": { "&lt;pattern&gt;": [f0, f1, f2], … }, "LootBagSeconds": n,
     /// "LootRangeSlack": n, "MobMoveResendSeconds": n, "MobReaimDistance": n, "MobReactionSeconds": n, "MobLeashNoHitSeconds": n,
     /// "MobReturnBuffDelaySeconds": n, "MobHomeClearDelaySeconds": n, "MobAiThinkSeconds": n, "MobAiChanceRerollSeconds": n,
-    /// "MobSpells": true|false }.
+    /// "MobSpells": true|false, "AoeEscalation": true|false }.
     /// </summary>
     public static CombatSettings Parse(string text, string path)
     {
@@ -117,6 +123,8 @@ public sealed record CombatSettings
             v.TryGetSingle(out var f) && f > 0 ? f : throw new InvalidDataException($"{key}: {v} is not a positive number");
         float NotNegative(JsonElement v, string key) =>
             v.TryGetSingle(out var f) && f >= 0 ? f : throw new InvalidDataException($"{key}: {v} is not 0 or more");
+        bool Flag(JsonElement v, string key) =>
+            v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : throw new InvalidDataException($"{key}: {v} is not true or false");
         foreach (var p in root.EnumerateObject())
         {
             switch (p.Name)
@@ -131,9 +139,8 @@ public sealed record CombatSettings
                 case "MobHomeClearDelaySeconds": s = s with { MobHomeClearDelay = TimeSpan.FromSeconds(NotNegative(p.Value, p.Name)) }; break;
                 case "MobAiThinkSeconds": s = s with { MobAiThink = TimeSpan.FromSeconds(Positive(p.Value, p.Name)) }; break;
                 case "MobAiChanceRerollSeconds": s = s with { MobAiChanceReroll = TimeSpan.FromSeconds(NotNegative(p.Value, p.Name)) }; break;
-                case "MobSpells":
-                    s = s with { MobSpells = p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False ? p.Value.GetBoolean() : throw new InvalidDataException($"MobSpells: {p.Value} is not true or false") };
-                    break;
+                case "MobSpells": s = s with { MobSpells = Flag(p.Value, p.Name) }; break;
+                case "AoeEscalation": s = s with { AoeEscalation = Flag(p.Value, p.Name) }; break;
                 case "LootRangeSlack":
                     s = s with { LootRangeSlack = p.Value.TryGetSingle(out var slack) && slack >= 0 ? slack : throw new InvalidDataException($"LootRangeSlack: {p.Value} is not 0 or more") };
                     break;

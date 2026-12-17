@@ -227,6 +227,33 @@ public sealed record PvpDeathSettings(ItemLossRule AliveToDead, ItemLossRule Kno
 }
 
 /// <summary>
+/// One &lt;ZergDebuff&gt;&lt;allies&gt; row (client-gaps SPEC §6): from <see cref="Allies"/> members of an alliance in the cluster on, their debuff and
+/// what it leaves of their damage and crowd control times, and the same amplified (homesickness).
+/// </summary>
+public sealed record DisarrayRow(int Allies, string Debuff, double Damage, double Cc, string AmplifiedDebuff, double AmplifiedDamage, double AmplifiedCc);
+
+/// <summary>gamedata.xml &lt;ZergDebuff checkfrequency="20" mountdisarrayfreeallotment="15"&gt; with its 99 rows (<see cref="Systems.Disarray"/>).</summary>
+public sealed record DisarraySettings(double CheckSeconds, int FreeMountCost, IReadOnlyList<DisarrayRow> Rows)
+{
+    /// <summary>Without the client's data: no Disarray.</summary>
+    public static DisarraySettings None { get; } = new(20, 15, []);
+
+    /// <summary>The level (1 = the first row, 0 = none) of <paramref name="allies"/> members riding battle mounts of <paramref name="mountCost"/> in all.</summary>
+    public int LevelOf(int allies, int mountCost) =>
+        Math.Min(Rows.Count, Rows.Count(r => r.Allies <= allies) + Math.Max(0, mountCost - FreeMountCost));
+
+    internal static DisarraySettings Read(XElement gamedata)
+    {
+        if (gamedata.Descendants("ZergDebuff").FirstOrDefault() is not { } e) return None;
+        static double N(XElement e, string name, double fallback) => PvpDeathSettings.N(e, name, fallback);
+        return new DisarraySettings(N(e, "checkfrequency", None.CheckSeconds), (int)N(e, "mountdisarrayfreeallotment", 0),
+            [.. e.Elements("allies").Select(a => new DisarrayRow((int)N(a, "numbergreaterorequal", int.MaxValue),
+                (string?)a.Attribute("debuff") ?? "", N(a, "damagemodifier", 1), N(a, "ccdurationmodifier", 1),
+                (string?)a.Attribute("amplifieddebuff") ?? "", N(a, "amplifieddamagemodifier", 1), N(a, "amplifiedccdurationmodifier", 1))).OrderBy(r => r.Allies)]);
+    }
+}
+
+/// <summary>
 /// One &lt;PlayerFocusFire&gt;&lt;attackers&gt; row (stageP SPEC §2.3): from <see cref="Attackers"/> distinct attacking players on, the
 /// share of a player hit's damage the target's resilience takes away, by the attacker's weapon (melee, ranged) or on a mounted target.
 /// </summary>

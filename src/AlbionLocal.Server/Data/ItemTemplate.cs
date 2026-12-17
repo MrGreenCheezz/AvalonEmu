@@ -108,6 +108,11 @@ public sealed class ItemTemplate
     /// </summary>
     public UpgradeCost? Upgrade { get; init; }
 
+    /// <summary>A weapon's auto-attack series and its projectile's speed (m/s; null = none, melee), the base item's for @N.</summary>
+    public AttackSeries? Attacks { get; init; }
+
+    public float? ProjectileSpeed { get; init; }
+
     /// <summary>Every attribute of the element (the enchantment's over the item's for @N), raw.</summary>
     public IReadOnlyDictionary<string, string> Attrs { get; init; } = new Dictionary<string, string>();
 
@@ -284,7 +289,8 @@ public sealed record CraftRecipe(double Silver, double Gold, double Time, int Am
             double.TryParse((string?)e.Attribute(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : fallback;
         var resources = e.Elements("craftresource").Select(r => new CraftResource(
             (string?)r.Attribute("uniquename") ?? "", (int)Num(r, "count", 0), (int)Num(r, "enchantmentlevel", 0),
-            (int)Math.Min(int.MaxValue, Num(r, "maxreturnamount", int.MaxValue)))).ToList();
+            (int)Math.Min(int.MaxValue, Num(r, "maxreturnamount", int.MaxValue)),
+            (string?)r.Attribute("preservequality") == "true")).ToList();
         return new CraftRecipe(Num(e, "silver", 0), Num(e, "gold", 0), Num(e, "time", 0), Math.Max(1, (int)Num(e, "amountcrafted", 1)), Num(e, "craftingfocus", 0), resources)
         {
             ForceSingleCraft = (string?)e.Attribute("forcesinglecraft") == "true",
@@ -335,8 +341,9 @@ public sealed record JournalData(string Journal, JournalState State, long MaxFam
 /// </summary>
 public sealed record JournalLoot(string? Item, int Amount, long Silver, double Weight, double Fame);
 
-/// <summary>A craftresource: <see cref="Count"/> × <see cref="Name"/> per craft; <see cref="MaxReturn"/> caps the returned resources (0 = never returned).</summary>
-public sealed record CraftResource(string Name, int Count, int Enchantment, int MaxReturn);
+/// <summary>A craftresource: <see cref="Count"/> × <see cref="Name"/> per craft; <see cref="MaxReturn"/> caps the returned resources (0 = never returned);
+/// <see cref="PreserveQuality"/> (preservequality, only the base capes of the faction and other special capes): the product has this resource's quality.</summary>
+public sealed record CraftResource(string Name, int Count, int Enchantment, int MaxReturn, bool PreserveQuality = false);
 
 /// <summary>
 /// One &lt;upgraderequirements&gt; (client bbu at bdi+0x58): silver and gold in whole units (none in this build's items.xml) and

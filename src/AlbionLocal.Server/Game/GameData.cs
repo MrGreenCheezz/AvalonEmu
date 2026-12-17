@@ -385,6 +385,18 @@ public sealed class GameData
     /// <summary>The death of a lethal cluster (stageE pvp SPEC §4): its item loss events, loot bag times, respawn and kill fame numbers.</summary>
     [JsonIgnore] public PvpDeathSettings PvpDeath { get; init; } = PvpDeathSettings.Default;
 
+    /// <summary>gamedata.xml &lt;ServerSettings&gt;&lt;Logout timeseconds&gt; (60): the logout time of a cluster type without logoutseconds (client-gaps SPEC §1).</summary>
+    [JsonIgnore] public double LogoutSeconds { get; init; } = 60;
+
+    /// <summary>gamedata.xml &lt;AoeEscalation&gt;: between which target counts an area effect grows (1, 7; <see cref="Systems.AoeEscalation"/>).</summary>
+    [JsonIgnore] public (int Min, int Max) AoeEscalation { get; init; } = (1, 7);
+
+    /// <summary>gamedata.xml &lt;DurabilityLoss&gt;: the wear of attacks, spells and received hits by tier (<see cref="Systems.FightWear"/>).</summary>
+    [JsonIgnore] public Systems.FightWearTables FightWear { get; init; } = Systems.FightWearTables.Default;
+
+    /// <summary>gamedata.xml &lt;ZergDebuff&gt;: the levels of Disarray (<see cref="Systems.Disarray"/>).</summary>
+    [JsonIgnore] public DisarraySettings Disarray { get; init; } = DisarraySettings.None;
+
     /// <summary>The PvP details of stageP (SPEC §2): the death recap window, healing sickness and resilience tables.</summary>
     [JsonIgnore] public PvpDetailSettings PvpDetails { get; init; } = PvpDetailSettings.Default;
 
@@ -655,6 +667,11 @@ public sealed class GameData
             KnockedOutLoss = DurabilityLossRule.Read(gamedata.Descendants("AliveToKnockedOut").FirstOrDefault()) ?? DurabilityLossRule.KnockedOut,
             PvpDeath = PvpDeathSettings.Read(gamedata),
             PvpDetails = PvpDetailSettings.Read(gamedata),
+            Disarray = DisarraySettings.Read(gamedata),
+            FightWear = Systems.FightWearTables.Read(gamedata),
+            AoeEscalation = gamedata.Descendants("AoeEscalation").FirstOrDefault() is { } aoe
+                ? ((int)PvpDeathSettings.N(aoe, "defaulttargetcountthresholdmin", 1), (int)PvpDeathSettings.N(aoe, "defaulttargetcountthresholdmax", 7)) : (1, 7),
+            LogoutSeconds = gd.Num(Attr(gamedata.Descendants("Logout").FirstOrDefault() ?? new XElement("none"), "timeseconds"), "timeseconds", "<Logout>", 60),
             AttackDamageTimes = new Dictionary<string, double>(StringComparer.Ordinal)
             {
                 ["melee"] = chars.Num(Attr(dv, "meleeattackdamagetime"), "meleeattackdamagetime", "<DefaultValues>", 0.25),

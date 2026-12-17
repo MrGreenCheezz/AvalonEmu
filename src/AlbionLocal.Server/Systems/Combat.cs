@@ -136,6 +136,15 @@ public static class Combat
     public readonly record struct Weapon(Item? Item, double Damage, double Speed, double Range, string Type, double DamageTimeFactor,
         double ItemPower, CombatProgression? Progression)
     {
+        /// <summary>Its series of swings (items.xml attackvariations); null = every swing alike.</summary>
+        public AttackSeries? Series { get; init; }
+
+        /// <summary>Its projectile's flyspeed (m/s); null = none in the data (melee, or <see cref="Content.CombatSettings.AutoAttackProjectileSpeed"/>).</summary>
+        public float? ProjectileSpeed { get; init; }
+
+        /// <summary>The factors of the swing with combo index <paramref name="combo"/>.</summary>
+        public AttackStep Step(int combo) => Series?[combo] ?? AttackSeries.Plain;
+
         /// <summary>Attack 13 key 3: 1 melee, 2 ranged, 4 magic.</summary>
         public byte AttackType => Type switch { "ranged" => 2, "magic" => 4, _ => 1 };
 
@@ -157,16 +166,16 @@ public static class Combat
         var t = item.Template;
         var type = Attr(t, "attacktype") is { Length: > 0 } a ? a : "melee";
         return new Weapon(item, Number(t, "attackdamage", 0), Number(t, "attackspeed", 1), Number(t, "attackrange", 2), type,
-            Number(t, "attackdamagetimefactor", 1), ItemPower(p, item), ProgressionOf(p.World, item));
+            Number(t, "attackdamagetimefactor", 1), ItemPower(p, item), ProgressionOf(p.World, item)) { Series = t.Attacks, ProjectileSpeed = t.ProjectileSpeed };
     }
 
     /// <summary>The item power of <paramref name="item"/> as worn by <paramref name="p"/> (<see cref="StatCalculator.ItemPower"/>: quality, destiny board, wear); items.xml itempower without game data.</summary>
     /// <remarks>An awakened weapon attuned to <paramref name="p"/> adds its TRAIT_ITEM_POWER (<see cref="Passives.TraitItemPower"/>).</remarks>
-    /// <remarks>StageP: under an arena's item power cap (<see cref="Player.ItemPowerCap"/>) the capped figure, after the modules' hook.</remarks>
-    public static double ItemPower(Player p, Item item)
+    /// <remarks>StageP: under an arena's or the zone's item power cap (<see cref="Player.ItemPowerCap"/>) the capped figure, after the modules' hook; not with <paramref name="capped"/> false (what a window shows).</remarks>
+    public static double ItemPower(Player p, Item item, bool capped = true)
     {
         var ip = p.World.Modules.ItemPower(p, item, ItemPowerOf(p, item)); // Formulas.OnCalcItemPower
-        return p.ItemPowerCap is { } cap ? cap.Apply(ip) : ip;
+        return capped && p.ItemPowerCap is { } cap ? cap.Apply(ip) : ip;
     }
 
     private static double ItemPowerOf(Player p, Item item) =>
@@ -492,6 +501,7 @@ public static class Combat
         if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
             SpellCasts.EndChannel(target, SpellCasts.ChannelEnd.Interrupted);
         Flagging.Interrupt(target, "damage"); // stageE: a flag cast ends (damagecancelscasting)
+        if (damage > 0) FightWear.Struck(target, attacker.Template.Tier, origin);
         if (target.IsMounted)
         {
             Mounts.Damage(target, attacker.Id, damage, type, origin, spell, ticks);

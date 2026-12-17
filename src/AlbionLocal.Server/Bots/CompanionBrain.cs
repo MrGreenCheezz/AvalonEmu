@@ -200,7 +200,7 @@ public sealed class CompanionBrain(BotManager bots, Companions companions) : IBo
             var last = bot.Combat.LastSwing;
             if (last != 0 && ticks < last + SpellCasts.SwingInterval(bot) || SpellEffects.CannotAttack(bot, ticks)) return;
             Knockdown.Acted(bot, "attacks");
-            SpellCasts.Swing(bot, mob, 0, ticks);
+            SpellCasts.Swing(bot, mob, SpellCasts.NextCombo(bot, ticks), ticks);
             return;
         }
         // Into reach: a melee to its weapon's reach, a ranged one to most of its range (it keeps its distance).

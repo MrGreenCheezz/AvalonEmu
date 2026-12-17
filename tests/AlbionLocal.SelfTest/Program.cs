@@ -20,6 +20,7 @@ if (options.Help)
 }
 AlbionTests.ClientGameDataOverride = options.ClientGameData;
 ProtocolTrace.Enabled = options.Trace;
+AlbionLocal.Server.World.DefaultWearRoll = () => 1; // no chance wear in the middle of a checked event order; ClientGapsTest rolls its own
 
 var tests = new List<(string Name, Action Body)>
 {
@@ -134,6 +135,7 @@ tests.AddRange(TradeTest.All);
 tests.AddRange(FocusTest.All);
 tests.AddRange(PvpSpellTest.All);
 tests.AddRange(PvpDetailsTest.All);
+tests.AddRange(ClientGapsTest.All);
 tests.AddRange(ShrineTest.All);
 tests.AddRange(LoreTest.All);
 tests.AddRange(SmugglerTest.All);

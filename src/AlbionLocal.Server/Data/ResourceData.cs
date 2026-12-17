@@ -12,6 +12,9 @@ internal static class XmlAttr
     public static int Int(XElement e, string name, int fallback) =>
         e.Attribute(name)?.Value is { } v && int.TryParse(v.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var i) ? i : fallback;
 
+    public static double Num(XElement e, string name, double fallback) =>
+        double.TryParse((string?)e.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
     public static long Long(XElement e, string name, long fallback) =>
         e.Attribute(name)?.Value is { } v ? long.TryParse(v.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var l) ? l
             : throw new InvalidDataException($"<{e.Name.LocalName}> {name}='{v}' is not an integer") : fallback;
@@ -271,6 +274,7 @@ public sealed class WorldArchetypes
         var spawnBuffs = new Dictionary<string, IReadOnlyList<SpawnBuff>>(StringComparer.Ordinal);
         var tunnels = new Dictionary<string, string>(StringComparer.Ordinal);
         var entry = new Dictionary<string, (double, bool)>(StringComparer.Ordinal);
+        var logout = new Dictionary<string, (double, double)>(StringComparer.Ordinal);
         var noMounts = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in root.Descendants("clustertype"))
         {
@@ -281,6 +285,7 @@ public sealed class WorldArchetypes
             // stageP SPEC §2.4: the spell cooldowns on entering and the short spawn buff of the cluster one comes from
             entry.TryAdd(n, (double.TryParse((string?)e.Attribute("spellcooldownsonenteringseconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cd) ? cd : 0,
                 string.Equals((string?)e.Attribute("hasshortspawnbuffonleave"), "true", StringComparison.OrdinalIgnoreCase)));
+            logout.TryAdd(n, (XmlAttr.Num(e, "logoutseconds", 0), XmlAttr.Num(e, "factionlogoutseconds", 0))); // client-gaps SPEC §1
             // stageH bosses SPEC §4.2: <lootchestspawns><poilootchestspawnlimit upgradelevelindex="1" op="greaterOrEqual" limit="1"/>
             if (e.Element("lootchestspawns")?.Elements("poilootchestspawnlimit").FirstOrDefault() is { } limit
                 && int.TryParse((string?)limit.Attribute("limit"), out var l)) poi.TryAdd(n, l);
@@ -291,7 +296,7 @@ public sealed class WorldArchetypes
         }
         foreach (var e in root.Descendants("archetype"))
             if ((string?)e.Attribute("name") is { } n) archetypes.TryAdd(n, new XElement(e.Name, e.Attributes()));
-        return new WorldArchetypes(of, archetypes) { _poiLimits = poi, _spawnBuffs = spawnBuffs, _tunnels = tunnels, _entry = entry, _noMounts = noMounts };
+        return new WorldArchetypes(of, archetypes) { _poiLimits = poi, _spawnBuffs = spawnBuffs, _tunnels = tunnels, _entry = entry, _noMounts = noMounts, _logout = logout };
     }
 
     private Dictionary<string, string> _tunnels = [];
@@ -300,6 +305,14 @@ public sealed class WorldArchetypes
     private HashSet<string> _noMounts = [];
 
     private Dictionary<string, (double Cooldown, bool ShortOnLeave)> _entry = [];
+
+    private Dictionary<string, (double Seconds, double Faction)> _logout = [];
+
+    /// <summary>
+    /// The clustertype's logoutseconds and factionlogoutseconds (a faction-flagged player's) of world.xml cluster type <paramref name="clusterType"/>;
+    /// 0 = not given, the client's parser default (<see cref="World.LogoutTimeIn"/>).
+    /// </summary>
+    public (double Seconds, double Faction) LogoutOf(string clusterType) => _logout.GetValueOrDefault(clusterType);
 
     /// <summary>
     /// The clustertype's spellcooldownsonenteringseconds of world.xml cluster type <paramref name="clusterType"/> (stageP SPEC §2.4: 15 on the

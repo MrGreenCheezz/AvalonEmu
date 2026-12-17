@@ -366,7 +366,7 @@ public static class AvalonRoadsTest
               $"§7.2: a gank group of 2 through the portal at 2 charges: passed {string.Join(",", both)}, {link.Charges} left, still the group's way inside its window");
 
         // §7.3: the official logout in a road takes 900 s (elsewhere World:LogoutSeconds).
-        Check(world.LogoutTimeIn(roadMap) == TimeSpan.FromSeconds(900) && world.LogoutTimeIn(null) == world.LogoutTime,
+        Check(world.LogoutTimeIn(roadMap) == TimeSpan.FromSeconds(900) && world.LogoutTimeIn(null) == TimeSpan.FromSeconds(10),
               $"§7.3: logout in {road} {world.LogoutTimeIn(roadMap).TotalSeconds} s");
 
         // §7.3: offline 61 minutes in the road: in the respawn city with the loss (equipment kept, worn; a third of 30 ore gone); 30 minutes: stays.
