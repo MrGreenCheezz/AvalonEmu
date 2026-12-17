@@ -28,6 +28,7 @@ public static class ArenaTest
         ("arena: a duel won moves the duel ladder (saved), .ladder and .rating, a 3-player tournament (a bye, a duel decides, the final)", Ladder),
         ("arena: without bots (official, or Arena:Bots on but Bots:Enabled off) a lone registration never gets a match against empty slots", NoBots),
         ("arena: Bots:World:Enabled false with Bots:Arena:Enabled: no city bots, but a lone 1v1 gets a bot opponent; Bots:Arena:Enabled false: none", BotsWithoutWorld),
+        ("arena: a stale dungeon return in a city is cleared and does not block registration", StaleReturn),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -149,6 +150,20 @@ public static class ArenaTest
                   $"in the arena: one arena bot on the other team ({m.Bots.Count}), with Bots:World:Enabled false");
             Cleanup(world, characters, dir);
         }
+    }
+
+    private static void StaleReturn()
+    {
+        var (world, _, dir, characters) = NewWorld();
+        var hero = StarterKit.Default.NewCharacter("Returned");
+        (hero.Cluster, hero.PositionX, hero.PositionY) = ("0000", 5, 5);
+        hero.DungeonReturn = new DungeonReturn("1207", -53, 243, 0);
+        Check(characters.Create(hero), "character with a stale dungeon return created");
+        var (session, peer, _) = Join(world, hero.Id);
+        var registered = Call(world, session, peer, new ArenaRegisterRequest { bo = 1, bp = 2, bq = false, br = [], bs = -1, bt = -1 });
+        Check(registered.ReturnCode == 0 && session.Player!.Character.DungeonReturn is null && Statuses(peer).SequenceEqual([3, 5]),
+              $"a city registration clears the stale return and queues (RC {registered.ReturnCode}, statuses {string.Join(",", Statuses(peer))})");
+        Cleanup(world, characters, dir);
     }
 
     private static void OneVsOne()
