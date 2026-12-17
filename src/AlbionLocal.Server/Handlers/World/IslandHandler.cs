@@ -12,13 +12,18 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
-    private object? _pendingPlanting;
+    /// <summary>BoostFarmable key 2 (pn.a): 1 begins a watering, 2 breaks it off.</summary>
+    private const int BoostCancel = 2;
 
-    private void CancelPendingPlanting(string why)
+    /// <summary>The planting or watering whose bar is running: its timer does nothing once this is another.</summary>
+    private object? _farming;
+
+    /// <summary>The planting or watering under way ends without a result (PR #83): the client's cancel, or the player walks or begins another one.</summary>
+    private void CancelFarming(string why)
     {
-        if (_pendingPlanting is null) return;
-        _pendingPlanting = null;
-        Log.Info(Name, $"planting cancelled: {why}");
+        if (_farming is null) return;
+        _farming = null;
+        Log.Info(Name, $"planting or watering cancelled: {why}");
     }
 
     /// <summary>
@@ -216,7 +221,7 @@ public sealed partial class WorldSession
     private AlbionResponse? PlaceableObjectPlace(PlaceableObjectPlaceRequest req)
     {
         if (Player is not { } p || p.Map is not { } map) return null;
-        CancelPendingPlanting("another placeable action started");
+        CancelFarming("another object is placed");
         // Labourers SPEC §2.3, §1.3: a labourer (the house menu's hire: no item; or a labourer contract) and furniture have their own way.
         if (world.Islands.LabourerType(req.x8) is not null) return PlaceLabourer(p, map, req);
         if (p.Inventory.Bag.Find(req.x7) is not { } stack)
@@ -234,12 +239,11 @@ public sealed partial class WorldSession
             return null;
         }
         Systems.Mounts.BeforeAction(p, "plants");
-        var pending = new object();
-        _pendingPlanting = pending;
+        var pending = _farming = new object();
         map.Timers.At(world.Clock.Now + Systems.Islands.PlaceTime, () =>
         {
-            if (_pendingPlanting != pending) return;
-            _pendingPlanting = null;
+            if (_farming != pending) return;
+            _farming = null;
             if (Player != p || p.Map != map || building.Map != map) return;
             var seed = stack.Template;
             var at = p.Inventory.Bag.IndexOf(stack);
@@ -265,11 +269,11 @@ public sealed partial class WorldSession
         return null;
     }
 
-    /// <summary>PlaceableObjectPlaceCancel (op 70, y8): the client stopped its placement bar, so nothing planted.</summary>
+    /// <summary>PlaceableObjectPlaceCancel (op 70, y8, no fields; sent when the client's placement bar is broken off, cvf.ah6 0x1809cdbf0): nothing is planted.</summary>
     [Handles(OperationCodes.PlaceableObjectPlaceCancel, Status = SessionStatus.InWorld, Quiet = true)]
     private AlbionResponse? PlaceableObjectPlaceCancel(PlaceableObjectPlaceCancelRequest req)
     {
-        CancelPendingPlanting("cancelled by the client");
+        CancelFarming("by the client");
         return null;
     }
 
@@ -278,12 +282,15 @@ public sealed partial class WorldSession
     /// watering of an own crop (<see cref="Systems.Islands.CheckBoost"/>). The player dismounts; after activefarmactiondurationseconds (1 s)
     /// CraftingFocusUpdate {0 player, 1 now, 2 −cost, 3 the focus left}, the crop's FarmableObjectInfo (13 now, 14 its waterings) and the
     /// BoostFarmable event {0 player, 1 the request's byte, 2 3 (finished), 3 the crop, 4 its building type, 6 the request's stamp + 1 s}.
-    /// Refused: nothing.
+    /// Refused: nothing. Key 2 = 2 without a crop is the client's cancel of its bar (cuh.ah6 0x1809bdf20 → c32.bz 0x180a64940): the watering ends
+    /// without a result and takes no focus.
     /// </summary>
     [Handles(OperationCodes.BoostFarmable, Status = SessionStatus.InWorld)]
     private AlbionResponse? BoostFarmable(BoostFarmableRequest req)
     {
         if (Player is not { } p || p.Map is not { } map) return null;
+        CancelFarming(req.cs == BoostCancel ? "by the client" : "another watering begins");
+        if (req.cs == BoostCancel) return null;
         var (crop, _, why) = world.Islands.CheckBoost(p, req.ct);
         if (crop is null)
         {
@@ -292,8 +299,11 @@ public sealed partial class WorldSession
         }
         Systems.Mounts.BeforeAction(p, "waters");
         var duration = TimeSpan.FromSeconds(crop.Seed.Farm?.ActionSeconds ?? crop.Seed.Animal!.ActionSeconds);
+        var pending = _farming = new object();
         map.Timers.At(world.Clock.Now + duration, () =>
         {
+            if (_farming != pending) return;
+            _farming = null;
             if (Player != p || p.Map != map || crop.Map != map) return;
             var (again, cost, late) = world.Islands.CheckBoost(p, crop.Id);
             if (again is null)

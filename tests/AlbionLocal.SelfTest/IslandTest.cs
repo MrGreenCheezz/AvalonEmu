@@ -354,10 +354,16 @@ public static class IslandTest
               && foi.Parameters[12] is 1f && foi.Parameters[13] is long.MinValue && foi.Parameters[5] is long p5 && p5 == crop.Crop.Planted,
               $"planted after 1 s: stack 2, slot +6/0, NewBuilding {{2 665, 3 the seed, 26, 28}}, FOI keys {{0, 5, 12 1.0, 13 MinValue}} without 4/14 (got {string.Join(",", foiKeys)})");
 
+        // A watering the client breaks off (key 2 = 2, no crop) takes no focus.
+        Call(s4, peer4, new BoostFarmableRequest { wf = world.GameNow, cr = 9, cs = 1, ct = crop!.Id }, 122);
+        Call(s4, peer4, new BoostFarmableRequest { wf = world.GameNow, cs = 2 }, 123);
+        Tick(TimeSpan.FromSeconds(1));
+        Check(me.Character.CraftingFocus == 5000 && crop.Crop.Boosts == 0, $"a cancelled watering: focus still 5000, not watered (got {me.Character.CraftingFocus}, {crop.Crop.Boosts})");
+
         // Watering (§3.4) after 1 s: focus 5000 → 4000, FOI 14 = 1, event 320 {2 3, 4 665, 6 the stamp + 1 s}; a second one refused.
         events = peer4.Events.Count;
         var stamp = world.GameNow;
-        Call(s4, peer4, new BoostFarmableRequest { wf = stamp, cr = 1, cs = 1, ct = crop!.Id }, 14);
+        Call(s4, peer4, new BoostFarmableRequest { wf = stamp, cr = 1, cs = 1, ct = crop.Id }, 14);
         Tick(TimeSpan.FromSeconds(1));
         var boost = peer4.Events.Skip(events).FirstOrDefault(e => Code(e) == (int)EventCodes.BoostFarmable) is { } be ? Fill<BoostFarmableEvent>(be.Parameters) : null;
         Call(s4, peer4, new BoostFarmableRequest { wf = world.GameNow, cr = 2, cs = 1, ct = crop.Id }, 15);
