@@ -546,6 +546,7 @@ edit. Under `Preset: official`, config keys keep many of the server's own additi
 |---|---|
 | `data/albionlocal.db` | The SQLite database: accounts, characters, guilds, market and all other saved state. **Back this up** |
 | `data/server.log` | The log (`Log:File`). The log never shows passwords |
+| `data/server.log.lock` | An empty file that keeps a second server from writing the same log. It stays after a stop; leave it |
 | `data/clientdata.json` | The client build and GameData hashes of the last start, used to warn about changes |
 | `data/backups/` | Database backups, `albionlocal-yyyyMMdd-HHmmss.db` |
 

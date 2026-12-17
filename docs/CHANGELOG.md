@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-17 — Dungeon entrances drawn as a cyan square, stack merging, log file ownership
+
+One issue and two pull requests. Both pull requests are merged as they came, after a review and a full self-test run; the two other changes are the maintainers'. No schema change, no new configuration keys. Checked in the game client only where a line says so.
+
+- **Random dungeon entrances** (issue #76): most group dungeon entrances in T4 to T8 zones, and all elite Avalonian ones, showed as a flat cyan square. 23 exit names (`T4_HERETIC` to `T8_MORGANA`, `T6_AVALON_ELITE` to `T8_AVALON_ELITE`) stand in both exit lists of randomdungeons.xml, and the server sent the fixed exit, with the marker tile as its model, where the random one belongs. They now go out as random exits with their own entrance, as in the official captures.
+- **Stack merging** (PR #73): an item dragged or shift-clicked onto a matching stack joins it, in the bag and in the bank, instead of swapping places with it. What does not fit stays in the source stack, and a full stack refuses the move; the client's own container code does the same. A refused attempt to equip a stack no longer makes the worn weapon and off-hand vanish until the next login. Checked in the client by the contributor.
+- **Potion and food slots**: both slots take a stack of up to 10 again, the limit of the game data. Since equipment stacks came in on 2026-11-17 every stack was refused there. From a larger stack 10 go into the slot and the rest stays in the bag.
+- **Log file** (PR #77): a separate lock file (`data/server.log.lock`) decides which server owns the log. On Linux a second server could open and rotate the log of a running one.
+
+Thanks to JumpingY for the report and to ConPon-C for the pull requests.
+
 ## 2026-12-12 — Community pull requests: blinks, duels, party and friend portraits, friendly NPC targets
 
 Eight pull requests. Six are merged as they came, after a review, a check against the client's code or the captures where a change rests on them, and a full self-test run. Two went in with a maintainers' change on top; their lines say what was changed. No schema change. Checked in the game client only where a line says so.

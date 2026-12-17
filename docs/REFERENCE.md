@@ -1663,9 +1663,10 @@ server build refuses the converted file).
   else loses 30 % (60 %) of its full durability [inferred meaning of gamedata durabilityloss]. Kept over relogs (database v48+).
   Not done: the HUD buff icon (spell OVER_CHARGED) and the activation animation are the client's own or not sent.
 - **Equipment stacks** (SPEC §4): equal weapons and armour pieces stack up to 999 (the client's default) when you stack them
-  ("stack all", a split onto a stack, a loot item dropped onto a stack): same item and enchantment, quality, exact durability and
+  ("stack all", a split onto a stack, an item dragged or shift-clicked onto a stack): same item and enchantment, quality, exact durability and
   spell choice, neither awakened nor overcharged — stricter than the client, which merges durability in percent steps. New items
-  (crafts, loot, purchases) never join an existing stack by themselves; a stack never goes into the equipment (split one off),
+  (crafts, loot, purchases) never join an existing stack by themselves; a stack never goes into the equipment (split one off;
+  only potions and food do, up to characters.xml maxpotionslotstacksize / maxfoodslotstacksize = 10, the rest stays in the bag),
   cannot be awakened, and splits keep quality, durability and spells. Mounts, tracking toolkits and transformation weapons stay
   single. Not done: a split straight out of a loot container.
 - **Shops:** buying at an NPC shop is a craft at it (the client's "buy"): FARMING_MERCHANT sells seeds, baby animals and
