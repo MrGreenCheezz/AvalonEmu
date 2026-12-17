@@ -218,14 +218,64 @@ public static class CommandTest
         {
             Log.SetFile(path, rotateBytes: 50);
             Check(Read(path + ".1").StartsWith("xxx") && Read(path).StartsWith("---- "), "a file over the limit is renamed to .1 when opened");
-            try
+            void CheckLocked()
             {
-                using var other = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-                Check(false, "a second writer opened the log");
+                var blocked = false;
+                try
+                {
+                    using var otherLock = new FileStream(path + ".lock",
+                        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException) { blocked = true; }
+                Check(blocked, "a second logger acquired the ownership lock");
             }
-            catch (IOException) { }
+
+            CheckLocked();
+
+            // Windows also enforces write sharing on the log itself.
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    using var other = new FileStream(path, FileMode.Append,
+                        FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                    Check(false, "a second writer opened the log");
+                }
+                catch (IOException) { }
+            }
             Log.Always("test", "a line that crosses the limit");
             Check(Read(path + ".1").Contains("a line that crosses the limit") && Read(path).Length == 0, "and again when a line crosses it");
+
+            // Rotation must not release ownership.
+            CheckLocked();
+
+            // Closing the logger releases ownership.
+            Log.SetFile(null);
+            File.WriteAllText(path, new string('y', 60));
+            var current = Read(path);
+            var archived = Read(path + ".1");
+            using (var owner = new FileStream(path + ".lock",
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Log.SetFile(path, rotateBytes: 50);
+                Log.Always("test", "a competing logger");
+                Check(Read(path) == current && Read(path + ".1") == archived,
+                      "a competing logger cannot modify or rotate the log");
+            }
+
+            // The logger can reopen after ownership is released.
+            Log.SetFile(path, rotateBytes: 1024);
+            Log.Always("test", "ownership restored");
+            Check(Read(path).Contains("ownership restored"),
+                  "logging resumes after ownership is released");
+            CheckLocked();
+
+            // A failed log open must not leave ownership behind.
+            var unavailable = Path.Combine(dir, "unavailable.log");
+            Directory.CreateDirectory(unavailable);
+            Log.SetFile(unavailable);
+            using var released = new FileStream(unavailable + ".lock",
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
         finally
         {
