@@ -36,6 +36,7 @@ public sealed partial class WorldSession
         if (player.Combat.Down is not null) return new GenericResponse { ReturnCode = Knockdown.MoveRefused };
         var walks = req.v6 is [var px, var py] && Knockdown.Walks(new Vector2(px, py), req.v8 is [var wx, var wy] ? new Vector2(wx, wy) : null);
         if (walks && (SpellEffects.Stunned(player, world.GameNow) || SpellEffects.Rooted(player, world.GameNow))) return null;
+        if (walks) CancelPendingPlanting("the player walks");
         if (!SpellMovement.AcceptMove(player, req.wb, world.GameNow, req.v6 is [var ex, var ey] ? new Vector2(ex, ey) : null)) return null; // on a dash or blink: its key-6 echo ends the lock
         if (BlockedMove(player, req.v6) is { } last) { Correct(player, last, req.v6); return null; }
         if (walks && player.Combat.Channel is { Info.AllowMovement: false }) SpellCasts.EndChannel(player, SpellCasts.ChannelEnd.Cancelled);

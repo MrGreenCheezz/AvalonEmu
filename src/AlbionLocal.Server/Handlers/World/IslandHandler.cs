@@ -12,6 +12,15 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
+    private object? _pendingPlanting;
+
+    private void CancelPendingPlanting(string why)
+    {
+        if (_pendingPlanting is null) return;
+        _pendingPlanting = null;
+        Log.Info(Name, $"planting cancelled: {why}");
+    }
+
     /// <summary>
     /// GetIslandInfos (op 218, request without fields, response afw; stageH islands SPEC §1.2): asked when the island merchant's or the
     /// island travel point's window opens and again after a journey. The player's islands (<see cref="Systems.Islands.Infos"/>); none =
@@ -207,6 +216,7 @@ public sealed partial class WorldSession
     private AlbionResponse? PlaceableObjectPlace(PlaceableObjectPlaceRequest req)
     {
         if (Player is not { } p || p.Map is not { } map) return null;
+        CancelPendingPlanting("another placeable action started");
         // Labourers SPEC §2.3, §1.3: a labourer (the house menu's hire: no item; or a labourer contract) and furniture have their own way.
         if (world.Islands.LabourerType(req.x8) is not null) return PlaceLabourer(p, map, req);
         if (p.Inventory.Bag.Find(req.x7) is not { } stack)
@@ -224,8 +234,12 @@ public sealed partial class WorldSession
             return null;
         }
         Systems.Mounts.BeforeAction(p, "plants");
+        var pending = new object();
+        _pendingPlanting = pending;
         map.Timers.At(world.Clock.Now + Systems.Islands.PlaceTime, () =>
         {
+            if (_pendingPlanting != pending) return;
+            _pendingPlanting = null;
             if (Player != p || p.Map != map || building.Map != map) return;
             var seed = stack.Template;
             var at = p.Inventory.Bag.IndexOf(stack);
@@ -248,6 +262,14 @@ public sealed partial class WorldSession
             world.Islands.Plant(map, building, seed, slot);
             world.Saves.SaveNow(p.Character); // the crop is stored at once: so is the seed it took
         });
+        return null;
+    }
+
+    /// <summary>PlaceableObjectPlaceCancel (op 70, y8): the client stopped its placement bar, so nothing planted.</summary>
+    [Handles(OperationCodes.PlaceableObjectPlaceCancel, Status = SessionStatus.InWorld, Quiet = true)]
+    private AlbionResponse? PlaceableObjectPlaceCancel(PlaceableObjectPlaceCancelRequest req)
+    {
+        CancelPendingPlanting("cancelled by the client");
         return null;
     }
 
