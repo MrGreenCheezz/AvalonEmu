@@ -37,11 +37,34 @@ public static class EffectsBatch3Test
         ("spells-bosses: AXETHROW_EFFECT -160 -> -220 with 2 AXE_BLEED (IfCharge), IfTargetHealthPercentage, IfChannelTick modulo, IfTargetMobCategory/Tier, a gathering tome, a fame buff", ConditionsAndTomes),
         ("spells2: AFTER_IMAGE stores its area's centre (tag IMAGE); AFTER_IMAGE_RETURN (storedtarget) is cast there, teleports back and removes it", StoredTargets),
         ("equipment fixes: ENIGMA_BLADE's successful direct hit unlocks and casts its mainhand2 blink; a miss unlocks nothing", EnigmaBlinkUnlock),
+        ("effects: applied spells run their onSuccessfullHit follow-ups, restoring Shapeshifter Q/W ferocity stacks", AppliedSpellSuccessfulHit),
         ("equipment fixes: BLOODTHIRSTYBLADE heals from actual player and mob health loss, victim update first", BloodthirstyBladeSteal),
         ("equipment fixes: DYNAMIC_CURSE_LEATHER steals each DoT tick's actual mitigated health loss", DynamicCurseLeatherSteal),
         ("equipment fixes: PUNCHCOMBO_EFFECT bypasses target armour", PunchComboIgnoresArmor),
         ("equipment fixes: SACRIFICE_HEAL pays unscaled true self damage before healing its ally", SacrificeHeal),
     ];
+
+    private static void AppliedSpellSuccessfulHit()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, _, me) = arena.Join("Ferocity", new InventoryItem("T4_MAIN_SWORD"));
+        var map = world.Maps.Find("0204")!;
+        var wolf = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
+        var q = T("SHAPE_Q_DAMAGE_AND_SHIELD");
+        var w = T("SHAPE_W_DAMAGE_AOE");
+        var stack = T("SHAPE_FEROCITY_STACK");
+
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, q, 1, 100, wolf, wolf.Position, world.GameNow), q);
+        var afterQ = me.Effects.Find(stack.Id, me.Id)?.Stacks ?? 0;
+        lock (world.Sync)
+            SpellCasts.Execute(new SpellCasts.SpellContext(me, map, w, 2, 100, wolf, wolf.Position, world.GameNow), w);
+        arena.Run(0.5);
+        var afterW = me.Effects.Find(stack.Id, me.Id)?.Stacks ?? 0;
+        Check(afterQ > 0 && afterW > afterQ,
+              $"SHAPE_Q_DAMAGE_AND_SHIELD and SHAPE_W_DAMAGE_AOE's applied-spell events add ferocity ({afterQ} -> {afterW})");
+    }
 
     private static void DynamicCurseLeatherSteal()
     {

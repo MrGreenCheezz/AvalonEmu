@@ -32,6 +32,7 @@ public static class SpellCheckTest
         ("spell check §2.26: whom TIME_FREEZE and FROZEN_CRYSTAL stun cannot be hurt meanwhile, a mob out of time can", Frozen),
         ("spell check §2.26: AUTOFIRE2's sixth shot explodes, the third FROST_BITE stuns, the first storm charge of the crystal mace gives 6 m, the third SEARING_FLAME hit the furious one", Counted),
         ("spell check §2.29-2.30: a Shadow Panther has its own bars, armour, strikes, passives and spells, for late comers too, and the half of its health; a polymorph takes only the spells", Forms),
+        ("spell check §2.13, §2.29: a bear's W opens its roar for 8 s and waits 7 s when that lapses or as long as the roar, a knockdown gives the own body back (PR #87)", BearWindow),
         ("spell check §2.26: a hit's nodes see the charges the nodes before them took, and the spells it applies run after them, one by one", Order),
         ("spell check §2.29: an imp with three charges survives its death out of its form, a werewolf's torn enemy leaves a blood pool behind it", Rebirth),
         ("spell check §2.31-2.33: PANTHER_CLAWS' missing health is capped on mobs, the struck one is not in SHAPE_Q_CAST's cone, the sculpture explodes from afar, the imp goes to its orb", Follow),
@@ -720,6 +721,43 @@ public static class SpellCheckTest
             && Press(watcher, 0, "FIRESTAFFBOLT2", me).Why == CastRefusal.Transformed, $"a plate wearer is a toad that casts nothing: {Show(Since(other, mark))}");
         arena.Run(2.6);
         Check(Since(other, mark).Count(e => e.Code == EventCodes.TransformationEnd) == 1 && watcher.Effects.Spells.Count == 0, $"for 2.5 s: {List(watcher)}");
+    }
+
+    private static void BearWindow()
+    {
+        using var arena = new Arena();
+        var world = arena.World;
+        var (_, peer, me) = arena.Join("Bear", new InventoryItem("T5_2H_SHAPESHIFTER_SET3"));
+        Run(me, "SHAPESHIFT_BEAR", null);
+        var ahead = At(me) + new Vector2(10, 0);
+        Check(Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why == CastRefusal.NoCharges, "the bear's W takes 2 charges of ferocity");
+        void Ferocity()
+        {
+            var stack = T("SHAPE_FEROCITY_STACK");
+            for (var i = 0; i < 3; i++)
+                lock (world.Sync) SpellEffects.Apply(world, me, stack, me.Id, 100, 100, world.GameNow, [.. stack.Effects.Select((node, k) => SpellEffects.Make(world, me, 100, 100, node, k, me, world.GameNow))]);
+        }
+        Ferocity();
+        var went = Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why;
+        Check(went == CastRefusal.None, $"with them it goes off ({went}, {List(me)})");
+        arena.Run(0.4);
+        Check(me.Combat.Multi.GetValueOrDefault((byte)16) is { Spell.Name: "BEAR_ROAR", Timeout: 7 } && Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why == CastRefusal.NotInSlot, "its slot is the roar's, not the dash's");
+        arena.Run(8.5);
+        Ferocity();
+        Check(Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why == CastRefusal.Cooldown && !me.Combat.Multi.ContainsKey(16) && Near(Left(me, "BEAR_DASH_THROUGH"), 0.3 + 8 + 7 - 8.9),
+              $"the window lapsed: 7 s from its end ({Left(me, "BEAR_DASH_THROUGH"):0.0} s left)");
+        arena.Run(6.5);
+        Check(Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why == CastRefusal.None, "the W again");
+        arena.Run(0.4);
+        Check(Press(me, 16, "BEAR_ROAR").Why == CastRefusal.None, "the roar");
+        arena.Run(0.7);
+        Ferocity();
+        Check(!me.Combat.Multi.ContainsKey(16) && Near(Left(me, "BEAR_DASH_THROUGH"), 18, 0.4) && Press(me, 16, "BEAR_DASH_THROUGH", aim: ahead).Why == CastRefusal.Cooldown,
+              $"the dash waits as long as the roar ({Left(me, "BEAR_DASH_THROUGH"):0.0} s)");
+
+        var mark = peer.Events.Count;
+        lock (world.Sync) Knockdown.Start(me, me.Id, "@self", world.GameNow);
+        Check(me.Effects.Find(T("SHAPESHIFT_BEAR").Id, me.Id) is null && Since(peer, mark).Any(e => e.Code == EventCodes.TransformationEnd && L(e.P, 1) == 4), $"knocked down: TransformationEnd 4 (got {Show(Since(peer, mark))})");
     }
 
     private static void Order()
