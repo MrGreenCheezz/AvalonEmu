@@ -83,16 +83,37 @@ public static class Combat
     /// section's same-named progression^(IP/100) (<see cref="GameData.BonusProgression"/>: offhand 1.16, every other section 1, so a
     /// chest's value counts raw); the raw values without game data; 0 without any.
     /// </summary>
-    public static double Worn(Player p, string attribute)
+    public static double Worn(Player p, string attribute) => Worn(p, attribute, static (data, stats, attribute, d, ip) =>
+        data?.BonusProgression(stats!, attribute) is { } prog && prog != 1 ? d * Scale(prog, ip()) : d);
+
+    /// <summary>Whether a buff of <paramref name="type"/> is a reduction that counts as a rate (<see cref="Rate"/>).</summary>
+    internal static bool IsRate(string type) => type is "magiccooldownreduction" or "magiccasttimereduction";
+
+    /// <summary>
+    /// What a cast time or cooldown reduction of <paramref name="reduction"/> adds to the rate: 1 / (1 − r) − 1, so that one alone makes the time
+    /// 1 − r (the client's own MagicCoolDownReductionAdjusted, work/stats-verify-code/d4; 0.05 → factor 0.95 recorded).
+    /// </summary>
+    internal static double Rate(double reduction) => 1 / Math.Max(0.01, 1 - reduction) - 1;
+
+    /// <summary>
+    /// The speed of <paramref name="p"/>'s casts or cooldowns (<paramref name="attribute"/> magiccasttimereduction / magiccooldownreduction): 1 + Σ
+    /// the rates (<see cref="Rate"/>) of its buffs and passives + its worn items' own: a torch, a Mistcaller, a tome: 1 − (1 − rate)^(IP/100)
+    /// (bej.a_5 0x180624200). Recorded: 0.0096 at item power 860.9 → factor 0.9255533. Not below 0.01.
+    /// </summary>
+    internal static double Haste(Player p, string attribute, long now) => Math.Max(0.01, 1 + (p.Effects.Idle ? 0 : p.Effects.Sum(attribute, now))
+        + Worn(p, attribute, static (data, stats, attribute, d, ip) => data is not null && stats is not null && data.RateGrows(stats, attribute)
+            ? 1 - Math.Pow(1 - Rate(d), ip() / 100) : Rate(d)));
+
+    private static double Worn(Player p, string attribute, Func<GameData?, ItemData?, string, double, Func<double>, double> value)
     {
+        if (Shapes.Full(p) is { } form) return Shapes.Worn(p.World, form, attribute); // the form's own in place of the items'
         var sum = 0.0;
         var e = p.Inventory.Equipment;
         var data = p.World.GameData;
         for (var s = 0; s < Math.Min(Passives.Slots, e.Size); s++)
             if (e[s] is { } item && item.Template.Attrs.GetValueOrDefault(attribute) is { Length: > 0 } v
                 && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d != 0)
-                sum += data?.Item(item.Template.Index) is { } stats && data.BonusProgression(stats, attribute) is var prog && prog != 1
-                    ? d * Scale(prog, ItemPower(p, item)) : d;
+                sum += value(data?.Item(item.Template.Index) is null ? null : data, data?.Item(item.Template.Index), attribute, d, () => ItemPower(p, item));
         return sum;
     }
 
@@ -155,8 +176,20 @@ public static class Combat
         public HitOrigin Origin => Type == "melee" ? HitOrigin.MeleeAutoAttack : HitOrigin.RangedAutoAttack;
     }
 
+    /// <remarks>The range × (1 + Σ attackrangebonus): GIANTSTEPS 0.5, SPIRITSPEAR 0.4, UNDEADARROWS 0.35, PASSIVE_ARCANE_ATTACKBUFF 0.33 (spell-check SPEC §2.23).</remarks>
     public static Weapon WeaponOf(Player p)
     {
+        var weapon = OwnWeaponOf(p);
+        return p.Effects.Idle ? weapon : weapon with { Range = weapon.Range * Math.Max(0, 1 + p.Effects.Sum("attackrangebonus", p.World.GameNow)) };
+    }
+
+    /// <summary><paramref name="threat"/> × (1 + Σ threatbonus, its worn shield's 0.04 too) of <paramref name="by"/>, for its damage and its heals: PASSIVE_PLATEARMOR_THREATGENERATION and THREATENINGSTRIKE_HAMMER 4 ("by 400%"; spell-check SPEC §2.23).</summary>
+    internal static double ThreatOf(Player by, double threat) =>
+        threat * Math.Max(0, 1 + (by.Effects.Idle ? 0 : by.Effects.Sum("threatbonus", by.World.GameNow)) + Worn(by, "threatbonus"));
+
+    private static Weapon OwnWeaponOf(Player p)
+    {
+        if (Shapes.Full(p) is { } form) return Shapes.Weapon(p.World, form);
         var data = p.World.GameData;
         if (p.Inventory.Equipment[0] is not { } item)
         {
@@ -219,28 +252,31 @@ public static class Combat
 
     /// <summary>
     /// The energy a cast of <paramref name="spell"/> granted by <paramref name="item"/> costs <paramref name="p"/>: a share of
-    /// its max energy for energyusageisrelative (LIFESAVIOR 0.15 → 44 of 293), else <see cref="PlayerEnergyCost"/>.
+    /// its max energy for energyusageisrelative (LIFESAVIOR 0.15 → 44 of 293), else <see cref="PlayerEnergyCost"/>; × (1 − Σ
+    /// energycostreduction) of its passives, buffs and worn items (the Avalonian shield −0.02), not below 0 (PASSIVE_REDUCED_ENERGYCOST 0.06, SPEEDCASTER 0.7, PERPETUALENERGY 99:
+    /// free; analysis/work/spell-check SPEC §2.4).
     /// </summary>
     public static int EnergyCost(Player p, SpellTemplate spell, Item? item)
     {
         if (spell.EnergyUsage <= 0) return 0;
-        if (spell.EnergyUsageIsRelative) return (int)Math.Round(spell.EnergyUsage * p.Energy.Max);
+        var usage = spell.EnergyUsage * Math.Max(0, 1 - (p.Effects.Idle ? 0 : p.Effects.Sum("energycostreduction", p.World.GameNow)) - Worn(p, "energycostreduction"));
+        if (spell.EnergyUsageIsRelative) return (int)Math.Round(usage * p.Energy.Max);
         return item is not null && ProgressionOf(p.World, item) is { } prog
-            ? PlayerEnergyCost(spell.EnergyUsage, prog.Energy, ItemPower(p, item))
-            : (int)Math.Round(spell.EnergyUsage);
+            ? PlayerEnergyCost(usage, prog.Energy, ItemPower(p, item))
+            : (int)Math.Round(usage);
     }
 
     /// <summary>
     /// The item that grants the spell in CharacterSpellSlot <paramref name="slot"/> (<see cref="Network.WorldSession.SpellSlots"/>):
     /// 0-2 the main hand (2 the off hand when the main hand has fewer than 3 active slots), 3 the armor, 4 the head, 5 the
-    /// shoes, 12 the potion, 13 the food.
+    /// shoes, 12 the potion, 13 the food; a form's (<see cref="Shape.FirstSlot"/>+) come from the main hand, the shapeshifter's staff.
     /// </summary>
     public static Item? SpellSource(Inventory inventory, int slot)
     {
         var e = inventory.Equipment;
         return slot switch
         {
-            0 or 1 => e[0],
+            0 or 1 or >= Shape.FirstSlot and < Shape.FirstSlot + Shape.SlotCount => e[0],
             2 => e[0] is { Active.Length: >= 3 } main ? main : e[1],
             3 => e[3],
             4 => e[2],
@@ -383,7 +419,7 @@ public static class Combat
         if (credit is null) return;
         if (target.Foes is { } foes && !foes(credit)) return; // stageQ: a tower's or faction camp's guard takes hits from the players it fights only
         if (attacker.IsCompanion) amount *= world.Config.Companions.DamageFactor;
-        var damage = Math.Max(0, Rounded(amount * SpellEffects.TakenFactor(target, fromPlayer: true, ticks)));
+        var damage = Math.Max(0, Rounded(amount * SpellEffects.TakenFactor(target, fromPlayer: true, ticks) * SoulLinks.KeptDamage(world, target, origin, ticks)));
         if (world.Modules.BeforeDamage(attacker, target, ref damage, type, origin, spell, hit)) return; // the modules' Combat.OnBeforeDamage
         if (target.TargetId == 0) target.TargetId = attacker.Id;
         if (attacker.Map == map) EnterCombat(attacker, target);
@@ -420,14 +456,15 @@ public static class Combat
                 if (damage > 0) SoulLinks.DamageTaken(world, target, credit, damage, type, origin, ticks);
                 if (world.MobAi && attacker.Map == map)
                 {
-                    target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage)); // Formulas.OnCalcThreat
+                    target.AI.OnDamaged(attacker, ThreatOf(attacker, world.Modules.Threat(attacker, target, damage))); // Formulas.OnCalcThreat
                     if (attacker.IsCompanion) world.Companions.Threat(attacker, target, damage); // a tank's Companions:TankThreatFactor
                 }
             }
         }
+        if (!target.Dead) SpellEvents.Received(target, attacker, origin, reflectable: true, ticks);
         // The attacker's triggers (applyeffectoneventactive, stageD SPEC §3.5), after the hit, the killing one too.
         SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
-        if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
+        if (SpellEvents.Direct(origin)) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
         Passives.OnHit(attacker, raw, origin, ticks); // healonhit(passive), stageD effects batch 2
     }
 
@@ -466,7 +503,7 @@ public static class Combat
             {
                 map.SendToObservers(target, update);
                 SpellEffects.Break(world, target, "damage", ticks);
-                if (world.MobAi) target.AI.OnDamaged(attacker, world.Modules.Threat(attacker, target, damage));
+                if (world.MobAi) target.AI.OnDamaged(attacker, ThreatOf(attacker, world.Modules.Threat(attacker, target, damage)));
             }
         }
     }
@@ -494,7 +531,8 @@ public static class Combat
         var before = target.Health.At(ticks);
         if (before <= 0) return;
         var world = target.World;
-        var damage = Math.Max(0, Rounded(amount * SpellEffects.TakenFactor(target, fromPlayer: false, ticks, target.Defense.DefenseVsMobs)));
+        var damage = Math.Max(0, Rounded(amount * SpellEffects.TakenFactor(target, fromPlayer: false, ticks, target.Defense.DefenseVsMobs)
+            * SoulLinks.KeptDamage(world, target, origin, ticks)));
         if (world.Modules.BeforeDamage(attacker, target, ref damage, type, origin, spell, null)) return; // the modules' Combat.OnBeforeDamage
         EnterCombat(target, attacker, hit: true);
         // notinterruptible (HYPER_FOCUS) keeps a damagecancelscasting channel too, as it does for stuns (the client side not captured).
@@ -505,6 +543,8 @@ public static class Combat
         if (target.IsMounted)
         {
             Mounts.Damage(target, attacker.Id, damage, type, origin, spell, ticks);
+            SpellEvents.MountReceived(target, attacker, origin, ticks);
+            Dealt();
             return;
         }
         var raw = damage;
@@ -530,13 +570,22 @@ public static class Combat
         if (left > 0)
         {
             // The player's triggers (applyeffectoneventactive: ENRAGE, stageD SPEC §3.5), after the hit.
-            SpellEffects.Trigger(target, "ReceiveDamage", attacker, ticks);
-            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", attacker, ticks);
+            SpellEvents.Received(target, attacker, origin, reflectable, ticks);
+            Dealt();
             return;
         }
         var tag = attacker.Template.NameLocaTag ?? attacker.Template.Name;
         Knockdown.Start(target, attacker.Id, tag.StartsWith('@') ? tag : "@" + tag, ticks);
         KnockdownWear(target, ticks);
+        Dealt();
+
+        // The mob's own triggers (MOB_ANNIVERSARY_BLOODLUST: DoDirectDamage), as a player's.
+        void Dealt()
+        {
+            if (attacker.Dead || attacker.Effects.Count == 0) return;
+            SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
+            if (SpellEvents.Direct(origin)) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
+        }
     }
 
     /// <summary>Pve:KnockdownWear: the share of its items' durability a PvE knockdown just begun takes (0 = none, as official).</summary>
@@ -592,8 +641,7 @@ public static class Combat
         SpellEffects.Break(world, target, "damage", ticks);
         if (left > 0)
         {
-            SpellEffects.Trigger(target, "ReceiveDamage", target, ticks);
-            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", target, ticks);
+            SpellEvents.Received(target, target, origin, reflectable: false, ticks);
             return;
         }
         Knockdown.Start(target, target.Id, target.Character.Name, ticks);
@@ -628,6 +676,7 @@ public static class Combat
     {
         if (target.Map is null || target.Combat.Down is not null || SpellEffects.CannotBeHealed(target, ticks)) return;
         if (target.World.Modules.BeforeHeal(caster, target, ref amount, origin, spell)) return; // the modules' Combat.OnBeforeHeal
+        if (!linked) amount *= SoulLinks.KeptHealing(target.World, target, ticks);
         var before = target.Health.At(ticks);
         var after = Math.Min(target.Health.Max, before + Math.Max(0, origin == HitOrigin.OverTime ? (float)amount : Rounded(amount)));
         target.Health.Set(after, Math.Max(ticks, target.Health.Stamp));
@@ -637,7 +686,7 @@ public static class Combat
         target.World.Modules.HealthChanged(target, before, after, caster.Id, spell, origin); // Units.OnHealthChange
         DeathRecaps.Hit(target, caster, spell, origin, after - before, ticks); // stageP: heals in the death recap
         if (!linked && after > before) SoulLinks.HealReceived(target.World, target, after - before, ticks); // a share is never shared again
-        if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, after - before);
+        if (target.World.MobAi && target.Map is { } map) AI.MobAI.Healed(map, caster, target, ThreatOf(caster, after - before));
     }
 
     // ---- death (SPEC §5c.1) ----
@@ -697,6 +746,7 @@ public static class Combat
         mob.TargetId = 0;
         mob.Health.RegenPerSecond = 0;
         mob.Effects.Clear(); // its debuffs and the damage over time end (the death clear below tells the clients)
+        Shapes.Sync(world, mob);
         Summons.SummonerGone(world, map, mob); // its adds go (ttlaftercasterdeath, stageD effects batch 3)
         var danger = DangerOf(world, map);
         // 1. The rewards of the killer (5c: the last hitter only); its party members near the mob share the fame (stageD party SPEC §5).
@@ -998,6 +1048,12 @@ public static class Combat
     internal static RegenerationHealthChangedEvent RegenerationChanged(Player p, long now) => new()
     {
         ddn = p.Id, dtt = now, dtu = p.Health.At(now), dtv = p.Health.Max, dtx = p.Health.RegenPerSecond, dty = now,
+    };
+
+    /// <summary>RegenerationEnergyChanged (92, ayk), as <see cref="RegenerationChanged"/> for the energy.</summary>
+    internal static RegenerationEnergyChangedEvent EnergyRegenerationChanged(Player p, long now) => new()
+    {
+        ddn = p.Id, dtn = now, dto = p.Energy.At(now), dtp = p.Energy.Max, dtr = p.Energy.RegenPerSecond, dts = now,
     };
 
     /// <summary>

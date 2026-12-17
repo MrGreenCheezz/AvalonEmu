@@ -167,6 +167,7 @@ public static class PvpSpellTest
         var orb = T("ARCANEORB2_EFFECT");
         var other = arena.Spawn("T4_MOB_UNDEAD_SOLDIER_VETERAN", new Vector2(-6, 0)); // a fresh mob, out of the arrow's way
         Hit(arena, me, orb, other);
+        arena.Run(0.2); // the silence's own hitdelay 0.1
         bool Has(string name) => other.Effects.Spells.Any(s => s.Spell.Name == name);
         Check(Has("ARCANEORB2_SILENCE_MOBS") && !Has("ARCANEORB2_SILENCE_PLAYERS"),
               $"ARCANEORB2_EFFECT on a mob: ARCANEORB2_SILENCE_MOBS and not _PLAYERS (got {string.Join(", ", other.Effects.Spells.Select(s => s.Spell.Name))})");
@@ -293,9 +294,9 @@ public static class PvpSpellTest
         }
         Check(copiedCast is not null, $"the copied W MAGICSHOCK is independent from Q's cooldown (got {copiedWhy})");
         arena.Run(0.4);
-        Check(me.Combat.SlotCooldowns.TryGetValue(1, out var slotCooldown) && slotCooldown.End > world.GameNow && slotCooldown.End <= world.GameNow + SpellCasts.Seconds(5.1)
-              && !me.Combat.Multi.ContainsKey(1),
-              $"the copied W cast starts W's own cooldown and closes the Mimic window (slot {slotCooldown.End - world.GameNow} ticks left)");
+        var slotReady = me.Combat.Cooldowns.GetValueOrDefault((short)slots[1]);
+        Check(slotReady > world.GameNow && slotReady <= world.GameNow + SpellCasts.Seconds(5.1) && !me.Combat.Multi.ContainsKey(1),
+              $"the copied W cast starts W's own cooldown and closes the Mimic window (slot {slotReady - world.GameNow} ticks left)");
     }
 
     private static void SelfCastKey()

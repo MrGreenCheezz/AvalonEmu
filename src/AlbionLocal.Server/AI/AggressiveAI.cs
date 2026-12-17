@@ -477,6 +477,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         {
             if (generation != _generation || Me.Dead || Me.Removed || State != MobState.Combat || !Valid(target, map)) return;
             if (melee && Vector2.Distance(Me.Position, target.PositionAt(DateTime.UtcNow)) > Reach(world) + SpellCasts.RangeTolerance) return;
+            SpellEffects.Trigger(Me, "AutoAttack", target, impact); // the on-hit spells of demons, Avalonians, … (spell-check SPEC §2.9)
             Combat.DamagePlayer(Me, target, t.AttackDamage * step.Damage * SpellEffects.DealtFactor(Me, spell: false, effect, vsPlayer: true, damageAt) * Combat.ResistanceOf(target, effect),
                 effect, origin, -1, damageAt);
         });
@@ -567,6 +568,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         }
         // The players' damage over time and debuffs end with the reset (the buff's list, then the arrival's clear, tell the clients).
         Me.Effects.Clear();
+        Shapes.Sync(world, Me);
         if (Me.LevelBuff is not null) SpawnManager.LevelBuff(map, Me, world, fill: false); // stageG: keeponretreat, in the list the return buff sends
         Me.Motion.Rescale();
         var buff = ReturnHomeBuff.Of(world, t.ReturnHomeSpell);
@@ -626,6 +628,7 @@ public class AggressiveAI(Mob me) : MobAI(me)
         Me.Energy.Set(Me.Energy.Max, now);
         map.SendToObservers(Me, RegenerationCombo(Me, now));
         Me.Effects.Clear();
+        Shapes.Sync(world, Me);
         Me.Health.Fill(SpellEffects.MobMaxHealth(Me, now), t.HitPointsRegeneration, now); // a world boss's HealthFactor stays (stageH)
         SpawnManager.LevelBuff(map, Me, world); // stageG: a dungeon level's buff stays (keeponretreat), the health full at its maximum
         Me.Energy.Fill(t.EnergyMax, t.EnergyRegeneration, now);

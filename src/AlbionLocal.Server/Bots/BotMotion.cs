@@ -150,7 +150,7 @@ public sealed class BotMotion
 
     /// <summary>The walk speed now: 5.5 m/s × the movespeed factor (0 while knocked down, stunned or rooted).</summary>
     private static float Speed(Player bot, long ticks) =>
-        bot.Combat.Down is not null ? 0 : Player.DefaultSpeed * Systems.SpellEffects.SpeedFactor(bot, ticks);
+        bot.Combat.Down is not null ? 0 : bot.WalkSpeed * Systems.SpellEffects.SpeedFactor(bot, ticks);
 
     /// <summary>The sample of the leg to the next waypoint from <paramref name="from"/>.</summary>
     private void Leg(Player bot, Vector2 from, BotManager bots)

@@ -53,6 +53,18 @@ public sealed class PlayerCombat
     /// <summary>GameTimeStamp each spell (by id) may be cast again from: cast end + recastdelay × the cooldown factor (SPEC §5b.3).</summary>
     public Dictionary<short, long> Cooldowns { get; } = [];
 
+    /// <summary>
+    /// How long each of <see cref="Cooldowns"/> is as a whole, in ticks (the client's a48 +0x88: its cooldown × the cooldown factor): what a relative
+    /// resetcooldowns takes its share of (spell-check SPEC §2.11).
+    /// </summary>
+    public Dictionary<short, long> CooldownSpans { get; } = [];
+
+    /// <summary>
+    /// How fast the cooldowns run, 1 = as ever (<see cref="Systems.SpellCasts.CooldownRateOf"/> when the stats were last worked out, FLARE_EFFECT
+    /// 0.34; <see cref="Systems.SpellCasts.CooldownRate"/>); 0 = not worked out yet.
+    /// </summary>
+    public double CooldownRate { get; set; }
+
     /// <summary>What hit it in the death recap window (stageP SPEC §2.1, <see cref="Systems.DeathRecaps"/>), frozen at a knockdown or death.</summary>
     public Systems.DeathRecaps.Record Recap { get; } = new();
 
@@ -66,9 +78,9 @@ public sealed class PlayerCombat
     internal (int Level, long Until) FocusFire { get; set; }
 
     /// <summary>
-    /// The cooldowns per CharacterSpellSlot (the client's a48[30]): potion/food slots whose spell changes with the item in them,
-    /// and multispell slots whose copied spell must not share the cooldown of the same spell in its native slot (MIMIC's MAGICSHOCK).
-    /// A swapped potion or copied ability does not skip the slot's cooldown. Saved with the character (<see cref="Game.Character.Cooldowns"/>)
+    /// The cooldowns per CharacterSpellSlot (the client's a48[30]) of the potion and food slots, whose spell changes with the item in them:
+    /// a swapped potion does not skip the slot's cooldown. A multispell's follow-up (MIMIC's MAGICSHOCK) puts the slot's own spell on
+    /// cooldown instead (<see cref="PendingCast.Base"/>). Saved with the character (<see cref="Game.Character.Cooldowns"/>)
     /// and sent at Join as SpellCooldownUpdate (249).
     /// </summary>
     public Dictionary<byte, SlotCooldown> SlotCooldowns { get; } = [];
@@ -182,6 +194,21 @@ public sealed record PendingCast(SpellTemplate Spell, byte Slot, byte Counter, I
     public double CcAbilityPower { get; init; } = AbilityPower;
 
     public bool MountSpell { get; init; }
+
+    /// <summary>
+    /// The spell its slot holds by itself (0: <see cref="Spell"/>): the client has one cooldown per slot, so a multispell's follow-up waits for
+    /// and starts that spell's (spell-check SPEC §2.13).
+    /// </summary>
+    public short Base { get; init; }
+
+    /// <summary>
+    /// Where a targetingtype="positionthenrotation" spell goes off, <see cref="Aim"/> then being the point it is turned to (CastStart op key 7,
+    /// event key 3; spell-check SPEC §2.16); null for every other one.
+    /// </summary>
+    public Vector2? Place { get; init; }
+
+    /// <summary>The spell whose cooldown the cast starts.</summary>
+    public short CooldownId => Base > 0 ? Base : Spell.Id;
 }
 
 /// <summary>

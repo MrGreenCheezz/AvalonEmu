@@ -85,48 +85,89 @@ public static class SpellMovement
     }
 
     /// <summary>
-    /// The time of a knockback or pull path (its listed duration, SPEC §5.1): knockback distance / movespeed; pull from
-    /// <paramref name="target"/> to enddistance from <paramref name="caster"/> at movespeed. 0 = no move.
+    /// The time of a knockback or pull path (SPEC §5.1): knockback distance (7.5 without one, the client's bkm) / movespeed, before
+    /// the crowd control scaling (<see cref="SpellEffects.Make"/>); pull from <paramref name="target"/> to enddistance (0 without one;
+    /// a negative one goes past it) from <paramref name="toward"/> (<see cref="PullTo"/>; null = <paramref name="caster"/>) at movespeed. 0 = no move.
     /// </summary>
-    public static double Seconds(XElement node, IUnit caster, IUnit target, long now)
+    public static double Seconds(XElement node, IUnit caster, IUnit target, long now, Vector2? toward = null)
     {
         var speed = SpellTemplate.Float(node, "movespeed", 10);
         if (speed <= 0) return 0;
-        if (node.Name.LocalName == "knockback") return SpellTemplate.Float(node, "distance") / speed;
-        if (caster == target) return 0;
-        var length = Vector2.Distance(PositionOf(caster, now), PositionOf(target, now)) - SpellTemplate.Float(node, "enddistance", 1);
-        return Math.Max(0, length) / speed;
+        if (node.Name.LocalName == "knockback") return SpellTemplate.Float(node, "distance", 7.5f) / speed;
+        var length = Vector2.Distance(toward ?? PositionOf(caster, now), PositionOf(target, now));
+        if (length < 0.01f) return 0; // it stands there: no line to move along
+        return Math.Max(0, length - SpellTemplate.Float(node, "enddistance")) / speed;
     }
 
     /// <summary>
+    /// Where a pull goes (pullwhere, the client's bk1: ToCaster without one, ToOriginalCasterPosition, ToTarget, ToSpellEffectArea,
+    /// ToSpellEffectAreaCollider; spell-check SPEC §2.7): <paramref name="target"/>, what the spell acts on, for ToTarget (the dashes onto
+    /// an enemy: the caster pulls itself), the area's centre <paramref name="source"/>, else the caster: its original position is where it
+    /// stands as the hit pushes, before the same hit's blink (SWAP).
+    /// </summary>
+    public static Vector2 PullTo(XElement node, Vector2 caster, Vector2 target, Vector2? source) =>
+        ((string?)node.Attribute("pullwhere"))?.ToLowerInvariant() switch
+        {
+            "totarget" => target,
+            "tospelleffectarea" or "tospelleffectareacollider" => source ?? target,
+            _ => caster,
+        };
+
+    /// <summary><see cref="PullTo(XElement, Vector2, Vector2, Vector2?)"/> of a player's spell context.</summary>
+    internal static Vector2 PullTo(SpellCasts.SpellContext c, XElement node) =>
+        PullTo(node, PositionOf(c.Caster, c.Ticks), PositionOf(c.Unit, c.Ticks), c.Source);
+
+    /// <summary>
+    /// The endeffect of a knockback or pull of <paramref name="spell"/> (SKILLSHOT_PULL_EFFECT2's root, BACK_SLASH_END); null = none. One the
+    /// spell applies itself too (VACUUMSLASH_DMG: the pull's endeffect and an applyspell over the same radius) is left to that, else a pulled
+    /// enemy would take the described damage twice [assume].
+    /// </summary>
+    internal static SpellTemplate? EndEffectOf(World world, SpellTemplate spell, XElement node) =>
+        (string?)node.Attribute("endeffect") is { Length: > 0 } name
+        && !spell.Effects.Any(e => e.Name.LocalName == "applyspell" && (string?)e.Attribute("spell") == name) ? world.Spells?.Template(name) : null;
+
+    /// <summary>
     /// A knockback, pull or fear on <paramref name="unit"/> by the hit <paramref name="c"/> of <paramref name="spell"/>
-    /// (<paramref name="sub"/> listed with its time already, <see cref="SpellEffects.Make"/>): away from <paramref name="source"/> (the
-    /// area centre or the caster; FromCollisionPoint is read as that too) for a knockback (distance at movespeed), toward the caster to
-    /// enddistance for a pull, away from the source for a fear (initialdirection awayfromsource; random: any way) at movespeed, else
-    /// the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the listed time. <paramref name="fromArea"/>: no key 9.
-    /// A path stopped by terrain runs its node's collisioneffect on collisioneffecttarget.
+    /// (<paramref name="sub"/> with its time already, <see cref="SpellEffects.Make"/>): a knockback the distance of that time at movespeed,
+    /// fromwhere (the client's bkm; spell-check SPEC §2.7) FromCaster away from the caster, CastDirection and ParentCastDirection along
+    /// <paramref name="direction"/> (the root cast's; null, without a cast: as the next), FromCollisionPoint (the default) away from
+    /// <paramref name="source"/> (the area's centre, else the caster), the caster itself away from the point it aimed at
+    /// <paramref name="point"/> (captured: MOUNTSPELL_HERETIC_MULE_JUMPSHOT 19 m straight back from the aim); a pull to
+    /// <paramref name="toward"/> (<see cref="PullTo"/>; null = the caster) less enddistance; a fear away from the source (initialdirection
+    /// awayfromsource; random: any way) at movespeed, else the unit's attackmovespeed (movespeedpreset run: the T4 soldier's 6.5), for the
+    /// listed time. <paramref name="fromArea"/>: no key 9. <paramref name="run"/> runs a spell on a unit at a point and time: the node's
+    /// collisioneffect when terrain stops the path, its endeffect (<see cref="EndEffectOf"/>) at the end; collisioneffecttarget and
+    /// endeffecttarget moving (the default) or caster.
     /// </summary>
     public static void Push(World world, IUnit caster, SpellTemplate spell, SubEffect sub, IUnit unit, Vector2 source, long start,
-        bool fromArea, SpellCasts.SpellContext? sourceContext = null)
+        bool fromArea, Action<SpellTemplate, IUnit, Vector2, long>? run = null, Vector2? toward = null, Vector2? direction = null, Vector2? point = null)
     {
         if (unit.Map is not { } map || sub.DurationMs <= 0) return;
         var node = sub.Node;
         var tag = sub.Tag;
         var here = PositionOf(unit, start);
         var seconds = sub.DurationMs / 1000.0;
+        var ahead = direction is { } d && d.LengthSquared() > 1e-6f ? Vector2.Normalize(d) : Facing(caster is Player cp ? cp.Facing : caster is Mob cm ? cm.Direction : 0);
+        var from = tag != "knockback" ? "" : ((string?)node.Attribute("fromwhere"))?.ToLowerInvariant() ?? "fromcollisionpoint";
+        if (from == "fromcaster") source = PositionOf(caster, start);
+        else if (from == "fromcollisionpoint" && unit == caster) source = point ?? here;
         var away = here - source;
-        var dir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : Facing(caster is Player cp ? cp.Facing : caster is Mob cm ? cm.Direction : 0);
+        // No line from the source: the way the caster faces; the caster itself goes back.
+        var dir = from is "castdirection" or "parentcastdirection" && direction is not null ? ahead
+            : away.LengthSquared() > 1e-4f ? Vector2.Normalize(away) : unit == caster ? -ahead : ahead;
         float speed;
         Vector2 to;
         switch (tag)
         {
             case "knockback":
                 speed = SpellTemplate.Float(node, "movespeed", 10);
-                to = here + dir * SpellTemplate.Float(node, "distance");
+                to = here + dir * (float)(speed * seconds);
                 break;
             case "pull":
                 speed = SpellTemplate.Float(node, "movespeed", 10);
-                to = here - dir * (float)(speed * seconds);
+                var line = (toward ?? PositionOf(caster, start)) - here;
+                if (line.LengthSquared() < 1e-6f) return;
+                to = here + Vector2.Normalize(line) * (float)(speed * seconds);
                 break;
             default:
                 if ((string?)node.Attribute("initialdirection") == "random")
@@ -135,7 +176,7 @@ public static class SpellMovement
                     dir = new Vector2((float)Math.Sin(a), (float)Math.Cos(a));
                 }
                 speed = SpellTemplate.Float(node, "movespeed") is > 0 and var s ? s
-                    : unit is Mob m ? m.Template.AttackMoveSpeed : Player.DefaultSpeed;
+                    : unit is Mob m ? m.Template.AttackMoveSpeed : ((Player)unit).WalkSpeed;
                 to = here + dir * (float)(speed * seconds);
                 break;
         }
@@ -146,32 +187,14 @@ public static class SpellMovement
             ? Math.Max(1, (long)Math.Round(Vector2.Distance(here, to) / speed * 1000))
             : sub.DurationMs;
         var move = new ForcedMove(KindOf(tag), start, start + durationMs * TimeSpan.TicksPerMillisecond, here, to, speed, spell.Id, (byte)sub.Index);
-        Action? onCollision = null;
-        if (collided
-            && (string?)node.Attribute("collisioneffect") is { Length: > 0 } collisionName
-            && world.Spells?.Template(collisionName) is { } collisionSpell
-            && sourceContext is { } context)
+        var collision = collided && (string?)node.Attribute("collisioneffect") is { Length: > 0 } collisionName ? world.Spells?.Template(collisionName) : null;
+        var end = EndEffectOf(world, spell, node);
+        IUnit On(string attribute) => string.Equals((string?)node.Attribute(attribute), "caster", StringComparison.OrdinalIgnoreCase) ? caster : unit;
+        Start(world, unit, move, fromArea ? 0 : caster.Id, run is null || (collision is null && end is null) ? null : () =>
         {
-            var target = (string?)node.Attribute("collisioneffecttarget") switch
-            {
-                "moving" => unit,
-                "caster" => caster,
-                _ => unit,
-            };
-            onCollision = () =>
-            {
-                if (unit.Map != map) return;
-                SpellCasts.Execute(context with
-                {
-                    Map = map,
-                    Target = target,
-                    Point = to,
-                    Ticks = move.End,
-                    Depth = context.Depth + 1,
-                }, collisionSpell);
-            };
-        }
-        Start(world, unit, move, fromArea ? 0 : caster.Id, onCollision);
+            if (collision is not null && unit.Map == map) run(collision, On("collisioneffecttarget"), to, move.End);
+            if (end is not null && unit.Map == map) run(end, On("endeffecttarget"), to, move.End);
+        });
     }
 
     /// <summary>
@@ -292,7 +315,13 @@ public static class SpellMovement
         var max = SpellTemplate.Float(node, "maxdistance") is > 0 and var m ? m : spell.CastRange;
         length = Math.Max(SpellTemplate.Float(node, "mindistance"), length);
         if (max > 0) length = Math.Min(max, length);
-        if (length <= 0.01f) return;
+        if (length <= 0.01f)
+        {
+            // Already there: the endeffect runs on the spot.
+            if ((string?)node.Attribute("endeffect") is { Length: > 0 } none && world.Spells?.Template(none) is { } at)
+                map.Timers.At(world.Now, () => EndEffect(c, at, new ForcedMove(0, c.Ticks, c.Ticks, here, here, speed, spell.Id, (byte)index)));
+            return;
+        }
         var to = Stopped(world, map, here, here + dir * length);
         var travelled = Vector2.Distance(here, to);
         var endEffect = (string?)node.Attribute("endeffect") is { Length: > 0 } name ? world.Spells?.Template(name) : null;
@@ -474,8 +503,10 @@ public static class SpellMovement
     {
         var p = c.Caster;
         if (p.Map != c.Map || p.Combat.Down is not null) return;
-        p.SendAround(new CastSpellEvent { ddn = p.Id, bvw = p.Id, bvx = move.To, bvy = effect.Id, bvz = move.End, bv0 = move.End, Extra = new() { [6] = (byte)0 } });
-        SpellCasts.Execute(c with { Target = null, Point = move.To, Ticks = move.End, Depth = c.Depth + 1 }, effect);
+        var context = c with { Target = null, Point = move.To, Ticks = move.End, Depth = c.Depth + 1 };
+        // Key 5 its hit: SPINNING_SMASH_END (hitdelay 0.5) end + 500 ms, as captured.
+        p.SendAround(new CastSpellEvent { ddn = p.Id, bvw = p.Id, bvx = move.To, bvy = effect.Id, bvz = move.End, bv0 = move.End + SpellCasts.Seconds(SpellCasts.Lag(context, effect)), Extra = new() { [6] = (byte)0 } });
+        SpellCasts.Execute(context, effect);
     }
 
     /// <summary>

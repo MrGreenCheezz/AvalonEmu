@@ -98,6 +98,9 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// <summary>The usual walking speed of the captured NewCharacter key 20, for a player who has not moved yet.</summary>
     public const float DefaultSpeed = 5.5f;
 
+    /// <summary>Its walking speed before the buffs: 5.5 m/s, in a shapeshifter form the form's (the rock elemental's 4.5).</summary>
+    public float WalkSpeed => Systems.Shapes.Full(this) is { } form ? (float)form.Shape.Number("movespeed", DefaultSpeed) : DefaultSpeed;
+
     /// <summary>
     /// The direction the player faces, degrees: key 2 of its last Move, until then the Join's key 10. A travel-point
     /// journey keeps it (its Join key 10 is the last Move's direction, capture 002835).
@@ -396,6 +399,7 @@ public sealed class Player(WorldSession session, World world, long id, Character
         var s = World.StatCalculator is { } calculator && Progression is { } progression
             ? calculator.Compute(Inventory.EquippedItems(), progression.Levels, ItemPowerCap)
             : CharacterStats.Naked;
+        if (Systems.Shapes.Full(this) is { } form) s = Systems.Shapes.Stats(World, form, s); // the form's own bars, not the items'
         if (Effects.Idle) return s;
         var now = World.GameNow;
         float Buffed(float value, string flat, string bonus) => (float)((value + Effects.Sum(flat, now)) * Math.Max(0, 1 + Effects.Sum(bonus, now)));
@@ -413,7 +417,8 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// scaled unless Combat:GearArmor is false); without destiny levels (no <see cref="Progression"/>) the items at their own item power.
     /// </summary>
     public DefenseStats ComputeDefense() =>
-        World.StatCalculator is { } calculator
+        Systems.Shapes.Full(this) is { } form ? Systems.Shapes.Defense(World, form)
+        : World.StatCalculator is { } calculator
             ? calculator.Defense(Inventory.EquippedItems(), Progression?.Levels ?? NoLevels, World.Config.GearArmor, ItemPowerCap)
             : DefenseStats.None;
 
@@ -428,16 +433,18 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// In combat the health regeneration stays 0 (<see cref="PlayerCombat"/>).
     /// Returns whether the player's own bars changed (maximum or regeneration of health or energy), i.e. whether
     /// RegenerationPlayerComboChanged (96) is due: a mount, bag or food move changes at most the mount bar and sends
-    /// none (113433). Known deviation: a change refills all three bars (current = the new maximum, stamp = now; every
-    /// captured swap happened at full health), while the official server keeps the current values, the mount's too, and
-    /// regenerates them (114814). In combat (mobs hit back since 5d) health and energy keep their current values, clamped
-    /// to the new maxima, so a gear swap mid-fight heals nothing; so do they while knocked down (stage 5e), with the knockdown's
-    /// regeneration worked out again for the new maximum. <paramref name="keep"/> (a buff came or went, stageD effects SPEC
-    /// §3.1): the current values are kept out of combat too. Stage I: a bot's maximum health × Bots:Combat:HealthFactor.
+    /// none (113433). Health and energy keep their share of the maximum whatever changed it, up or down, a buff, gear or a shapeshifter form:
+    /// recorded for 12 of 12 changes at part health (844/2285 → 938/2539, 2604/2720 → 2344/2448), the gear swaps all at full; the client's texts
+    /// say the same ("Max and current Health increased by", @SPELLS_STATUS_MAXHEALTH_INCREASED; spell-check SPEC §2.30). Knocked down (stage
+    /// 5e) the knockdown's regeneration is worked out again for the new maximum. <paramref name="keep"/> (a buff came or went) matters to the
+    /// mount bar alone. Stage I: a bot's maximum health × Bots:Combat:HealthFactor.
     /// </summary>
     public bool RecalculateStats(long now, bool keep = false)
     {
+        Systems.Shapes.Unequipped(this);
+        Systems.Shapes.Sync(World, this);
         World.Modules.MainHand(this); // the modules' Items.OnWeaponSwap
+        Systems.SpellCasts.CooldownRate(this, now);
         Defense = ComputeDefense();
         var s = ComputeStats();
         // StageN companions: Companions:HealthFactor instead of the world bots' Bots:Combat:HealthFactor.
@@ -449,28 +456,28 @@ public sealed class Player(WorldSession session, World world, long id, Character
         var healthRegen = Combat.Down is not null ? Systems.Knockdown.Regeneration(this, s.MaxHealth) : Combat.InCombat ? 0 : s.HealthRegen;
         var changed = Health.Max != s.MaxHealth || Health.RegenPerSecond != healthRegen
             || Energy.Max != s.MaxEnergy || Energy.RegenPerSecond != s.EnergyRegen;
-        static void Keep(ref ResourceBar bar, float max, float regen, long now)
+        static void Keep(ref ResourceBar bar, float max, float regen, long now, bool share = false)
         {
-            var value = bar.At(now);
+            var value = share ? bar.At(now) * (max / bar.Max) : bar.At(now);
             bar.Max = max;
             bar.RegenPerSecond = regen;
             bar.Set(Math.Min(value, max), Math.Max(now, bar.Stamp));
         }
-        if (changed && (keep || Combat.InCombat || Combat.Down is not null))
+        if (changed && Health.Max > 0 && Energy.Max > 0)
         {
-            Keep(ref Health, s.MaxHealth, healthRegen, now);
-            Keep(ref Energy, s.MaxEnergy, s.EnergyRegen, now);
+            Keep(ref Health, s.MaxHealth, healthRegen, now, share: true);
+            Keep(ref Energy, s.MaxEnergy, s.EnergyRegen, now, share: true);
         }
-        else if (changed)
+        else if (changed) // its first
         {
             Health.Fill(s.MaxHealth, healthRegen, now);
             Energy.Fill(s.MaxEnergy, s.EnergyRegen, now);
         }
-        // The mount bar (stageD mounts SPEC §4.5): refilled with the others out of combat (the known deviation above) and for another
-        // mount; a buff that comes or goes, a fight or the knockdown keep its value (its regeneration 0 in combat).
+        // The mount bar (stageD mounts SPEC §4.5): full for another mount; a buff that comes or goes, a fight or the knockdown keep its value (its
+        // regeneration 0 in combat).
         var mountRegen = MountRegeneration(s.MountHealthRegen);
         var mountChanged = MountHealth.Max != s.MountMaxHealth;
-        if ((changed && !keep && !Combat.InCombat && Combat.Down is null) || (mountChanged && !keep && !Combat.InCombat))
+        if (mountChanged && !keep && !Combat.InCombat)
             MountHealth.Fill(s.MountMaxHealth, mountRegen, now);
         else if (mountChanged || MountHealth.RegenPerSecond != mountRegen)
             Keep(ref MountHealth, s.MountMaxHealth, mountRegen, now);

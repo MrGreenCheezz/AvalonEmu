@@ -48,8 +48,8 @@ public sealed class PassiveSet
     /// <summary>healonhit / healonhitpassive updateinterval windows: start, end and the amount already healed or gained.</summary>
     internal Dictionary<XElement, (long Start, long End, double Total)> HealWindows { get; } = [];
 
-    /// <summary>The spells its pulses applied (PASSIVE_BAG_FAME_T4_EFFECT, bindtoitem): they come off with the item.</summary>
-    internal HashSet<short> Applied { get; } = [];
+    /// <summary>The spells its pulses applied (PASSIVE_BAG_FAME_T4_EFFECT, bindtoitem), with the passive each is from: they come off with it.</summary>
+    internal Dictionary<short, PassiveSpell> Applied { get; } = [];
 }
 
 /// <summary>
@@ -86,11 +86,12 @@ public static class Passives
 
     /// <summary>
     /// CharacterSpellSlot of a castfinishedslot / multispell slot name: mainhand1 0, mainhand2 1, offhandormainhand3 2, armor 3, head 4,
-    /// shoes 5, potion 12, food 13; null for the others (the transformation slots).
+    /// shoes 5, potion 12, food 13, a shapeshifter form's 15 to 17; null for the others.
     /// </summary>
     public static byte? SlotOf(string? name) => name switch
     {
-        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5, "potion" => 12, "food" => 13, _ => null,
+        "mainhand1" => 0, "mainhand2" => 1, "offhandormainhand3" => 2, "armor" => 3, "head" => 4, "shoes" => 5, "potion" => 12, "food" => 13,
+        "transformationmainhand1" => 15, "transformationmainhand2" => 16, "transformationoffhandormainhand3" => 17, _ => null,
     };
 
     /// <summary>The passives of <paramref name="p"/>'s worn items, made anew when the equipment (or a passive choice) changed.</summary>
@@ -101,14 +102,48 @@ public static class Passives
         var old = p.Effects.Passive;
         set = key == 0 ? PassiveSet.None : Build(p, key);
         p.Effects.Passive = set;
-        // What the old items' pulses applied comes off with them (bindtoitem): the list goes out at once.
-        if (old is { Applied.Count: > 0 } && SpellEffects.Remove(p.World, p, s => s.Caster == p.Id && old.Applied.Contains(s.Spell.Id)) && p.Map is not null)
+        // A passive that stays goes on where it was: its pulses, its heal windows, what it applied.
+        if (old is not null)
+            foreach (var ps in old.Spells.Where(ps => set.Spells.Any(s => Same(s, ps))))
+                foreach (var node in ps.Spell.Effects)
+                {
+                    if (old.Pulses.TryGetValue(node, out var pulse)) set.Pulses[node] = pulse;
+                    if (old.HealWindows.TryGetValue(node, out var window)) set.HealWindows[node] = window;
+                }
+        foreach (var (id, ps) in old?.Applied ?? [])
+            if (Stays(p, set, ps)) set.Applied[id] = ps;
+        // What the pulses of the others applied comes off with them (bindtoitem): the list goes out at once.
+        if (old is { Applied.Count: > 0 } && SpellEffects.Remove(p.World, p, s => s.Caster == p.Id && old.Applied.ContainsKey(s.Spell.Id) && !set.Applied.ContainsKey(s.Spell.Id)) && p.Map is not null)
         {
             SpellEffects.Send(p.World, p);
             SpellEffects.Refresh(p.World, p);
         }
+        if (old is { Spells.Count: > 0 }) Unequipped(p, old, set);
         if (set.Spells.Count > 0) Log.Debug("combat", $"'{p.Character.Name}' passives: {string.Join(", ", set.Spells.Select(s => s.Spell.Name))}");
         return set;
+    }
+
+    private static bool Same(PassiveSpell a, PassiveSpell b) => a.Source.Id == b.Source.Id && a.Spell == b.Spell;
+
+    /// <summary>Whether <paramref name="ps"/> is on still, or only out of use in a shapeshifter form: its item is worn with it.</summary>
+    private static bool Stays(Player p, PassiveSet set, PassiveSpell ps) => set.Spells.Any(s => Same(s, ps))
+        || p.Inventory.Equipment.Items.Any(i => i.Id == ps.Source.Id && i.Passive.Contains(ps.Spell.Id));
+
+    /// <summary>The Unequipped event of the passives that went with their item (PASSIVE_SHAPESHIFT_GATHER_CHARGES: the charges gathered go), in the next world tick.</summary>
+    private static void Unequipped(Player p, PassiveSet old, PassiveSet set)
+    {
+        if (p.Map is not { } map) return;
+        foreach (var ps in old.Spells)
+        {
+            if (Stays(p, set, ps)) continue;
+            foreach (var node in ps.Spell.Effects)
+                if (node.Name.LocalName == "applyeffectoneventpassive" && (string?)node.Attribute("event") == "Unequipped" && p.World.Spells?.Template((string?)node.Attribute("spell")) is { } spell)
+                    SpellEvents.Soon(p.World, map, () =>
+                    {
+                        var now = p.World.GameNow;
+                        if (p.Map == map) SpellCasts.Execute(new SpellCasts.SpellContext(p, map, ps.Spell, 0, ps.Ap, null, SpellMovement.PositionOf(p, now), now) { CcAbilityPower = ps.CcAp, Depth = 1 }, spell);
+                    });
+        }
     }
 
     /// <summary>A hash of the worn items' object ids and passive choices; 0 = nothing that could carry a passive.</summary>
@@ -132,6 +167,11 @@ public static class Passives
                 foreach (var t in soul.Traits) hash.Add((t.Name, t.Roll));
             }
         }
+        if (Shapes.Full(p) is { } form)
+        {
+            any = true;
+            hash.Add(form.Shape.Id);
+        }
         return any ? hash.ToHashCode() | 1 : 0;
     }
 
@@ -146,10 +186,14 @@ public static class Passives
         var gathering = new List<GatheringBuff>();
         var settings = p.World.GameData?.Effects ?? Game.EffectSettings.Default;
         var e = p.Inventory.Equipment;
+        var form = Shapes.Full(p);
         for (var s = 0; s < Slots; s++)
         {
             if (e[s] is not { } item || Broken(item)) continue;
-            foreach (var id in item.Passive)
+            // In a full form the staff's own passives wait (they work "in human form") and the form's are on; of the other items' the buffs
+            // count no more than the items' own numbers, but for the carry load (spell-check SPEC §2.29).
+            var ids = form is null || item.Id != form.Source?.Id ? item.Passive : [.. form.Shape.Passives.Select(n => p.World.Spells?.Template(n)?.Id ?? -1)];
+            foreach (var id in ids)
             {
                 if (id < 0 || p.World.Spells?.Template(id) is not { Kind: "passivespell" } spell) continue;
                 var ap = Combat.AbilityPowerOf(p, item);
@@ -159,8 +203,8 @@ public static class Passives
                     {
                         case "buff":
                             var type = (string?)node.Attribute("type") ?? "";
-                            var value = SpellTemplate.Float(node, "value");
-                            buffs[type] = buffs.GetValueOrDefault(type) + (SpellTemplate.Bool(node, "ignoreabilitypowerscaling") ? value : SpellEffects.Scale(type, value, ap, settings));
+                            if (form is not null && item.Id != form.Source?.Id && type is not ("maxload" or "maxloadbonus")) break;
+                            buffs[type] = buffs.GetValueOrDefault(type) + SpellEffects.BuffValue(type, node, ap, settings);
                             break;
                         case "weightbonus":
                             if ((string?)node.Attribute("item") is { Length: > 0 } name) weight[name] = weight.GetValueOrDefault(name) + SpellTemplate.Float(node, "value");
@@ -254,7 +298,7 @@ public static class Passives
                 if (enemy && !SpellEffects.Hostile(owner, other, ticks)) continue;
                 var target = enemy ? other : null;
                 var c = new SpellCasts.SpellContext(owner, map, ps.Spell, 0, ps.Ap, target, SpellMovement.PositionOf(target ?? owner, ticks), ticks)
-                    { CcAbilityPower = ps.CcAp, Depth = 1 };
+                    { CcAbilityPower = ps.CcAp, Depth = 1, ItemPower = Combat.ItemPower(owner, ps.Source) };
                 if (!SpellCasts.ConditionsHold(c, node)) continue;
                 if (node.Attribute("chance") is not null && map.Random.NextDouble() >= SpellTemplate.Float(node, "chance", 1)) continue;
                 if (owner.World.Modules.TriggerBlocked(owner, e, other, ps.Spell, spell, passive: true)) continue; // Spells.OnBeforeTrigger
@@ -275,7 +319,7 @@ public static class Passives
             var interval = Math.Max(0.1, SpellTemplate.Float(node, "interval", 1));
             set.Pulses[node] = (next + SpellCasts.Seconds(interval) is var after && after > now ? after : now + SpellCasts.Seconds(interval), left > 0 ? left - 1 : left);
             if (spells.Template((string?)node.Attribute("spell")) is not { } spell || set.Spells.FirstOrDefault(s => s.Spell.Effects.Contains(node)) is not { } ps) continue;
-            set.Applied.Add(spell.Id);
+            set.Applied[spell.Id] = ps;
             SpellCasts.Execute(new SpellCasts.SpellContext(p, map, ps.Spell, 0, ps.Ap, null, SpellMovement.PositionOf(p, now), now) { CcAbilityPower = ps.CcAp, Depth = 1 }, spell);
         }
     }

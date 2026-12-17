@@ -178,6 +178,7 @@ public static class DefenseTest
                     SpellCasts.Execute(new SpellCasts.SpellContext(me, me.Map!, vault, 1, 313.4, bot, SpellMovement.PositionOf(bot, t), t), vault);
                     return before - bot.Health.At(world.GameNow);
                 }
+                Hit(); // its passives join its bars with its first effect
                 var hit = Hit();
                 // The starter kit's T4 plate set 1 chest (spell damage bonus 0.1) for one without any (set 3): the cast path's worn term.
                 var chest = me.Inventory.Equipment.Put(3, new Item(world.ObjectIds.Next(), plate3, 1, 1, plate3.FullDurabilityRaw, [], []));

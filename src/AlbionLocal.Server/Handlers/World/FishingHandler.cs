@@ -47,6 +47,7 @@ public sealed partial class WorldSession
         if (Player is not { Map: { } map } player) return null;
         var settings = world.Fishing;
         if (player.Combat.Down is not null) return RefuseFishing(player, "FishingStart", "knocked down");
+        if (player.Effects.Shape is { } form) return RefuseFishing(player, "FishingStart", $"transformed ({form.Shape.Name})");
         if (player.Mount.State != MountState.None) return RefuseFishing(player, "FishingStart", $"{player.Mount.State}");
         if (player.Combat.Cast is not null || player.Action is { Over: false }) return RefuseFishing(player, "FishingStart", "a cast or station action is under way");
         if (player.Inventory.FindItem(req.ls) is not { } rod || !Fishing.IsRod(rod.Template))

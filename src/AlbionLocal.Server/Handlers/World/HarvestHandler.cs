@@ -44,6 +44,11 @@ public sealed partial class WorldSession
             Log.Info(Name, $"'{player.Character.Name}' harvest of object {req.HarvestableId} refused: knocked down");
             return new GenericResponse { ReturnCode = (short)HarvestRefusal.NotPossible };
         }
+        if (player.Effects.Shape is { } form)
+        {
+            Log.Info(Name, $"'{player.Character.Name}' harvest of object {req.HarvestableId} refused: transformed ({form.Shape.Name})"); // the client's cxp refuses it too
+            return new GenericResponse { ReturnCode = (short)HarvestRefusal.NotPossible };
+        }
         if (player.Harvest is { } pending)
         {
             if (req.Start >= pending.End - Harvesting.RepeatTolerance.Ticks) FinishHarvest(player);

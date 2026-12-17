@@ -196,6 +196,7 @@ internal sealed class GameplayFacade(World world, ModuleHost host) : IGameplay
         if (ModuleHost.Unwrap(player) is not Player { Map: not null } p || Template(spell) is not { } t || !double.IsFinite(seconds)) return false;
         var left = SpellCasts.Seconds(Math.Max(0, seconds));
         p.Combat.Cooldowns[t.Id] = Now + left;
+        p.Combat.CooldownSpans[t.Id] = left;
         Tell(p, [t.Id], left);
         return true;
     }
@@ -212,7 +213,7 @@ internal sealed class GameplayFacade(World world, ModuleHost host) : IGameplay
     /// <summary>SpellCooldownUpdate for the slots that hold <paramref name="spells"/>: each ready <paramref name="left"/> from now (as setcooldowns sends it).</summary>
     private void Tell(Player p, IReadOnlyCollection<short> spells, long left)
     {
-        var slots = p.Session.SpellSlots(p.Inventory);
+        var slots = Shapes.Slots(p);
         List<byte> changed = [];
         List<long> ends = [], starts = [], spans = [];
         for (var slot = 0; slot < slots.Length; slot++)
@@ -261,7 +262,7 @@ internal sealed class GameplayFacade(World world, ModuleHost host) : IGameplay
         switch (ModuleHost.Unwrap(unit))
         {
             case Player p when p.Combat.Cast is not null || p.Combat.Channel is not null:
-                SpellCasts.InterruptPlayer(p, Now, "a module");
+                SpellCasts.InterruptPlayer(p, Now, SpellCasts.ByModule);
                 return true;
             case Mob m:
                 SpellCasts.InterruptMob(m);

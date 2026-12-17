@@ -168,6 +168,9 @@ public sealed class EffectList
     /// <summary>A player's worn passives as last worked out (<see cref="Passives.Of"/>); null until then and for mobs.</summary>
     internal PassiveSet? Passive { get; set; }
 
+    /// <summary>The form the unit is in, as its observers were told (<see cref="Shapes.Sync"/>); null = its own body.</summary>
+    internal ShapeState? Shape { get; set; }
+
     /// <summary>The buff sums of a player's worn passives by attribute (<see cref="Passives"/>: a passive buff counts as a buffovertime); null for mobs.</summary>
     internal Func<IReadOnlyDictionary<string, double>>? PassiveBuffs { get; init; }
 
@@ -177,18 +180,41 @@ public sealed class EffectList
     /// <summary>The unit whose list this is (the modules' buff hooks); null for a list outside any unit.</summary>
     internal IUnit? Owner { get; init; }
 
+    /// <summary>The spells and casters whose entry another caster's took over (<see cref="Take"/>), until an area or aura gives its effect again (<see cref="Reclaim"/>).</summary>
+    private HashSet<(short Spell, long Caster)>? _displaced;
+
+    /// <summary>The entry <paramref name="s"/> goes to another caster (<see cref="SpellTemplate.MaxStack"/>): off the list without its SpellRemoved events [infer].</summary>
+    internal void Take(ActiveSpell s)
+    {
+        s.Cancelled = true;
+        _spells.Remove(s);
+        (_displaced ??= []).Add((s.Spell.Id, s.Caster));
+        if (Watched) Modules.ModuleHost.BuffsEnded(Owner!, [s], AlbionLocal.Modules.BuffEnd.Removed);
+    }
+
+    /// <summary>
+    /// Whether the entry of <paramref name="spell"/> by <paramref name="caster"/> was taken over and the one that took it is gone: the area or
+    /// aura of that caster the unit still stands in gives it again (two mobs with the same aura, one of them left) [assume]. Told once.
+    /// </summary>
+    internal bool Reclaim(SpellTemplate? spell, long caster)
+    {
+        if (_displaced is null || spell is null || !_displaced.Contains((spell.Id, caster)) || _spells.Any(s => s.Spell == spell)) return false;
+        return _displaced.Remove((spell.Id, caster));
+    }
+
     /// <summary>Whether the modules listen to entries leaving this list (Buffs.OnRemove).</summary>
     private bool Watched => Owner switch { Player p => p.World.Modules.WantsBuffRemove, Mob { World: { } w } => w.Modules.WantsBuffRemove, _ => false };
 
     /// <summary>Drops the spells that have ended by <paramref name="now"/>; returns how many (the modules' OnRemove "expired" for each).</summary>
     public int Prune(long now)
     {
-        if (_spells.Count == 0) return 0;
-        if (!Watched) return _spells.RemoveAll(s => !s.Live(now));
-        var gone = _spells.Where(s => !s.Live(now)).ToList();
-        if (gone.Count == 0) return 0;
+        List<ActiveSpell>? gone = null;
+        foreach (var s in _spells)
+            if (!s.Live(now)) (gone ??= []).Add(s);
+        if (gone is null) return 0;
+        foreach (var s in gone) SpellEvents.Left(Owner, _spells, s, removed: false);
         _spells.RemoveAll(gone.Contains);
-        Modules.ModuleHost.BuffsEnded(Owner!, gone, AlbionLocal.Modules.BuffEnd.Expired);
+        if (Watched) Modules.ModuleHost.BuffsEnded(Owner!, gone, AlbionLocal.Modules.BuffEnd.Expired);
         return gone.Count;
     }
 
@@ -225,6 +251,14 @@ public sealed class EffectList
             if (!s.Pending)
                 foreach (var sub in s.Subs)
                     if (s.On(sub, now)) yield return (s, sub);
+    }
+
+    /// <summary>As <see cref="On"/> with the entries of the hit that is going on too.</summary>
+    public IEnumerable<(ActiveSpell Spell, SubEffect Sub)> Listed(long now)
+    {
+        foreach (var s in _spells)
+            foreach (var sub in s.Subs)
+                if (s.On(sub, now)) yield return (s, sub);
     }
 
     /// <summary>Whether a sub-effect with <paramref name="tag"/> is in force (stun, root, silence, invincibility, …).</summary>
@@ -268,7 +302,9 @@ public sealed class EffectList
     internal bool Remove(ActiveSpell s)
     {
         s.Cancelled = true;
-        if (!_spells.Remove(s)) return false;
+        if (!_spells.Contains(s)) return false;
+        SpellEvents.Left(Owner, _spells, s, removed: true);
+        _spells.Remove(s);
         if (Watched) Modules.ModuleHost.BuffsEnded(Owner!, [s], AlbionLocal.Modules.BuffEnd.Removed);
         return true;
     }
@@ -277,6 +313,7 @@ public sealed class EffectList
     public void Clear()
     {
         foreach (var s in _spells) s.Cancelled = true;
+        _displaced = null;
         var gone = Watched && _spells.Count > 0 ? _spells.ToList() : null;
         _spells.Clear();
         Forced = null;
@@ -315,7 +352,7 @@ public static class SpellEffects
         "castspellaftermoving", "cannotattackplayers",
         // Batch 2/3: heal and energy on hit, reflected damage, the health floor, invisibility to mobs, no healing, the gathering food.
         "healonhit", "reflectdamageactive", "clamphitpoints", "invisibility", "cannotreceivehealing", "resourcegatheringbuffovertime",
-        // Batch 3: the shapeshifter forms (listed only, TODO the Transformation event 547), casts that nothing interrupts, mobs that do not
+        // Batch 3: the shapeshifter forms (Systems.Shapes, spell-check SPEC §2.29), casts that nothing interrupts, mobs that do not
         // aggro, energy per hit taken, the mob strength buffs, the timed carry load.
         "transformation", "notinterruptible", "cannotaggro", "gainenergyondamage", "mobdamagemodifier", "mobhealthmodifier", "weightbonusovertime",
         // StageN spells-bosses: the fame buffs by mob category (Combat.FameBuff reads them at a kill).
@@ -398,6 +435,7 @@ public static class SpellEffects
         unit.Effects.Prune(now);
         unit.SendAround(Update(unit.Id, unit.Effects.Spells, now));
         SoulLinks.SendLinks(world, unit);
+        Shapes.Sync(world, unit);
     }
 
     /// <summary>The list of <paramref name="unit"/> for a client that has just got its NewCharacter / NewMob; null when it is empty.</summary>
@@ -415,10 +453,13 @@ public static class SpellEffects
     /// <paramref name="target"/> at <paramref name="now"/>; null = not Active (not a <see cref="Listed"/> tag, or crowd control the
     /// target is immune to: cceffectimmunity of its type, crowdcontrolresistance 99999, immunetoforcedmovement). Durations:
     /// attributechangeovertime and pulsingspell (initialinterval + (count − 1) × interval) s (0 s = instant, not Active), knockback
-    /// and pull the time of their path (<see cref="SpellMovement.Seconds"/>), crowd control <see cref="CcDuration"/> (its
-    /// diminishing return raised), every other time × 1000 (0 = until removed). damageshield: its <see cref="SubEffect.Shield"/>.
+    /// and pull (to <paramref name="toward"/>, <see cref="SpellMovement.PullTo(XElement, System.Numerics.Vector2, System.Numerics.Vector2, System.Numerics.Vector2?)"/>)
+    /// the time of their path (<see cref="SpellMovement.Seconds"/>), a knockback's and every other crowd control's <see cref="CcDuration"/> (its
+    /// diminishing return raised), every other time × 1000 (0 = until removed), plus itempowertimemodifier × <paramref name="itemPower"/> / 100 (the capes'
+    /// cooldowns, PASSIVE_CAPE_KEEPER_COOLDOWN 150 − 7.5; read as itempowerrecastdelaymodifier [infer], spell-check SPEC §2.11). damageshield: its <see cref="SubEffect.Shield"/>.
     /// </summary>
-    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now, TargetCount reached = default)
+    public static SubEffect? Make(World world, IUnit caster, double ap, double ccAp, XElement node, int index, IUnit target, long now, TargetCount reached = default,
+        System.Numerics.Vector2? toward = null, double itemPower = 0)
     {
         var tag = node.Name.LocalName;
         if (!Listed.Contains(tag)) return null;
@@ -429,9 +470,10 @@ public static class SpellEffects
             "link" => SoulLinks.IdleSeconds(node),
             _ => SpellTemplate.Float(node, "time"),
         };
+        if (seconds > 0 && itemPower > 0) seconds = Math.Max(0.001, seconds + SpellTemplate.Float(node, "itempowertimemodifier") * itemPower / 100);
         if (seconds <= 0 && tag is "attributechangeovertime" or "pulsingspell") return null; // a 0 s span (count 1, no initialinterval) is instant, not "until removed"
         var moved = tag is "knockback" or "pull";
-        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now); // the path's time, not scaled
+        if (moved) seconds = SpellMovement.Seconds(node, caster, target, now, toward); // the path's time; a knockback's scaled below
         else seconds *= AoeEscalation.Factor(world, node, AoeEscalation.Duration, reached);
         var sub = new SubEffect(node, index) { Active = true };
         if (tag == "damageshield")
@@ -442,16 +484,18 @@ public static class SpellEffects
         if (tag == "buffovertime")
         {
             sub.Attribute = (string?)node.Attribute("type") ?? "";
-            var value = SpellTemplate.Float(node, "value") * AoeEscalation.Factor(world, node, AoeEscalation.Value, reached);
-            sub.Value = SpellTemplate.Bool(node, "ignoreabilitypowerscaling") ? value : Scale(sub.Attribute, value, ap, Settings(world));
+            sub.Value = BuffValue(sub.Attribute, node, ap, Settings(world), AoeEscalation.Factor(world, node, AoeEscalation.Value, reached));
         }
         if (CcTypeOf(node) is { } cc)
         {
-            if (CcImmune(target, cc, now) || target is Mob { Template.CrowdControlResistance: >= ImmuneResistance }) return null;
+            // What the caster does to itself passes its immunity: AIR_RAID is immune to roots in the air and roots itself there (spell-check SPEC §2.27).
+            if ((target != caster && CcImmune(target, cc, now)) || target is Mob { Template.CrowdControlResistance: >= ImmuneResistance }) return null;
             if (cc is "knockback" or "forcedmovement" && target is Mob { Template.ImmuneToForcedMovement: true }) return null;
             if ((moved || tag == "forcedmovement") && seconds <= 0) return null; // nowhere to go
             sub.CcType = cc;
-            if (seconds > 0 && !moved) seconds = CcSeconds(world, caster, ccAp, node, cc, target, seconds, now);
+            // A knockback's distance scales as a stun's time does (spell-check SPEC §2.7; captured: PYROBLAST_SKILLSHOT_IMPACT_KNOCKBACK 2.5 m with
+            // CcAp 207.38 went 2.674 m and, twice, on a tougher target 1.432 m, at 6 m/s); a pull ends where it ends.
+            if (seconds > 0 && tag != "pull") seconds = CcSeconds(world, caster, ccAp, node, cc, target, seconds, now);
         }
         sub.DurationMs = seconds > 0 ? Math.Max(1, (int)Math.Round(seconds * 1000)) : 0;
         return sub;
@@ -460,15 +504,19 @@ public static class SpellEffects
     /// <summary>
     /// Applies <paramref name="spell"/> by <paramref name="caster"/> to <paramref name="unit"/> with the sub-effects of
     /// <paramref name="planned"/> (by client index; null = inactive) at hit time <paramref name="start"/>: a new entry at the
-    /// end of the list, or (the same spell and caster on it already) one stack more and a restart. Each Active sub-effect
+    /// end of the list, or (the same spell and caster on it already) one charge more and a restart; with maxstack other casters' entries
+    /// there, a new one in place of the oldest (or, replaceweakest, of the one with the least ability power), with its charges and
+    /// one more where they count for every caster (spell-check SPEC §2.10). What the rules refuse, <see cref="Kept"/> says before. Each Active sub-effect
     /// with a duration is pruned at its end (a map timer, no update, the stats worked out again). The caller sends the list.
     /// <paramref name="pending"/>: a new entry is not in force until <see cref="ActiveSpell.Pending"/> is cleared (the hit's
-    /// effects before it have run, <see cref="SpellCasts.Execute"/>).
+    /// effects before it have run, <see cref="SpellCasts.Execute"/>). <paramref name="charges"/>: what an applyspell gives at once, in place of
+    /// startcharges or of the one more (spell-check SPEC §2.18). A shapeshift ends what transformationbreakseffect marks first.
     /// </summary>
     public static ActiveSpell Apply(World world, IUnit unit, SpellTemplate spell, long caster, double ap, double ccAp, long start, SubEffect?[] planned,
-        bool pending = false)
+        bool pending = false, int charges = 0)
     {
         var list = unit.Effects;
+        if (planned.Any(SpellEvents.Shapeshift)) Break(world, unit, "transformation", world.GameNow, before: start);
         list.Prune(world.GameNow);
         var entry = list.Find(spell.Id, caster);
         if (entry is not null) SoulLinks.Disconnect(world, unit, entry, start, send: false);
@@ -476,14 +524,20 @@ public static class SpellEffects
         var before = entry?.Stacks ?? 0;
         if (entry is null)
         {
+            var start1 = StacksAfter(unit, spell, caster, charges);
+            if (Replaced(list, spell) is { } old)
+            {
+                if (SoulLinks.IsLink(spell)) SoulLinks.Disconnect(world, unit, old, start, send: false);
+                list.Take(old);
+            }
             entry = new ActiveSpell
             {
                 Spell = spell, Caster = caster, Subs = [.. spell.Effects.Select((node, i) => new SubEffect(node, i))], Pending = pending,
-                Stacks = (byte)Math.Clamp(Math.Min(spell.StartCharges, spell.StackLimit), 1, byte.MaxValue), // startcharges (the bait's 10 charges)
+                Stacks = (byte)start1,
             };
             list.Add(entry);
         }
-        else entry.Stacks = (byte)Math.Min(Math.Min(spell.StackLimit, byte.MaxValue), entry.Stacks + 1);
+        else entry.Stacks = (byte)StacksAfter(unit, spell, caster, charges);
         entry.Ap = (float)ap;
         entry.CcAp = (float)ccAp;
         entry.Start = start;
@@ -505,7 +559,37 @@ public static class SpellEffects
         if (!entry.Pending) Interrupt(unit, world.GameNow);
         world.Modules.BuffApplied(unit, entry, isNew, before); // the modules' Buffs.OnApply / OnStackChange
         SpellWatchers.Started(world, unit, entry); // stageR: castspellafterdistancemoved, targetsinarea
+        SpellEvents.Got(world, unit, entry); // GotStunned, GotRooted, …
         return entry;
+    }
+
+    /// <summary>The stacks <paramref name="caster"/>'s entry of <paramref name="spell"/> on <paramref name="unit"/> has after one more application (<see cref="Apply"/>).</summary>
+    internal static int StacksAfter(IUnit unit, SpellTemplate spell, long caster, int charges)
+    {
+        var there = unit.Effects.Find(spell.Id, caster) ?? (spell.SharedCharges ? Replaced(unit.Effects, spell) : null);
+        var stacks = there is not null ? there.Stacks + Math.Max(1, charges) : charges > 0 ? charges : spell.StartCharges; // startcharges (the bait's 10 charges)
+        return Math.Clamp(Math.Min(stacks, spell.StackLimit), 1, byte.MaxValue);
+    }
+
+    /// <summary>The entry a new one of <paramref name="spell"/> takes the place of once maxstack casters' are there; null = none.</summary>
+    private static ActiveSpell? Replaced(EffectList list, SpellTemplate spell)
+    {
+        var same = list.Spells.Where(s => s.Spell == spell).ToList();
+        return same.Count < spell.MaxStack ? null : spell.Stacking == StackRule.ReplaceWeakest ? same.MinBy(s => s.Ap) : same.MinBy(s => s.Start);
+    }
+
+    /// <summary>
+    /// Whether the entries of <paramref name="spell"/> on <paramref name="unit"/> keep another application by <paramref name="caster"/> off
+    /// (spell-check SPEC §2.10): its own one with all its charges by chargingrule, else maxstack others' by stackingrule; replacenever always,
+    /// replaceweakest when the new one has less ability power [infer: the rules' names]. The spell then does nothing to the unit.
+    /// </summary>
+    public static bool Kept(IUnit unit, SpellTemplate spell, long caster, double ap, long now)
+    {
+        if (spell is { Stacking: StackRule.ReplaceOldest, Charging: StackRule.ReplaceOldest }) return false;
+        var there = unit.Effects.Spells.Where(s => s.Spell == spell && s.Live(now)).ToList();
+        if (there.FirstOrDefault(s => s.Caster == caster) is { } own)
+            return own.Stacks >= spell.StackLimit && (spell.Charging == StackRule.ReplaceNever || (spell.Charging == StackRule.ReplaceWeakest && ap < own.Ap));
+        return there.Count >= spell.MaxStack && (spell.Stacking == StackRule.ReplaceNever || (spell.Stacking == StackRule.ReplaceWeakest && ap < there.Min(s => s.Ap)));
     }
 
     /// <summary>
@@ -534,6 +618,11 @@ public static class SpellEffects
             {
                 var before = s.Stacks;
                 s.Stacks -= (byte)charges;
+                if (s.Spell.ChargesRestart) // spell-check SPEC §2.14
+                {
+                    s.Start = world.GameNow;
+                    foreach (var end in s.Subs.Where(x => x.Active && x.DurationMs > 0).Select(s.EndOf).Distinct()) WatchExpiry(world, unit, end);
+                }
                 world.Modules.BuffStacks(unit, s, before); // the modules' Buffs.OnStackChange
             }
             else
@@ -566,8 +655,8 @@ public static class SpellEffects
 
     /// <summary>
     /// What a change of the list changes on the unit (SPEC §3.1): a player's bars (<see cref="Player.RecalculateStats"/> with
-    /// the buffs; RegenerationPlayerComboChanged to it and its observers when they changed, RegenerationHealthChanged (91) when
-    /// only the health regeneration did, stageD consumables SPEC §4.2: the soup's 51.692886 → 103.38577), a mob's maximum health
+    /// the buffs; RegenerationPlayerComboChanged to it and its observers when both changed, RegenerationHealthChanged (91) when
+    /// only the health did, stageD consumables SPEC §4.2: the soup's 51.692886 → 103.38577, RegenerationEnergyChanged (92) only the energy), a mob's maximum health
     /// (RegenerationHealthEnergyComboChanged) and its walk speed (the walk sent again at the new speed, a stop while stunned or
     /// rooted). A damage shield that has ended or was taken off: the bare DamageShieldUpdate (SPEC §3.4).
     /// </summary>
@@ -579,20 +668,24 @@ public static class SpellEffects
         {
             case Player p:
                 if (p.Map is null) break;
-                var (healthMax, energyMax, energyRegen) = (p.Health.Max, p.Energy.Max, p.Energy.RegenPerSecond);
+                var (healthMax, healthRegen, energyMax, energyRegen) = (p.Health.Max, p.Health.RegenPerSecond, p.Energy.Max, p.Energy.RegenPerSecond);
                 if (!p.RecalculateStats(now, keep: true)) break;
-                // Only the health regeneration changed (a food buff, stageD consumables SPEC §4.2): RegenerationHealthChanged.
-                var regenOnly = healthMax == p.Health.Max && energyMax == p.Energy.Max && energyRegen == p.Energy.RegenPerSecond;
-                p.SendAround(regenOnly ? Combat.RegenerationChanged(p, now) : Combat.PlayerCombo(p, now));
+                // Health alone (a food buff, stageD consumables SPEC §4.2; a maximum, recorded 12 times): RegenerationHealthChanged; energy alone
+                // (recorded 8 times): RegenerationEnergyChanged.
+                var energy = energyMax != p.Energy.Max || energyRegen != p.Energy.RegenPerSecond;
+                var health = healthMax != p.Health.Max || healthRegen != p.Health.RegenPerSecond;
+                p.SendAround(energy && health ? Combat.PlayerCombo(p, now) : energy ? Combat.EnergyRegenerationChanged(p, now) : Combat.RegenerationChanged(p, now));
                 break;
             case Mob m when m.Map is { } map && !m.Dead:
+                Shapes.Sync(world, m);
                 var max = MobMaxHealth(m, now);
                 if (max > 0 && max != m.Health.Max)
                 {
                     var (value, old) = (m.Health.At(now), m.Health.Max);
                     m.Health.Max = max;
-                    // A larger max keeps the health share (MOB_OPENWORLD_BUFF_Q* from spawn: a stronger mob, not a wounded one); a smaller one cuts.
-                    m.Health.Set(max > old && old > 0 ? value * max / old : Math.Min(value, max), Math.Max(now, m.Health.Stamp));
+                    // The share is kept, up and down, as a player's (MOB_OPENWORLD_BUFF_Q* from spawn; PASSIVE_PLATEARMOR_HEALTH_REDUCTION "decreases the
+                    // targeted mob's max and current Health"; spell-check SPEC §2.30).
+                    m.Health.Set(old > 0 ? value * max / old : max, Math.Max(now, m.Health.Stamp));
                     map.SendToObservers(m, AI.AggressiveAI.RegenerationCombo(m, now));
                 }
                 m.Motion.Rescale();
@@ -674,9 +767,22 @@ public static class SpellEffects
         return 1 / Math.Max(0.01, 1 + sum);
     }
 
-    /// <summary>Heals received × (1 + Σ healmodifier) (MOB_UNDEAD_DECAY) × (1 − Σ healingsicknessmodifier) (HEALINGSICKNESS_n, stageP); neither below 0.</summary>
-    public static double HealFactor(IUnit target, long now) => target.Effects.Idle ? 1
-        : Math.Max(0, 1 + target.Effects.Sum("healmodifier", now)) * Math.Max(0, 1 - target.Effects.Sum("healingsicknessmodifier", now));
+    /// <summary>
+    /// The value a buff or buffovertime <paramref name="node"/> on <paramref name="type"/> adds: scaled (<see cref="Scale"/>) unless
+    /// ignoreabilitypowerscaling, a cast time or cooldown reduction as a rate (<see cref="Combat.Rate"/>).
+    /// </summary>
+    internal static double BuffValue(string type, XElement node, double ap, EffectSettings settings, double factor = 1)
+    {
+        var value = SpellTemplate.Float(node, "value") * factor;
+        if (!SpellTemplate.Bool(node, "ignoreabilitypowerscaling")) value = Scale(type, value, ap, settings);
+        return Combat.IsRate(type) ? Combat.Rate(value) : value;
+    }
+
+    /// <summary>Heals received × (1 + Σ healmodifier, a player's worn items' own too (the crystal shield 0.0064)) (MOB_UNDEAD_DECAY) × (1 − Σ healingsicknessmodifier) (HEALINGSICKNESS_n, stageP); neither below 0.</summary>
+    public static double HealFactor(IUnit target, long now) => target.Effects.Idle ? Math.Max(0, 1 + WornHealing(target))
+        : Math.Max(0, 1 + target.Effects.Sum("healmodifier", now) + WornHealing(target)) * Math.Max(0, 1 - target.Effects.Sum("healingsicknessmodifier", now));
+
+    private static double WornHealing(IUnit target) => target is Player p ? Combat.Worn(p, "healmodifier") : 0;
 
     /// <summary>A mob's walk speed factor: 0 while stunned or rooted, else max(0, 1 + Σ movespeedbonus) (SPEC §3.1).</summary>
     public static float SpeedFactor(IUnit unit, long now)
@@ -724,7 +830,8 @@ public static class SpellEffects
     /// resistance for ignorecrowdcontrolresistance and the diminishing returns for ignorediminishingreturns; the bonus is the caster's
     /// bonusccdurationvs{players|mobs} buffs and, for a player caster, its worn items' value (T4 plate armour 0.4, raw; stageJ
     /// pvp-spells phase 0), chosen by the target's kind; the target's
-    /// level of that type then rises by its typefactor (up to diminishingreturnmax) unless donttriggerdiminishingreturns.
+    /// level of that type then rises by its typefactor × diminishingreturnfactor (DISEMBOWEL's root 20, the throws into the air 10), × breaksondamagefactor
+    /// when damage ends it [infer] (up to diminishingreturnmax; spell-check SPEC §2.20) unless donttriggerdiminishingreturns.
     /// </summary>
     private static double CcSeconds(World world, IUnit caster, double ccAp, XElement node, string cc, IUnit target, double seconds, long now)
     {
@@ -738,7 +845,8 @@ public static class SpellEffects
         var resistance = SpellTemplate.Bool(node, "ignorecrowdcontrolresistance") ? 0 : ResistanceOf(target, now);
         var diminishing = SpellTemplate.Bool(node, "ignorediminishingreturns") ? 0 : Diminishing(world, target, cc, now);
         if (!SpellTemplate.Bool(node, "donttriggerdiminishingreturns") && s.Diminishing.TryGetValue(cc, out var type))
-            target.Effects.Diminishing[cc] = (Math.Min(s.DiminishingMax, Diminishing(world, target, cc, now) + type.Factor), now);
+            target.Effects.Diminishing[cc] = (Math.Min(s.DiminishingMax, Diminishing(world, target, cc, now) + type.Factor * SpellTemplate.Float(node, "diminishingreturnfactor", 1)
+                * (SpellTemplate.Bool(node, "damagebreakseffect") ? s.BreaksOnDamage : 1)), now);
         if (caster is Player by && target is Player on) seconds *= Disarray.CrowdControl(by, on);
         return CcDuration(seconds, power ? ccAp : 100, factor, bonus, resistance, diminishing);
     }
@@ -779,12 +887,14 @@ public static class SpellEffects
 
     /// <summary>
     /// Whether a spellimmunity on <paramref name="unit"/> blocks <paramref name="spell"/>: its spellname is the spell's name or
-    /// "*", or its category the spell's category (SPEC §3.3). A blocked spell does nothing and its CastHit has hit type 2.
+    /// "*", or its category the spell's category (SPEC §3.3). A blocked spell does nothing and its CastHit has hit type 2. One the hit under way
+    /// has just given counts for what that hit sets off: the target of the bear's strike, immune to its swipe, is not in the swipe's area, nor
+    /// CONCUSSIVEBLOW_MULTI_1's target in the cone behind it (spell-check SPEC §2.32).
     /// </summary>
     public static bool Immune(IUnit unit, SpellTemplate spell, long now)
     {
         if (unit.Effects.Count == 0) return false;
-        foreach (var (_, sub) in unit.Effects.On(now))
+        foreach (var (_, sub) in unit.Effects.Listed(now))
         {
             if (sub.Tag != "spellimmunity") continue;
             var name = (string?)sub.Node.Attribute("spellname");
@@ -864,6 +974,10 @@ public static class SpellEffects
     public static bool InvisibleToMobs(IUnit unit, long now) => unit.Effects.Count > 0
         && unit.Effects.Has("invisibility", now, static sub => (string?)sub.Node.Attribute("to") is null or "everyone" or "mobs" or "mobsexceptplayerguardmobs" or "enemies");
 
+    /// <summary>invisibility to everyone, players or enemies.</summary>
+    public static bool InvisibleToPlayers(IUnit unit, long now) => unit.Effects.Count > 0
+        && unit.Effects.Has("invisibility", now, static sub => (string?)sub.Node.Attribute("to") is null or "everyone" or "players" or "enemies");
+
     /// <summary>notinterruptible (HYPER_FOCUS, PASSIVE_HOLY_ASCENDED_EFFECT, the territory guards' INTERRUPT_PROTECTION): no stun, interruptcast or damagecancelscasting hit cancels its cast or channel.</summary>
     public static bool NotInterruptible(IUnit unit, long now) => unit.Effects.Count > 0 && unit.Effects.Has("notinterruptible", now);
 
@@ -935,17 +1049,18 @@ public static class SpellEffects
 
     /// <summary>
     /// What <paramref name="unit"/> just did, <paramref name="what"/> = attacking, casting, damage (it took damage: a player or a mob),
-    /// mounting or worldinteraction: every sub-effect in force with <c>{what}breakseffect="true"</c> is switched off (an invisibility
+    /// mounting, worldinteraction or transformation (it took on a form or lost it): every sub-effect in force with <c>{what}breakseffect="true"</c> is switched off (an invisibility
     /// broken by an attack, a buff by a cast, a stun on a mob by a hit), the list goes out at once and the stats are worked out again
-    /// (stageD effects batch 2). A missing attribute counts as false (the client's default is not verified).
+    /// (stageD effects batch 2). A missing attribute counts as false (the client's default is not verified). Only what was applied
+    /// <paramref name="before"/> that time, when given: the health a shapeshift's own cast gives (PASSIVE_SHAPESHIFT_ATTACK_BUFF "when transforming") stays.
     /// </summary>
-    public static void Break(World world, IUnit unit, string what, long now)
+    public static void Break(World world, IUnit unit, string what, long now, long before = long.MaxValue)
     {
         if (unit.Effects.Count == 0) return;
         var attribute = what + "breakseffect";
         var changed = false;
         foreach (var (entry, sub) in unit.Effects.On(now).ToList())
-            if (SpellTemplate.Bool(sub.Node, attribute) && sub.Active)
+            if (SpellTemplate.Bool(sub.Node, attribute) && sub.Active && entry.Start < before)
             {
                 sub.Active = false;
                 changed = true;
@@ -972,7 +1087,7 @@ public static class SpellEffects
             if (after >= min) continue;
             after = Math.Min(before, min);
             if ((string?)node.Attribute("spellontrigger") is not { } name || world.Spells?.Template(name) is not { } spell || p.Map is not { } map) continue;
-            if (SpellTemplate.Bool(node, "castspellonlyifhpwereabovelimitbefore") && before <= min) continue;
+            if (SpellTemplate.Bool(node, "castspellonlyifhpwereabovelimitbefore", true) && before <= min) continue;
             if (sub.Uses >= Math.Max(1, (int)SpellTemplate.Float(node, "maxnumoftriggeredcasts", 1))) continue;
             sub.Uses++;
             SpellCasts.Execute(new SpellCasts.SpellContext(p, map, entry.Spell, 0, entry.Ap, null, SpellMovement.PositionOf(p, now), now) { CcAbilityPower = entry.CcAp, Depth = 1 }, spell);
@@ -1100,42 +1215,37 @@ public static class SpellEffects
     /// <summary>Set while a triggered spell runs: what it does triggers nothing further (no loops).</summary>
     [ThreadStatic] private static bool _triggering;
 
-    /// <summary>
-    /// Event <paramref name="e"/> of <paramref name="owner"/> (ReceiveDamage, ReceiveDirectDamage, DoDamage, DoDirectDamage,
-    /// AutoAttack, CastFinished; <paramref name="other"/> = the other party): every applyeffectoneventactive in force on it for that
-    /// event applies its spell, at most its count times (ENRAGE: ReceiveDamage → ENRAGE_BUFF, up to 7 stacks), with the entry's
-    /// Ap and CcAp, on the owner (applyeffecttarget self) or on the other party (enemy: an attackable mob, since stageJ pvp-spells phase 2
-    /// also a player or bot Hostile to the owner, <see cref="Hostile"/>); applychance is rolled. Then the worn passives'
-    /// applyeffectoneventpassive for the same event (batch 2, <see cref="Passives.Trigger"/>; CastFinished with the cast's
-    /// <paramref name="slot"/>).
-    /// </summary>
-    public static void Trigger(Player owner, string e, IUnit? other, long ticks, byte? slot = null)
+    /// <summary>Whether a triggered spell is running: one of its nested spells with a hit delay runs <see cref="Quietly"/> too.</summary>
+    internal static bool Triggering => _triggering;
+
+    /// <summary>Runs the delayed part of a triggered spell: it triggers nothing further, as the rest of it.</summary>
+    internal static void Quietly(Action run)
     {
-        if (_triggering || owner.Map is not { } map || owner.World.Spells is not { } spells) return;
-        var now = owner.World.GameNow;
+        var before = _triggering;
+        _triggering = true;
+        try { run(); }
+        finally { _triggering = before; }
+    }
+
+    /// <summary>
+    /// Event <paramref name="e"/> of <paramref name="owner"/> (a player or, spell-check SPEC §2.9, a mob; the events of <see cref="SpellEvents"/>;
+    /// <paramref name="other"/> = the other party): every applyeffectoneventactive in force on it for that event applies its spell, at most its
+    /// count times (ENRAGE: ReceiveDamage → ENRAGE_BUFF, up to 7 stacks), as <see cref="SpellEvents.Fire"/>. Before them a player's worn
+    /// passives' applyeffectoneventpassive for the same event (batch 2, <see cref="Passives.Trigger"/>; CastStarted and CastFinished with the
+    /// cast's <paramref name="slot"/>).
+    /// </summary>
+    public static void Trigger(IUnit owner, string e, IUnit? other, long ticks, byte? slot = null)
+    {
+        if (_triggering || owner.Map is not { } map || SpellEvents.WorldOf(owner) is not { Spells: not null } world) return;
+        var now = world.GameNow;
         var due = owner.Effects.Count == 0 ? []
             : owner.Effects.On(now).Where(x => x.Sub.Tag == "applyeffectoneventactive" && (string?)x.Sub.Node.Attribute("event") == e).ToList();
-        _triggering = true;
-        try
+        if (due.Count == 0 && owner is not Player) return;
+        Quietly(() =>
         {
-            Passives.Trigger(owner, e, other, ticks, slot);
-            foreach (var (entry, sub) in due)
-            {
-                var node = sub.Node;
-                var count = (int)SpellTemplate.Float(node, "count");
-                if (count > 0 && sub.Uses >= count) continue;
-                if (spells.Template((string?)node.Attribute("spell")) is not { } spell) continue;
-                var enemy = (string?)node.Attribute("applyeffecttarget") is "enemy" or "groundatenemy";
-                if (enemy && !Hostile(owner, other, now)) continue;
-                if (node.Attribute("applychance") is not null && map.Random.NextDouble() >= SpellTemplate.Float(node, "applychance", 1)) continue;
-                if (owner.World.Modules.TriggerBlocked(owner, e, other, entry.Spell, spell, passive: false)) continue; // Spells.OnBeforeTrigger
-                sub.Uses++;
-                var target = enemy ? other : null;
-                SpellCasts.Execute(new SpellCasts.SpellContext(owner, map, entry.Spell, 0, entry.Ap, target, SpellMovement.PositionOf(target ?? owner, now), ticks)
-                    { CcAbilityPower = entry.CcAp, Depth = 1 }, spell);
-            }
-        }
-        finally { _triggering = false; }
+            if (owner is Player p) Passives.Trigger(p, e, other, ticks, slot);
+            foreach (var (entry, sub) in due) SpellEvents.Fire(world, map, owner, entry, sub, e, other, ticks);
+        });
     }
 
     /// <summary>

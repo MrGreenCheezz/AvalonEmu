@@ -136,6 +136,7 @@ public static class Mounts
     {
         if (p.Map is null || p.Combat.Down is not null) return "knocked down";
         if (p.World.Carriables.Of(p) is { } carried) return $"carrying {carried.Type.Name} (no mount while transporting)"; // stageR smugglers
+        if (p.Effects.Shape is { } form) return $"transformed ({form.Shape.Name})"; // as the client's cyk.u
         if (!Pvp.RulesOf(p.World, p.Map).AllowMounts) return "no mounts in this cluster (allowmounts false)";
         if (p.Mount.State != MountState.None) return $"already {p.Mount.State}";
         if (ItemOf(p) is not { } item) return "no mount in slot 7";

@@ -259,7 +259,7 @@ public static class BotCombat
         var tactics = options.Tactics;
         var tank = info.Part == PatrolPart.Tank && options.SupportEnabled; // bot support roles: its taunts go out as soon as they are ready
         if (!rolled && !tactics && !tank) return false;
-        var slots = bot.Session.SpellSlots(bot.Inventory);
+        var slots = Shapes.Slots(bot);
         var at = SpellMovement.PositionOf(target, ticks);
         var distance = Pvp.EdgeDistance(bot, here, target);
         var hurt = bot.Health.At(ticks) < bot.Health.Max * HealHealth;
@@ -271,9 +271,9 @@ public static class BotCombat
         // StageM bots: by intent, a heal first when it is hurt, then its attacks (enemy, ground, a damage or cc spell around itself), a buff
         // last and only when it is not on it already; a spell with usableincombat="false" never (OUTOFCOMBATHEAL).
         var choices = new List<(int Slot, int Id, SpellTemplate Spell, long TargetId, Vector2 Aim, int Rank, int Roll)>();
-        foreach (var slot in Enumerable.Range(0, 6))
+        foreach (var slot in Shapes.Usable(bot, slots))
         {
-            var id = slots[slot];
+            var id = SpellCasts.SlotSpell(bot, slots, slot, ticks); // a multispell's follow-up while its window is open
             if (id < 0 || spells.Template(id) is not { Kind: "activespell" } spell || !spell.UsableInCombat) continue;
             var cls = SpellTargets.Parse(spell.Target);
             long targetId = 0;
@@ -533,9 +533,9 @@ public static class BotCombat
         if (!options.SupportEnabled || bot.Bot is not { Part: PatrolPart.Healer } info || options.Spells == BotSpells.Off || bot.World.Spells is not { } spells) return false;
         if (bot.Combat.Cast is not null || bot.Combat.Channel is not null || bot.Combat.Down is not null || SpellEffects.Stunned(bot, ticks)) return false;
         var allies = MembersOf(bot).Append(bot).Distinct().Where(m => m.Combat.Down is null && m.Health.Max > 0).ToList();
-        var slots = bot.Session.SpellSlots(bot.Inventory);
+        var slots = Shapes.Slots(bot);
         var kit = new List<(int Slot, SpellTemplate Spell, SpellTargets.Cls Cls)>();
-        foreach (var slot in Enumerable.Range(0, 6))
+        foreach (var slot in Shapes.Usable(bot, slots))
             if (slots[slot] >= 0 && spells.Template(slots[slot]) is { Kind: "activespell", UsableInCombat: true } spell)
                 kit.Add((slot, spell, SpellTargets.Parse(spell.Target)));
         static bool Friendly(SpellTargets.Cls cls) => cls is >= SpellTargets.Cls.FriendOther and <= SpellTargets.Cls.FriendAllNotPassive;

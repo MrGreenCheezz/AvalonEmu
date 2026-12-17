@@ -488,6 +488,15 @@ Fight wear (§7; `Combat:FightWear`, pve 0): about every tenth auto-attack takes
 off the item it belongs to, and every tenth hit received 10 off everything else worn and the ridden mount, as in the recordings. Worn-out
 items lose item power as before; the repair station mends them.
 
+Spell check (analysis/work/spell-check/SPEC.md): the 691 spells of weapons, off-hands, armour, shoes and capes were compared field by field with
+the client's data and its own descriptions, and each is cast in a sweep (`--sweep=<file>` of the self-test: on mobs, on a player, hurt,
+with charges up, in every shapeshifter form). What it changed, for mobs' spells too where they share the code: the defaults of missing
+attributes; charges apart from stacks; a spell applied by another keeps its own delay and flight; a hit's effects see what the ones before them put on
+or took off (a dagger slash with three charges no longer strikes for three, two and one); conditions ask the unit they name; the events that set off
+passives and reactions (a stun received, a shield broken); area shapes that grow and turn; knockback and pull distances; casts that cannot be interrupted; cooldown
+and cast speed as rates, off-hands included; shapeshifter forms with attributes, spells and cooldowns of their own; a changed maximum keeps the share of
+health; a soul link halves the hit instead of copying it.
+
 StageD mob spells (analysis/work/stageD/mobspells/SPEC.md): a fighting mob with an `<AI>` in mobs.xml casts its spells
 (`MobSpells` in content/combat.json, on; `.mob spells off` switches them off). About every 0.1 s
 (`MobAiThinkSeconds`) while it is free (not casting, standing after a cast, winding up a swing or locked out by a

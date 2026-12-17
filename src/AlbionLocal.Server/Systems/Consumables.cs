@@ -255,6 +255,8 @@ public static class Consumables
         "energymax", "energymaxbonus", "energyregeneration", "energyregenerationbonus",
         "magiccooldownreduction", "attackspeedbonus", "movespeedbonus", "healmodifier", "magicresistance", "physicalarmor",
         "crowdcontrolresistance", "magicspelldamagebonus", "magicattackdamagebonus", "physicalspelldamagebonus", "physicalattackdamagebonus",
+        "magiccasttimereduction", "energycostreduction", "healbonus", "bonusdamagevsmobs", "bonusdamagevsplayers", "bonusdefensevsmobs",
+        "bonusdefensevsplayers", "bonusccdurationvsmobs", "bonusccdurationvsplayers", "attackrangebonus", "threatbonus",
         "fishingspeed", // the fishing bait (econ SPEC §2.2): Fishing.BiteDelay reads it
     };
 
@@ -558,6 +560,7 @@ public static class Consumables
         var now = p.World.GameNow;
         if (SpellEffects.ForNewObserver(p, now) is { } list) yield return list;
         foreach (var link in SoulLinks.ForNewObserver(p, now)) yield return link;
+        if (Shapes.Event(p) is { } form) yield return form;
         foreach (var e in between ?? []) yield return e;
         var pending = p.Combat.SlotCooldowns.Where(kv => kv.Value.End > now).OrderBy(kv => kv.Key).ToList();
         if (pending.Count == 0) yield break;

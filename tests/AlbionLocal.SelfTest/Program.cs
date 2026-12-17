@@ -15,7 +15,7 @@ try { options = TestRunOptions.Parse(args); }
 catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
 if (options.Help)
 {
-    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db]");
+    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db] [--sweep=<file.jsonl> [--sweep-only=<text>]]");
     return 0;
 }
 AlbionTests.ClientGameDataOverride = options.ClientGameData;
@@ -136,6 +136,7 @@ tests.AddRange(FocusTest.All);
 tests.AddRange(PvpSpellTest.All);
 tests.AddRange(PvpDetailsTest.All);
 tests.AddRange(ClientGapsTest.All);
+tests.AddRange(SpellCheckTest.All);
 tests.AddRange(ShrineTest.All);
 tests.AddRange(LoreTest.All);
 tests.AddRange(SmugglerTest.All);
@@ -166,6 +167,8 @@ Log.Level = options.Verbose ? LogLevel.Trace : LogLevel.Warn;
 AlbionLocal.Server.Protocol.AlbionSerializer.CompressedTimeBase = AlbionLocal.Server.Game.GameTime.StartTicks;
 // --bench=<bots>: the tick benchmark instead of the tests.
 if (options.BenchDb) return Bench.RunDb();
+// --sweep=<file>: every item spell cast on a test server, one JSON line each, instead of the tests.
+if (options.Sweep is { } sweep) return SpellSweep.Run(sweep, options.SweepOnly);
 if (options.Bench is { } bench) return Bench.Run(bench, options.BenchHumans, options.BenchClusters, options.BenchFight);
 // --only=<text>: just the tests whose name contains it (a quick run while working on one system).
 if (options.Lab is { } lab)

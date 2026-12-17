@@ -233,6 +233,7 @@ public sealed class Mob(long id, MobSpawnPoint spawn, MobTemplate template, byte
         if (RareState != 0) yield return BuildChangeState();
         if (Systems.SpellEffects.ForNewObserver(this, now) is { } effects) yield return effects;
         foreach (var link in Systems.SoulLinks.ForNewObserver(this, now)) yield return link;
+        if (Systems.Shapes.Event(this) is { } form) yield return form;
     }
 
     /// <summary>MobChangeState (47, asq) {0 id, 1 byte rare state}.</summary>

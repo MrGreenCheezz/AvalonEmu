@@ -10,9 +10,11 @@ namespace AlbionLocal.Server.Systems;
 /// <summary>
 /// SOUL_LINK's two-target link (spells.xml and @SPELLS_SOUL_LINK_V2_DESC): the first cast leaves an
 /// unconnected end for unconnectedtimeout, the multispell cast connects the other target, and both ends then live for
-/// connectiontime. A pair breaks beyond maxlinkedtargetsdistance. Transfers copy the amount after the source's own
-/// mitigation: two allies redirect damage and healing received, an ally/enemy pair redirects ally damage to the enemy
-/// and enemy healing to the ally, and two enemies redirect damage as true damage. Touched only under <see cref="World.Sync"/>.
+/// connectiontime. A pair breaks beyond maxlinkedtargetsdistance. An end takes its own share of a hit or heal
+/// (<c>…_damagetakenfactor</c>, <c>…_healingfactor</c>) and sends <c>…_sentdamage</c> / <c>…_senthealing</c> of what it took, after its
+/// own mitigation, to the other, the ally_ or enemy_ numbers by what that other end is: two allies halve a hit between them and copy
+/// 75 % of the healing, an ally passes 10 % of its damage to an enemy and takes half of that one's healing, two enemies copy 50 % of the
+/// damage as true damage (spell-check SPEC §2.35). Touched only under <see cref="World.Sync"/>.
 /// <para>
 /// The hot path (every hit and heal, every effect-list send) first checks <see cref="World.SoulLinksUntil"/>: no link end
 /// can be in force at or after it, and it is only ever raised (<see cref="Connect"/>, which every application, re-application
@@ -105,6 +107,24 @@ public static class SoulLinks
         SpellEffects.Send(world, partner);
     }
 
+    /// <summary>The share of a hit a linked <paramref name="source"/> takes itself; 1 = not linked, on a mount (which takes the whole hit) or a share of another link.</summary>
+    public static double KeptDamage(World world, IUnit source, HitOrigin origin, long now) =>
+        origin == HitOrigin.Reflected || source is Player { IsMounted: true } ? 1 : Kept(world, source, "damagetakenfactor", now);
+
+    /// <summary>The share of a heal a linked <paramref name="source"/> gets itself; 1 = not linked.</summary>
+    public static double KeptHealing(World world, IUnit source, long now) => Kept(world, source, "healingfactor", now);
+
+    private static double Kept(World world, IUnit source, string what, long now)
+    {
+        if (now >= world.SoulLinksUntil || source.Map is not { } map || ExistingEffects(source) is not { } effects) return 1; // the gate
+        var kept = 1.0;
+        var spells = effects.Spells;
+        for (var i = 0; i < spells.Count; i++)
+            if (Pair(world, map, source, spells[i], now, out _, out var mine, out var other) && !CopiedBefore(spells, i, other.Owner.Id, now))
+                kept *= Math.Clamp(Share(mine, other, what, 1), 0, 1);
+        return kept;
+    }
+
     /// <summary>
     /// Copies the link's damage share after <paramref name="source"/>'s own health dropped by <paramref name="damage"/>;
     /// <paramref name="hitter"/> the player who struck it (null: a mob or nobody), who is credited with a defeat the share causes on an ally end.
@@ -118,7 +138,7 @@ public static class SoulLinks
         for (var i = 0; i < spells.Count; i++)
         {
             if (!Pair(world, map, source, spells[i], now, out var caster, out var mine, out var other) || CopiedBefore(spells, i, other.Owner.Id, now)) continue;
-            var factor = Math.Clamp(DamageFactor(mine, other), 0, 1);
+            var factor = Math.Clamp(Share(mine, other, "sentdamage", 0), 0, 1);
             if (factor <= 0) continue;
             var amount = damage * factor;
             CopyDamage(caster, hitter, source, other, amount, type, mine.Entry.Spell.Id, now);
@@ -135,7 +155,7 @@ public static class SoulLinks
         for (var i = 0; i < spells.Count; i++)
         {
             if (!Pair(world, map, source, spells[i], now, out var caster, out var mine, out var other) || CopiedBefore(spells, i, other.Owner.Id, now)) continue;
-            var factor = Math.Clamp(HealFactor(mine, other), 0, 1);
+            var factor = Math.Clamp(Share(mine, other, "senthealing", 0), 0, 1);
             if (factor <= 0) continue;
             var amount = healing * factor;
             LinkHeal(caster, other.Owner, amount, mine.Entry.Spell.Id, now);
@@ -261,22 +281,9 @@ public static class SoulLinks
     private static bool Ally(End end) =>
         SpellTargets.Parse((string?)end.Sub.Node.Attribute("target")) is SpellTargets.Cls.FriendAll;
 
-    private static double DamageFactor(End source, End other)
-    {
-        var sourceAlly = Ally(source);
-        var otherAlly = Ally(other);
-        if (sourceAlly && otherAlly) return SpellTemplate.Float(source.Sub.Node, "ally_damagetakenfactor");
-        if (!sourceAlly && !otherAlly) return SpellTemplate.Float(source.Sub.Node, "enemy_sentdamage");
-        return sourceAlly ? SpellTemplate.Float(source.Sub.Node, "enemy_sentdamage") : 0;
-    }
-
-    private static double HealFactor(End source, End other)
-    {
-        var sourceAlly = Ally(source);
-        var otherAlly = Ally(other);
-        if (sourceAlly && otherAlly) return SpellTemplate.Float(source.Sub.Node, "ally_senthealing");
-        return !sourceAlly && otherAlly ? SpellTemplate.Float(source.Sub.Node, "ally_healingfactor") : 0;
-    }
+    /// <summary>The number of <paramref name="source"/>'s own link node for an <paramref name="other"/> end that is an ally or an enemy of the caster.</summary>
+    private static double Share(End source, End other, string what, float fallback) =>
+        SpellTemplate.Float(source.Sub.Node, (Ally(other) ? "ally_" : "enemy_") + what, fallback);
 
     private static void LinkHeal(Player caster, IUnit target, double amount, short spell, long now)
     {

@@ -131,6 +131,9 @@ public sealed class World : IDisposable
     /// <summary>Awakened weapons and their traits (legendaryitems.bin, stageN awakening SPEC); null = no awakening (hand-made tables).</summary>
     public LegendaryData? Legendary { get; init; }
 
+    /// <summary>The forms of the transformation effects (transformations.bin, <see cref="Systems.Shapes"/>); null = such effects are listed only (hand-made tables).</summary>
+    public ShapeStore? Shapes { get; init; }
+
     /// <summary>Buildings content/spawns adds to the clusters (stage 6: ownerless crafting stations).</summary>
     public StationSpawns Stations { get; init; } = StationSpawns.None;
 

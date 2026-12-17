@@ -296,8 +296,17 @@ public sealed class GameData
     public static readonly string[] BonusAttributes =
     [
         "physicalspelldamagebonus", "magicspelldamagebonus", "physicalattackdamagebonus", "magicattackdamagebonus",
-        "healbonus", "bonusccdurationvsmobs", "bonusccdurationvsplayers",
+        "healbonus", "bonusccdurationvsmobs", "bonusccdurationvsplayers", "attackspeedbonus", "healmodifier", "threatbonus", "energycostreduction",
     ];
+
+    /// <summary>
+    /// The sections whose magiccasttimereduction / magiccooldownreduction grow with the item power (offhand alone has them "true"), as "section
+    /// attribute" (<see cref="Systems.Combat.Haste"/>; spell-check SPEC §2.24). Not in data/gamedata.json; empty without the section.
+    /// </summary>
+    [JsonIgnore] public IReadOnlySet<string> GrowingRates { get; init; } = new HashSet<string>();
+
+    /// <summary>Whether an item's section lets its <paramref name="attribute"/>, a cast time or cooldown reduction, grow with the item power.</summary>
+    public bool RateGrows(ItemData item, string attribute) => GrowingRates.Contains(ProgressionKey(item) + " " + attribute);
 
     /// <summary>
     /// The ItemPowerProgression sections' same-named progressions of <see cref="BonusAttributes"/> by section and attribute (offhand 1.16,
@@ -544,6 +553,8 @@ public sealed class GameData
                 if (Attr(e, name) is { Length: > 0 } v) row[name] = gd.Num(v, name, e.Name.LocalName, 1);
             if (row.Count > 0) bonus[e.Name.LocalName] = row;
         }
+        var growing = ipp.Elements().SelectMany(e => new[] { "magiccasttimereduction", "magiccooldownreduction" }
+            .Where(a => string.Equals(Attr(e, a), "true", StringComparison.OrdinalIgnoreCase)).Select(a => e.Name.LocalName + " " + a)).ToHashSet(StringComparer.Ordinal);
         Dictionary<string, double> OptionalShares(string element) => ipp.Element(element) is null ? [] : Shares(element);
         var danger = new Dictionary<string, DangerBonus>(StringComparer.Ordinal);
         foreach (var e in gamedata.Descendants("ClusterDangerBonus"))
@@ -634,6 +645,7 @@ public sealed class GameData
             CombatProgressions = combat,
             DefenseProgressions = defense,
             BonusProgressions = bonus,
+            GrowingRates = growing,
             ArmorShares = OptionalShares("armorshare"),
             CcrShares = OptionalShares("ccrshare"),
             BuffLimits = BuffLimit.Read(gamedata.Descendants("ActiveBuffScaling").FirstOrDefault()) ?? DefaultBuffLimits,
@@ -924,6 +936,9 @@ public sealed record EffectSettings(double BaseDamage, double BaseLoad, double H
     /// </summary>
     public double ReflectCap { get; init; } = 2;
 
+    /// <summary>breaksondamagefactor: how much of a typefactor a crowd control counts that ends with damage (damagebreakseffect) [infer].</summary>
+    public double BreaksOnDamage { get; init; } = 0.7;
+
     public static EffectSettings Default { get; } = new(100, 25, 0.663445601, 0.336554399, 2.264101591, 0.7, 0.5, 0.8,
         new Dictionary<string, (double, double)>(StringComparer.Ordinal)
         {
@@ -949,6 +964,7 @@ public sealed record EffectSettings(double BaseDamage, double BaseLoad, double H
             Num(ap, "ccdurationfactormobs", d.CcFactorMobs), Num(dr, "diminishingreturnmax", d.DiminishingMax), types)
         {
             ReflectCap = Num(reflected, "maxReflectCapacityFactorOfMaxHp", d.ReflectCap),
+            BreaksOnDamage = Num(dr, "breaksondamagefactor", d.BreaksOnDamage),
         };
     }
 }

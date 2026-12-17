@@ -397,7 +397,7 @@ public static class PvpDeathTest
         var bm = b.Peer.Events.Count;
         var up = b.Player.Health.Max;
         arena.Run(6.1);
-        Check(b.Player.Combat.Down is null && Math.Abs(b.Player.Health.Value - up * 0.3f) <= 1 && b.Player.Health.Max < up
+        Check(b.Player.Combat.Down is null && Math.Abs(b.Player.Health.Value - b.Player.Health.Max * 0.3f) <= 1 && b.Player.Health.Max < up
               && Since(b.Peer, bm).Any(x => x.Code == EventCodes.Respawn && L(x.P, 0) == b.Player.Id),
               $"6 s later Bob is up (Respawn) at 30 % of his health, BLEEDOUT_REVIVE_DEBUFF on (-10 % max) ({b.Player.Health.Value:0}/{b.Player.Health.Max:0})");
     }

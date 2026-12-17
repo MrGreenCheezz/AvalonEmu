@@ -76,10 +76,10 @@ public static class MobSpellTest
             "sidestepping and standing behind avoid both the damage and stun within five metres");
         var area = map.Objects.Values.OfType<MobArea>().Single(a => a.Holder == spell);
         var arc = area.Shapes.Single(n => n.Kind == "arc");
-        Check(arc.AnimatedOpening!.At(0) == 60 && arc.AnimatedOpening.At(0.11) == 0,
-            $"the installed crush cone closes at 110 ms rather than defaulting to 360 degrees (start {arc.AnimatedOpening.At(0)}, end {arc.AnimatedOpening.At(0.11)})");
+        Check(arc.Opening.At(0) == 60 && arc.Opening.At(0.11) == 0,
+            $"the installed crush cone closes at 110 ms rather than defaulting to 360 degrees (start {arc.Opening.At(0)}, end {arc.Opening.At(0.11)})");
         Check(!SpellAreas.Inside(area.Shapes, area.Reach, area.Origin, area.Yaw, area.Start,
-            aim, 0.3f, area.Start + SpellCasts.Seconds(0.11), zeroOff: true),
+            aim, 0.3f, area.Start + SpellCasts.Seconds(0.11)),
             "a closed cone no longer hits even on its forward axis");
         arena.Run(0.2);
         var lateHealth = late.Health.At(arena.World.GameNow);
@@ -105,8 +105,8 @@ public static class MobSpellTest
             "explicit second keys, negative endpoints and scientific constants retain their meaning");
         var rectangle = XElement.Parse("<spelleffectarea time='2'><area><shape><node distance='3'><rectangle width='0-4' height='2'/></node></shape></area></spelleffectarea>");
         var rect = SpellAreas.Nodes(rectangle).ToList();
-        Check(!SpellAreas.Inside(rect, rect[0].Reach, Vector2.Zero, 0, 0, new Vector2(0, 3), 0.3f, 0, zeroOff: true)
-            && SpellAreas.Inside(rect, rect[0].Reach, Vector2.Zero, 0, 0, new Vector2(1.5f, 3), 0, SpellCasts.Seconds(2), zeroOff: true),
+        Check(!SpellAreas.Inside(rect, rect[0].Reach, Vector2.Zero, 0, 0, new Vector2(0, 3), 0.3f, 0)
+            && SpellAreas.Inside(rect, rect[0].Reach, Vector2.Zero, 0, 0, new Vector2(1.5f, 3), 0, SpellCasts.Seconds(2)),
             "a zero-width rectangle is inactive and its width grows over the area lifetime");
         Check(Math.Abs(rect[0].Reach - (3 + Math.Sqrt(20) / 2)) < 0.001,
             "reach includes the offset and maximum rectangle dimensions");

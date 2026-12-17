@@ -3,6 +3,14 @@ using System.Xml.Linq;
 
 namespace AlbionLocal.Server.Data;
 
+/// <summary>stackingrule and chargingrule of a spell (the client's enum, its default first; <see cref="SpellTemplate.Stacking"/>).</summary>
+public enum StackRule
+{
+    ReplaceOldest,
+    ReplaceWeakest,
+    ReplaceNever,
+}
+
 /// <summary>
 /// One spell of spells.xml as the combat code runs it (stage 5b, analysis/work/stage5/SPEC.md §5b.3; ARCHITECTURE.md §6.4),
 /// numbered like <see cref="Game.SpellData"/> (<see cref="ClientNumbering.Spells"/>): the cast numbers of the element and its
@@ -82,11 +90,26 @@ public sealed class SpellTemplate
     /// <summary>recastdelay: the cooldown in seconds, times CastFinished key 6 (1.0 here, SPEC §5b.3).</summary>
     public float RecastDelay { get; init; }
 
+    /// <summary>
+    /// itempowerrecastdelaymodifier: seconds on top of <see cref="RecastDelay"/> per 100 item power of the item that grants it (TIME_FREEZE 72 − 2.5;
+    /// the client's ctp.af 0x18099b5e0: recastdelay + modifier × item power / 100; spell-check SPEC §2.11, <see cref="Systems.SpellCasts.RecastOf"/>).
+    /// </summary>
+    public float RecastPerItemPower { get; init; }
+
+    /// <summary>ignorecasttimereductionbonus: the caster's cast speed does not shorten it (IMMUNEAREA, the tracking and travel casts).</summary>
+    public bool IgnoresCastTimeBonus { get; init; }
+
+    /// <summary>recastdelayafterinterrupt: the cooldown of an interrupted cast (ARMOR_CD_RESET 30 of 60); null (the client's −1) = the whole <see cref="RecastDelay"/>.</summary>
+    public float? RecastAfterInterrupt { get; init; }
+
     /// <summary>standtime: seconds a mob stands still after the cast (or its channel) ends before it walks, swings or casts again (stageD mobspells R4; 0 when missing).</summary>
     public float StandTime { get; init; }
 
     /// <summary>adjustgroundtargettorange="true": a ground point beyond castrange is pulled in to it (mob casts, stageD mobspells §4.2).</summary>
     public bool AdjustGroundTargetToRange { get; init; }
+
+    /// <summary>A nop with targetingtype="positionthenrotation": the player picks a place, then the way it goes from there (FIREPHOENIX, SKULLCURSE; spell-check SPEC §2.16).</summary>
+    public bool PlacedThenTurned { get; init; }
 
     /// <summary>energyusage; a share of the caster's max energy when <see cref="EnergyUsageIsRelative"/> (LIFESAVIOR 0.15 → 44 of 293).</summary>
     public float EnergyUsage { get; init; }
@@ -99,12 +122,45 @@ public sealed class SpellTemplate
     /// <summary>castrange in metres (the 1 m tolerance of SPEC §5b.1 comes on top).</summary>
     public float CastRange { get; init; }
 
-    /// <summary>maxstack: how many of its over-time effects may run on one target at once (1 when missing).</summary>
+    /// <summary>castrangemin (at most castrange): a ground point nearer than this is pushed out to it, a nearer target refused (SPINATTACK 3; spell-check SPEC §2.12).</summary>
+    public float CastRangeMin { get; init; }
+
+    /// <summary>castrangetolerance: how far beyond castrange the target of its channel may get before the channel breaks (DISEMBOWEL 6, DEATHMARK 20; spell-check SPEC §2.12).</summary>
+    public float CastRangeTolerance { get; init; }
+
+    /// <summary>spellchargesspell with spellchargesrequired: the caster's own spell whose charges a cast needs (AIR_RAID_BOLTS: 1 of AIR_RAID); null = none.</summary>
+    public string? ChargesSpell { get; init; }
+
+    public int ChargesRequired { get; init; }
+
+    /// <summary>spellschargesconsumed (default 1): how many charges of <see cref="ChargesSpell"/> a cast takes.</summary>
+    public int ChargesConsumed { get; init; } = 1;
+
+    /// <summary>spellschargesresetdurationonremoval: a charge taken off starts its time anew (CONEPUNCH2_CHARGES; spell-check SPEC §2.14).</summary>
+    public bool ChargesRestart { get; init; }
+
+    /// <summary>
+    /// maxstack: how many casters' entries of it a target holds at once (the client's default 1). One more takes over one of them
+    /// (<see cref="Stacking"/>; spell-check SPEC §2.10).
+    /// </summary>
     public int MaxStack { get; init; } = 1;
 
     /// <summary>
-    /// How high ActiveSpellEffectsUpdate key 5 (the stacks of one caster's entry) goes on a target (SPEC §1): maxstack, else
-    /// maxcharges for a charge spell without one (PASSIVE_AA_STACK 20, ENRAGE_BUFF), else 1.
+    /// casterindependentcharges: the charges count for every caster, one that takes the entry over goes on with them and one more (captured:
+    /// MOB_UNDEAD_DECAY of a second mob 2.07 s after the first's, the entry its own with 2 charges, then 3).
+    /// </summary>
+    public bool SharedCharges { get; init; }
+
+    /// <summary>stackingrule: which entry the one beyond maxstack takes over.</summary>
+    public StackRule Stacking { get; init; }
+
+    /// <summary>chargingrule: what another application by the same caster does to an entry that has all its charges.</summary>
+    public StackRule Charging { get; init; }
+
+    /// <summary>
+    /// How high ActiveSpellEffectsUpdate key 5 (the charges of one caster's entry) goes on a target (SPEC §1): maxcharges, the client's default 1
+    /// (spell-check SPEC §2.10; captured: FIRESTAFFBOLT2, maxstack 3 and maxcharges 5, goes to 5; SEARING_FLAME_STACK, 1 and 3, above 1; the
+    /// descriptions say "stacks up to $maxcharges$ times").
     /// </summary>
     public int StackLimit { get; init; } = 1;
 
@@ -182,6 +238,7 @@ public sealed class SpellTemplate
     public static SpellTemplate From(short id, string name, string kind, XElement e)
     {
         var projectile = e.Element("projectile");
+        StackRule Rule(string name) => Enum.TryParse<StackRule>((string?)e.Attribute(name), ignoreCase: true, out var rule) ? rule : StackRule.ReplaceOldest;
         return new SpellTemplate
         {
             Id = id,
@@ -191,14 +248,27 @@ public sealed class SpellTemplate
             CastingTime = Float(e, "castingtime"),
             HitDelay = Float(e, "hitdelay"),
             RecastDelay = Float(e, "recastdelay"),
+            RecastPerItemPower = Float(e, "itempowerrecastdelaymodifier"),
+            IgnoresCastTimeBonus = Bool(e, "ignorecasttimereductionbonus"),
+            RecastAfterInterrupt = Float(e, "recastdelayafterinterrupt", -1) is >= 0 and var after ? after : null,
             StandTime = Float(e, "standtime"),
             AdjustGroundTargetToRange = Bool(e, "adjustgroundtargettorange"),
+            PlacedThenTurned = e.Elements("nop").Any(n => string.Equals((string?)n.Attribute("targetingtype"), "positionthenrotation", StringComparison.OrdinalIgnoreCase)),
             EnergyUsage = Float(e, "energyusage"),
             EnergyUsageIsRelative = string.Equals((string?)e.Attribute("energyusageisrelative"), "true", StringComparison.OrdinalIgnoreCase),
             SilverCosts = Math.Max(0, (long)Float(e, "silvercosts")),
             CastRange = Float(e, "castrange"),
+            CastRangeMin = Math.Clamp(Float(e, "castrangemin"), 0, Math.Max(0, Float(e, "castrange"))),
+            CastRangeTolerance = Math.Max(0, Float(e, "castrangetolerance")),
+            ChargesSpell = (string?)e.Attribute("spellchargesspell") is { Length: > 0 } charged ? charged : null,
+            ChargesRequired = Math.Max(0, (int)Float(e, "spellchargesrequired")),
+            ChargesConsumed = Math.Max(0, (int)Float(e, "spellschargesconsumed", 1)),
+            ChargesRestart = Bool(e, "spellschargesresetdurationonremoval"),
             MaxStack = Math.Max(1, (int)Float(e, "maxstack", 1)),
-            StackLimit = Math.Max(1, (int)(e.Attribute("maxstack") is not null ? Float(e, "maxstack", 1) : Float(e, "maxcharges", 1))),
+            StackLimit = Math.Max(1, (int)Float(e, "maxcharges", 1)),
+            SharedCharges = Bool(e, "casterindependentcharges"),
+            Stacking = Rule("stackingrule"),
+            Charging = Rule("chargingrule"),
             StartCharges = Math.Max(1, (int)Float(e, "startcharges", 1)),
             Category = (string?)e.Attribute("category") ?? "",
             InterruptibleBySpell = Bool(e, "interruptiblebyspell", true),
@@ -236,17 +306,20 @@ public sealed class SpellTemplate
 
 /// <summary>
 /// A channelingspell element (stageD effects SPEC §7 step 9): effectcount ticks, the first initialeffectinterval after the
-/// cast end, then every effectinterval; the end (ChannelingEnded) at the last tick. allowmovement="false": a Move that walks
+/// cast end, then every effectinterval; the end (ChannelingEnded) at the last tick. Without allowmovement="true" a Move that walks
 /// cancels it; allowcancel (default true): CastCancel ends it; damagecancelscasting: damage ends it. endeffect: the spell
-/// run at the end (on the caster), unless cancelled with cancelpreventsendeffects or interrupted with interruptpreventsendeffects.
+/// run at the end on endeffecttarget (the caster, or channeltarget), not after a cancel with cancelpreventsendeffects or an interruption
+/// with interruptpreventsendeffects. The defaults are the client's (bip.oh: allowmovement false, effectinterval 1, both prevents true;
+/// analysis/work/spell-check SPEC §2.2).
 /// </summary>
 public sealed record ChannelInfo(int Count, float Initial, float Interval, bool AllowMovement, bool AllowCancel, bool DamageCancels, string? EndEffect,
-    bool CancelPreventsEnd, bool InterruptPreventsEnd)
+    bool CancelPreventsEnd, bool InterruptPreventsEnd, bool EndAtTarget = false)
 {
     public static ChannelInfo From(XElement e) => new(
-        Math.Max(1, (int)SpellTemplate.Float(e, "effectcount", 1)), SpellTemplate.Float(e, "initialeffectinterval"), SpellTemplate.Float(e, "effectinterval"),
-        SpellTemplate.Bool(e, "allowmovement", true), SpellTemplate.Bool(e, "allowcancel", true), SpellTemplate.Bool(e, "damagecancelscasting"),
-        (string?)e.Attribute("endeffect"), SpellTemplate.Bool(e, "cancelpreventsendeffects"), SpellTemplate.Bool(e, "interruptpreventsendeffects"));
+        Math.Max(1, (int)SpellTemplate.Float(e, "effectcount", 1)), SpellTemplate.Float(e, "initialeffectinterval"), SpellTemplate.Float(e, "effectinterval", 1),
+        SpellTemplate.Bool(e, "allowmovement"), SpellTemplate.Bool(e, "allowcancel", true), SpellTemplate.Bool(e, "damagecancelscasting"),
+        (string?)e.Attribute("endeffect"), SpellTemplate.Bool(e, "cancelpreventsendeffects", true), SpellTemplate.Bool(e, "interruptpreventsendeffects", true),
+        string.Equals((string?)e.Attribute("endeffecttarget"), "channeltarget", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Seconds from the cast end to the last tick: initialeffectinterval + (effectcount − 1) × effectinterval (PARRY 0.8 s, PYROBLAST 1.2 s).</summary>
     public double Seconds => Initial + (Count - 1) * Interval;

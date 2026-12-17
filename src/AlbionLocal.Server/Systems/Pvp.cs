@@ -373,6 +373,7 @@ public static class Pvp
             ddn = p.Id, bs0 = start, bs1 = target.Id, bs2 = weapon.AttackType, bs3 = damageAt, bs4 = impact, Extra = new() { [6] = combo },
         });
         FightWear.Attacked(p);
+        SpellEffects.Trigger(p, "AutoAttackStart", target, start);
         Combat.EnterCombat(p, null);
         var raw = (weapon.Progression is { } prog ? Combat.AutoAttack(weapon.Damage, prog.AttackDamage, weapon.ItemPower) : weapon.Damage)
             * SpellEffects.DealtFactor(p, spell: false, weapon.Effect, vsPlayer: true, world.GameNow);
@@ -468,6 +469,7 @@ public static class Pvp
             if (attacker.IsBot) amount *= world.Config.Bots.DamageFactor * world.Config.Bots.Difficulty * attacker.Bot!.DamageFactor; // stageN botpower: Bots:Difficulty // stage I: Bots:Combat:DamageFactor, the bots' difficulty (stageL: an invader's own)
             amount *= PvpDetails.Resilience(attacker, target, ticks); // stageP: resilience (focus fire protection) under Pvp:Resilience
             amount *= Disarray.Damage(attacker, target); // a bigger group's hits on a smaller one, under Pvp:Disarray
+            amount *= SoulLinks.KeptDamage(world, target, origin, ticks);
         }
         var damage = Math.Max(0, Combat.Rounded(linked ? amount : amount * DefenseFactor(target, ticks)));
         if (target.Combat.Channel is { Info.DamageCancels: true } && !SpellEffects.NotInterruptible(target, ticks))
@@ -478,6 +480,7 @@ public static class Pvp
         {
             // The mount bar takes the hit, as from a mob; at 0 the hostile forced dismount (SPEC §3.3 [infer], see Mounts.Died).
             Mounts.Damage(target, attacker.Id, damage, type, origin, spell, ticks, hostile: true);
+            SpellEvents.MountReceived(target, attacker, origin, ticks);
             return;
         }
         var raw = damage;
@@ -509,8 +512,7 @@ public static class Pvp
             if (update is not null) target.SendAround(update);
             // reflectdamageactive, not back and forth, nor a reflectdamage="never" spell hit
             if (!linked && origin != HitOrigin.Reflected && reflectable) SpellEffects.Reflect(target, attacker, raw, ticks);
-            SpellEffects.Trigger(target, "ReceiveDamage", attacker, ticks);
-            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(target, "ReceiveDirectDamage", attacker, ticks);
+            SpellEvents.Received(target, attacker, origin, reflectable, ticks);
         }
         // Stage N arena (SPEC §4.3): a defeat in an arena match is the arena's alone: no loot, wear or death, a ticket of the team.
         // The defeat is the credited player's: the attacker's own, or for a link share the player who struck its other end.
@@ -540,7 +542,7 @@ public static class Pvp
         if (!linked)
         {
             SpellEffects.Trigger(attacker, "DoDamage", target, ticks);
-            if (origin != HitOrigin.OverTime) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
+            if (SpellEvents.Direct(origin)) SpellEffects.Trigger(attacker, "DoDirectDamage", target, ticks);
             Passives.OnHit(attacker, raw, origin, ticks);
         }
     }

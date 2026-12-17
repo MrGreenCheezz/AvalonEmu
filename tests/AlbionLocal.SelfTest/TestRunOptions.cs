@@ -3,7 +3,7 @@ namespace AlbionLocal.SelfTest;
 /// <summary>Options belong to the runner, rather than to the server's configuration.</summary>
 public sealed record TestRunOptions(string? ClientGameData = null, string? Only = null,
     string? Report = null, string? Lab = null, bool Trace = false, bool Verbose = false, bool Help = false, int? Bench = null,
-    int BenchHumans = 4, int BenchClusters = 1, bool BenchFight = false, bool BenchDb = false)
+    int BenchHumans = 4, int BenchClusters = 1, bool BenchFight = false, bool BenchDb = false, string? Sweep = null, string? SweepOnly = null)
 {
     public static TestRunOptions Parse(IEnumerable<string> args)
     {
@@ -28,6 +28,8 @@ public sealed record TestRunOptions(string? ClientGameData = null, string? Only 
                 ("--bench-clusters", 2) when int.TryParse(parts[1], out var clusters) && clusters >= 1 => result with { BenchClusters = clusters },
                 ("--bench-fight", 1) => result with { BenchFight = true },
                 ("--bench-db", 1) => result with { BenchDb = true },
+                ("--sweep", 2) when parts[1].Length > 0 => result with { Sweep = parts[1] },
+                ("--sweep-only", 2) when parts[1].Length > 0 => result with { SweepOnly = parts[1] },
                 ("-v", 1) => result with { Verbose = true },
                 ("--help", 1) => result with { Help = true },
                 _ => throw new ArgumentException($"unknown or invalid option: {parts[0]}"),

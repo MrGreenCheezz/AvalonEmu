@@ -123,10 +123,10 @@ public sealed class CompanionBrain(BotManager bots, Companions companions) : IBo
         var hurt = party.Where(p => p.Combat.Down is null && p.Health.Max > 0 && p.Health.At(ticks) < p.Health.Max * Options.HealBelow)
             .MinBy(p => p.Health.At(ticks) / p.Health.Max);
         if (hurt is null || bot.World.Spells is not { } spells) return false;
-        var slots = bot.Session.SpellSlots(bot.Inventory);
+        var slots = Shapes.Slots(bot);
         var at = hurt.PositionAt(Clock(hurt));
         var inRange = false;
-        foreach (var slot in Enumerable.Range(0, 6))
+        foreach (var slot in Shapes.Usable(bot, slots))
         {
             var id = slots[slot];
             if (id < 0 || spells.Template(id) is not { Kind: "activespell" } spell || !Companions.Heals(spell)) continue;
@@ -222,10 +222,10 @@ public sealed class CompanionBrain(BotManager bots, Companions companions) : IBo
             _spellRollAt = ticks;
             if (bots.Random.NextDouble() >= 1 - Math.Pow(1 - Math.Clamp(Options.SpellChance, 0, 1), elapsed)) return false;
         }
-        var slots = bot.Session.SpellSlots(bot.Inventory);
-        foreach (var slot in Enumerable.Range(0, 6).OrderBy(_ => bots.Random.Next()))
+        var slots = Shapes.Slots(bot);
+        foreach (var slot in Shapes.Usable(bot, slots).OrderBy(_ => bots.Random.Next()))
         {
-            var id = slots[slot];
+            var id = SpellCasts.SlotSpell(bot, slots, slot, ticks); // a multispell's follow-up while its window is open
             if (id < 0 || spells.Template(id) is not { Kind: "activespell", UsableInCombat: true } spell) continue;
             if (filter is not null && !filter(spell)) continue;
             var cls = SpellTargets.Parse(spell.Target);

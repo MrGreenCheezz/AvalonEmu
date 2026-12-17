@@ -517,8 +517,9 @@ public static class EffectsBatch3Test
         var mob = arena.Spawn("T4_MOB_ROAMING_UNDEAD_GHOUL", new Vector2(2, 0));
         lock (world.Sync) Combat.DamagePlayer(mob, a, 200, EffectType.Physical, HitOrigin.Direct, -1, world.GameNow);
         var (lostA, lostB) = (beforeA - a.Health.At(world.GameNow), beforeB - b.Health.At(world.GameNow));
-        Check(lostA > 0 && Math.Abs(lostB - Combat.Rounded(lostA * 0.5)) <= 1,
-              $"SOUL_LINK copies 50% of an ally's damage ({lostA:0.#} -> {lostB:0.#})");
+        var whole = 200 * SpellEffects.TakenFactor(a, fromPlayer: false, world.GameNow, a.Defense.DefenseVsMobs);
+        Check(Math.Abs(lostA - whole * 0.5) <= 1 && Math.Abs(lostB - lostA) <= 1,
+              $"SOUL_LINK halves an ally's damage with the other one ({whole:0.#}: {lostA:0.#} + {lostB:0.#})");
 
         a.Health.Set(100, world.GameNow);
         b.Health.Set(100, world.GameNow);
@@ -623,10 +624,11 @@ public static class EffectsBatch3Test
         var updates = chainEvents.Where(e => e.Code == EventCodes.UpdateChainSpell).Select(e => e.P).ToList();
         var chainIndex = chain.Effects.ToList().FindIndex(n => n.Name.LocalName == "chainspell");
         var chainSpell = T((string?)chain.Effects[chainIndex].Attribute("spell"));
+        t0 += SpellCasts.Seconds(0.15); // the mark's own hitdelay (spell-check SPEC §2.8)
         Check(On(a)?.Start == t0 && On(b)?.Start == t0 + SpellCasts.Seconds(0.25) && On(c)?.Start == t0 + SpellCasts.Seconds(0.5) && On(far) is null,
               $"maxcount 3, 7 m, 0.25 s: the mark on the target, then the next two, none 14 m on (got {On(a)?.Start - t0}, {On(b)?.Start - t0}, {On(c)?.Start - t0}, {On(far)})");
         Check(created is not null && Convert.ToInt16(created[2]) == chainSpell.Id && Convert.ToByte(created[3]) == chainIndex
-              && L(created, 5) == me.Id && L(created, 6) == t0 && created[7] is long[] firstTargets && firstTargets.SequenceEqual([a.Id])
+              && L(created, 5) == me.Id && L(created, 6) == t0 - SpellCasts.Seconds(0.15) && created[7] is long[] firstTargets && firstTargets.SequenceEqual([a.Id])
               && updates.Count == 2 && updates.Select(p => L(p, 0)).Distinct().Single() == L(created, 0)
               && updates.Select(p => L(p, 1)).SequenceEqual([b.Id, c.Id]),
               $"NewChainSpell names chained spell {chainSpell.Id}, effect index {chainIndex}, caster {me.Id}, first target {a.Id}; "
@@ -690,16 +692,16 @@ public static class EffectsBatch3Test
         Check(me.Combat.Cooldowns.GetValueOrDefault(e.Id) == now + SpellCasts.Seconds(15) && update is not null && update[0] is byte[] and [2],
               $"setcooldowns: slot 2's {e} ready 15 s from now, SpellCooldownUpdate {{0 [2]}} (got {Show(Since(peer, mark).Where(e => e.Code == EventCodes.SpellCooldownUpdate))})");
 
-        // cancelmultispell offhandormainhand3 (AIR_RAID_CLEANUP): the window ends now, 457 {0 the holder, 2 now}.
+        // cancelmultispell offhandormainhand3 (AIR_RAID_CLEANUP): the window ends now, 511 {0 [2], 1 true, 2 true, 3 factor, 4 now}.
         var kite = T("SPEEDARCHER_KITE");
         lock (world.Sync) me.Combat.Multi[2] = new MultiSlot(T("SPEEDARCHER_KITE_MULTI_DASH"), kite, world.GameNow + SpellCasts.Seconds(8), true);
         var cleanup = T("AIR_RAID_CLEANUP");
         mark = peer.Events.Count;
         now = world.GameNow;
         lock (world.Sync) SpellCasts.Execute(Ctx(me, map, cleanup, null, world), cleanup);
-        var replace = Since(peer, mark).FirstOrDefault(e => e.Code == EventCodes.ReplaceSpellSlotWithMultiSpell).P;
-        Check(!me.Combat.Multi.ContainsKey(2) && replace is not null && Convert.ToInt16(replace[0]) == kite.Id && L(replace, 2) == now,
-              "cancelmultispell: slot 2's window is gone, ReplaceSpellSlotWithMultiSpell {0 SPEEDARCHER_KITE, 2 now}");
+        var closed = Since(peer, mark).FirstOrDefault(e => e.Code == EventCodes.CancelMultiSpellSlots).P;
+        Check(!me.Combat.Multi.ContainsKey(2) && closed is not null && closed[0] is int[] and [2] && closed[1] is true && L(closed, 4) == now,
+              "cancelmultispell: slot 2's window is gone, CancelMultiSpellSlots {0 [2], 1 true, 4 now}");
 
         // CLEANSE on a stunned player: its stun diminishing return level is set to 0.3 (IfTargetCCEffect stun); no root, so none set.
         var stunSpell = Enumerable.Range(0, Client.Spells!.Count).Select(i => Client.Spells.Template(i))

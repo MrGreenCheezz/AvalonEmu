@@ -189,10 +189,11 @@ public sealed partial class WorldSession
                 ReturnCode = CastRefused, anl = req.d0, anq = req.d4, anr = req.d1, Extra = { [1] = req.dx },
             };
         }
-        var slots = townPortal ? TownPortalSlots(req.d0) : SpellSlots(player.Inventory);
+        var slots = townPortal ? TownPortalSlots(req.d0) : Shapes.Slots(player);
         var (cast, why) = mountSpell
             ? SpellCasts.Check(player, Mounts.SpellSlots(player)!, req.dx, req.d0, req.d1, req.d2, req.d4, start, Mounts.ItemOf(player))
-            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start);
+            : SpellCasts.Check(player, slots, req.dx, req.d0, req.d1, req.d2, req.d4, start,
+                place: req.d3 is [var x, var y] && float.IsFinite(x + y) ? new System.Numerics.Vector2(x, y) : null);
         if (cast is null)
         {
             Log.Info(Name, $"'{player.Character.Name}' CastStart of {world.Spells?.Name(req.d0) ?? req.d0.ToString(CultureInfo.InvariantCulture)} in slot {req.dx} refused: {why}");
@@ -317,7 +318,7 @@ public sealed partial class WorldSession
             return null;
         }
         var now = world.GameNow;
-        var slots = Mounts.SpellSlots(player) ?? SpellSlots(player.Inventory); // a mount's toggle (MOUNTSPELL_SPRINT_*) while mounted
+        var slots = Mounts.SpellSlots(player) ?? Shapes.Slots(player); // a mount's toggle (MOUNTSPELL_SPRINT_*) while mounted
         var end = req.agt < slots.Length && player.Combat.Cooldowns.TryGetValue((short)slots[req.agt], out var ready) ? Math.Max(now, ready) : now;
         Log.Debug(Name, $"'{player.Character.Name}' TerminateToggleSpell in slot {req.agt}: no toggle on, the client's switched off");
         var cancel = new CastCancelEvent { ddn = player.Id, buq = SpellCasts.CooldownFactorOf(player), bur = true, bus = req.agt, but = end, buu = now, buv = end - now };

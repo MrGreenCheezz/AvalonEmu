@@ -150,7 +150,7 @@ public static class CombatTest
             World = new World(config ?? new ServerConfig { JoinByCharacterId = true, FactionWarfare = new FactionWarfareOptions { Outposts = false } }, Characters, Client.Items, Client.GameData, Client.Spells)
             {
                 Sync = new object(), Clock = Clock, Clusters = Store, MapSeed = 42, GameTicks = () => anchor + Clock.Now.Ticks, LootOverride = loot,
-                MobAi = ai, Combat = combat ?? CombatSettings.Default, PvpOverride = pvp,
+                MobAi = ai, Combat = combat ?? CombatSettings.Default, PvpOverride = pvp, Shapes = Client.Shapes,
             };
             World.MobSpells = spells;
             // Next to a guard tower of 0204, as MobSpawnTest: spawn points around; without the AI (5b/5c) nothing fights back.

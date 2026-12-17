@@ -116,6 +116,7 @@ public static class SpellWatchers
         var radius = SpellTemplate.Float(node, "radius");
         var leave = SpellTemplate.Float(node, "radiusleavethreshold");
         var recheck = SpellTemplate.Bool(node, "rechecktargetsinintervals");
+        var onlyVisible = SpellTemplate.Bool(node, "onlycountvisibleplayers");
         var whenIn = world.Spells?.Template((string?)node.Attribute("applyspellwhentargetsinarea"));
         var whenOut = world.Spells?.Template((string?)node.Attribute("applyspellwhennotargetsinarea"));
         bool? inside = null;
@@ -123,7 +124,7 @@ public static class SpellWatchers
         {
             if (!Alive(world, map, unit, entry, sub, generation)) return;
             var now = world.GameNow;
-            var any = AnyIn(map, carrier, cls, radius + (inside == true ? leave : 0), now);
+            var any = AnyIn(map, carrier, cls, radius + (inside == true ? leave : 0), now, onlyVisible);
             if (any != inside)
             {
                 inside = any;
@@ -136,15 +137,15 @@ public static class SpellWatchers
         map.Timers.At(world.Clock.Now, Look);
     }
 
-    /// <summary>Whether a unit other than <paramref name="carrier"/> that matches <paramref name="cls"/> for it stands within <paramref name="radius"/> of it.</summary>
-    public static bool AnyIn(Map map, Player carrier, SpellTargets.Cls cls, float radius, long now)
+    /// <summary>Whether a unit other than <paramref name="carrier"/> that matches <paramref name="cls"/> for it stands within <paramref name="radius"/> of it, invisible players left out with <paramref name="onlyVisible"/> (SPEEDARCHER_KITE_BUFF).</summary>
+    public static bool AnyIn(Map map, Player carrier, SpellTargets.Cls cls, float radius, long now, bool onlyVisible = false)
     {
         var at = SpellMovement.PositionOf(carrier, now);
         foreach (var m in map.Objects.Values.OfType<Mob>())
             if (!m.Dead && Vector2.Distance(m.Position, at) <= radius + m.Template.CollisionRadius && SpellTargets.Effect(cls, SpellTargets.Of(carrier, m, now)))
                 return true;
         foreach (var q in map.Characters)
-            if (q != carrier && Vector2.Distance(SpellMovement.PositionOf(q, now), at) <= radius && SpellTargets.Effect(cls, SpellTargets.Of(carrier, q, now)))
+            if (q != carrier && !(onlyVisible && SpellEffects.InvisibleToPlayers(q, now)) && Vector2.Distance(SpellMovement.PositionOf(q, now), at) <= radius && SpellTargets.Effect(cls, SpellTargets.Of(carrier, q, now)))
                 return true;
         return false;
     }
