@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-17 (night) — Community pull requests: attack range, arena registration, farm cancels, account administration
+
+Ten pull requests by JumpingY. Five are merged, each with a change by the maintainers on top where its line says so. The other five met the spell check of the same day: the server already did what they ask for, and their test scenarios are in the self-test now. No schema change, no new configuration keys. Not checked in the game client.
+
+- **Auto-attack range** (PR #80): the distance is measured where attacker and target stood at the request's time, with half a metre more room, so a swing at a moving target at the edge of the range is no longer refused. Of 97 attacks in the official captures the farthest was 0.9 m beyond the weapon's range. Added by the maintainers: a swing that comes too early is answered with 922, as in the one official refusal recorded, instead of being dropped without a word, which left the client showing a swing that never happened.
+- **Arena registration** (PR #81, with a change): a visit to a random dungeon left its way back on the character, and the arena took that for being inside an instance until the next dungeon of another kind. Changed by the maintainers: the way back goes when the character arrives outside every instance, so it can neither keep a queued player out of a match that starts nor send an invader of a corrupted dungeon to the wrong exit. Islands and hideouts do not count as instances, as before.
+- **Planting** (PR #83): breaking off the planting bar, or walking away, plants nothing and costs no seed. Added by the maintainers: the same for watering, which the client cancels with its own request (op 291, key 2 = 2) and which used to take the focus all the same.
+- **Internal API, account administration** (PR #82, with changes): staff can list and search accounts, ban, unban and look at a character through the token-protected local API. Changed by the maintainers: an Admin cannot manage another Admin, as the documentation says; the list reads names only instead of every character with its items; a ban keeps a password or level changed at the same moment; an audit entry stays one line whatever the request contains.
+- **Internal API, portraits** (PR #84, with a change): avatar, ring, body type and the guild's banner. Changed by the maintainers: a guild's roster is read in one narrow query instead of one whole character per member.
+- **Already in**: rotating mob areas (PR #79), dashes through the target (PR #86), shapeshifter forms and the bear's W (PR #87), follow-ups of applied spells (PR #88), the Ghoststrike cooldown (PR #89).
+
+Thanks to JumpingY.
+
 ## 2026-12-17 (evening) — Seven missing rules of the game data, and every item and mob spell checked against it
 
 The maintainers compared the server with what the client's own data and code say, and closed what was found. Seven mechanics were missing altogether; after that all 691 spells of weapons, off-hands, armour, shoes and capes and all 1825 spells mobs cast were read field by field. No schema change. New configuration keys: `Combat:ZoneItemPowerCap`, `Combat:FightWear`, `Pvp:Disarray`; `World:LogoutSeconds` takes `"zone"`. None of it has been checked in the game client yet, so reports are welcome, best with the spell's name and what the client showed.
