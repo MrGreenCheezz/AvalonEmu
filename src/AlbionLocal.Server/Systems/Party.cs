@@ -99,6 +99,7 @@ public sealed partial class Parties(World world)
     private readonly Dictionary<Guid, PendingInvite> _invites = []; // by invitee
     private readonly List<Party> _parties = [];
     private readonly Dictionary<Guid, int> _droppedAway = []; // character → the party it was taken out of while it had no joined player
+    private readonly Dictionary<Guid, (int Party, TimeSpan At)> _left = []; // character → the party it left last (the Abyssal Depths' matchmaking)
     private TimeSpan _nextOfflineCheck;
     private int _lastId;
 
@@ -121,6 +122,10 @@ public sealed partial class Parties(World world)
 
     /// <summary>The party of character <paramref name="character"/>; null when it is in none.</summary>
     public Party? Of(Guid character) => _byMember.GetValueOrDefault(character);
+
+    /// <summary>The id of the party <paramref name="character"/> left last, at most <paramref name="seconds"/> ago; null when none.</summary>
+    public int? LastOf(Guid character, double seconds) =>
+        _left.TryGetValue(character, out var last) && (world.Clock.Now - last.At).TotalSeconds <= seconds ? last.Party : null;
 
     /// <summary>The open invitation to <paramref name="invitee"/>; null when none.</summary>
     public PendingInvite? InviteOf(Guid invitee) => _invites.GetValueOrDefault(invitee);
@@ -387,6 +392,7 @@ public sealed partial class Parties(World world)
         SendTo(party, new PartyPlayerLeftEvent { dkj = party.Id, dkk = m.Id, dkm = kicked });
         party.Members.Remove(m);
         _byMember.Remove(m.Id);
+        if (!m.Companion) _left[m.Id] = (party.Id, world.Clock.Now);
         if (m.Missed) _droppedAway[m.Id] = party.Id;
         world.Expeditions.PartyLeft(m.Id); // stageH: a registration of the party's expedition group ends with it
         Log.Info("party", $"'{m.Name}' {why}: party {party.Id} has {party.Members.Count} member(s)");
@@ -407,6 +413,7 @@ public sealed partial class Parties(World world)
             foreach (var rest in party.Members.ToList())
             {
                 _byMember.Remove(rest.Id);
+                if (!rest.Companion) _left[rest.Id] = (party.Id, world.Clock.Now);
                 if (rest.Missed) _droppedAway[rest.Id] = party.Id;
                 if (rest.Companion) world.Companions.LeftParty(rest.Id); // stageN: the companions of a party with no player left go
             }

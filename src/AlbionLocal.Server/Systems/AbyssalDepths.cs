@@ -42,11 +42,14 @@ public sealed class AbyssInstance(AbyssBuild build)
     public long ShutdownStartStamp { get; init; }
     public long ShutdownDamageStamp { get; init; }
 
-    /// <summary>The teams (party "party:&lt;id&gt;" or a lone character's Guid) with the clock time each first came in.</summary>
-    public Dictionary<string, TimeSpan> Teams { get; } = new(StringComparer.Ordinal);
+    /// <summary>The teams matched into it, inside or on their way (AbyssalDepths.Matchmaking.cs).</summary>
+    public List<AbyssTeam> Teams { get; } = [];
 
-    /// <summary>Each team's arrival (one HellDungeonPlayerSpawnpoint per team [infer]).</summary>
-    public Dictionary<string, Arrival> Arrivals { get; } = new(StringComparer.Ordinal);
+    /// <summary>The soft player limit of this instance: softplayerlimitmin-max, drawn once [infer: the range; both are equal in the data].</summary>
+    public int SoftLimit { get; init; } = build.Map.SoftLimit;
+
+    /// <summary>The team arrivals given so far.</summary>
+    public int Arrivals { get; set; }
 
     public HashSet<Guid> Entered { get; } = [];
     public Dictionary<Guid, TimeSpan> Arriving { get; } = [];
@@ -63,8 +66,9 @@ public sealed class AbyssInstance(AbyssBuild build)
 /// <summary>
 /// The Abyssal Depths ("hell dungeons" in the client; analysis/work/stageR/abyss/SPEC.md, "SPEC" here): the Hell Dens' static entrances (638/639,
 /// Open and Closed in turns of staticentranceopentimer/closetimer), their use (op 532: the client's checks mirrored, its return codes 21280-21287),
-/// the way in after AbyssalDepths:EnterDelaySeconds (the team's floor-1 instance of the mode: its party's within citypartyentrancetimer, else a
-/// shared open one, else a new one built off the world thread; the push {0 id, 3 a9c, 4 clustertype, 5 tier}; the blocker debuff), the floors'
+/// the way in after AbyssalDepths:EnterDelaySeconds (the team's floor-1 instance of the mode: its party's within citypartyentrancetimer, else one the
+/// matchmaking finds, else a new one built off the world thread: AbyssalDepths.Matchmaking.cs, with the entrance's party binding 534-536; the push
+/// {0 id, 3 a9c, 4 clustertype, 5 tier}; the blocker debuff), the floors'
 /// exits (upward: out to the Hell Den; downward: into the next floor's instance, the same team rules with downwardpartyentrancetimer), the
 /// resurrection shrines (standing only), the join info (622) and the shutdown (clustershutdowntime: everyone out), a relog and a dead instance.
 /// Not run: souls, soul shrines and soul exits' use, keys and key chests, the chest exit, the treasures, the shutdown damage (SPEC §6).
@@ -88,17 +92,14 @@ public sealed partial class AbyssalDepths(World world)
     private readonly List<AbyssEntrance> _entrances = [];
     private readonly Dictionary<string, AbyssInstance> _instances = new(StringComparer.Ordinal);
 
-    /// <summary>The builds under way by "mode|level|team".</summary>
-    private readonly Dictionary<string, Task<AbyssBuild>> _builds = new(StringComparer.Ordinal);
-
-    /// <summary>An accepted use: the entrance, the mode, when the player goes in, the way back, the build it waits for.</summary>
-    private sealed class Entry(AbyssEntrance entrance, HellDungeonMode mode, TimeSpan due, Arrival back)
+    /// <summary>An accepted use: the entrance, the mode, when the player goes in, the way back, the team it goes in with.</summary>
+    private sealed class Entry(AbyssEntrance entrance, HellDungeonMode mode, TimeSpan due, Arrival back, AbyssTeam team)
     {
         public AbyssEntrance Entrance { get; } = entrance;
         public HellDungeonMode Mode { get; } = mode;
         public TimeSpan Due { get; } = due;
         public Arrival Back { get; } = back;
-        public string? BuildKey { get; set; }
+        public AbyssTeam Team { get; set; } = team;
     }
 
     private readonly Dictionary<Player, Entry> _entries = [];
@@ -118,7 +119,7 @@ public sealed partial class AbyssalDepths(World world)
     public bool Waiting(Player p) => _entries.ContainsKey(p);
 
     /// <summary>The builds under way (the self-test waits for them).</summary>
-    public Task Building() => Task.WhenAll(_builds.Values.ToList());
+    public Task Building() => Task.WhenAll(_pending.Select(b => b.Task).ToList());
 
     private HellDungeonData? Data
     {
@@ -203,7 +204,7 @@ public sealed partial class AbyssalDepths(World world)
         if (world.Config.AbyssalDepthsCheckItemPower && mode.ItemPower > 0 && Expeditions.AverageItemPower(p) is var ip && ip < mode.ItemPower)
             return (NotEnoughItemPower, 0, 0, string.Create(CultureInfo.InvariantCulture, $"item power {ip:0} of {mode.ItemPower:0}"));
         var due = world.Clock.Now + TimeSpan.FromSeconds(world.Config.AbyssalDepthsEnterDelay);
-        _entries[p] = new Entry(entrance, mode, due, new Arrival(map.Cluster, at, Transfers.Facing(entrance.Position, at)));
+        _entries[p] = new Entry(entrance, mode, due, new Arrival(map.Cluster, at, Transfers.Facing(entrance.Position, at)), JoinTeam(p, entrance, mode));
         Log.Info("world", string.Create(CultureInfo.InvariantCulture, $"'{p.Character.Name}' uses {entrance} for {mode.Name}: in {world.Config.AbyssalDepthsEnterDelay:0.#} s"));
         return (0, 0, 0, null);
     }
@@ -213,52 +214,17 @@ public sealed partial class AbyssalDepths(World world)
     /// <summary>The team of <paramref name="p"/>: its party, else itself.</summary>
     public string TeamOf(Player p) => world.Parties.Of(p.Character.Id) is { } party ? $"party:{party.Id}" : p.Character.Id.ToString();
 
-    /// <summary>
-    /// The live instance a team going to floor <paramref name="level"/> of <paramref name="mode"/> joins: the one its team came into within
-    /// <paramref name="window"/> seconds (citypartyentrancetimer, downwardpartyentrancetimer [infer: the party binding]); else (AbyssalDepths:SharedInstances)
-    /// an open one before its close time with room under the map's soft player limit; else none.
-    /// </summary>
-    public AbyssInstance? Joinable(HellDungeonMode mode, int level, string team, double window)
-    {
-        var now = world.Clock.Now;
-        var live = _instances.Values.Where(i => !i.Closed && i.Mode == mode && i.Level == level).ToList();
-        if (live.FirstOrDefault(i => i.Teams.TryGetValue(team, out var since) && (now - since).TotalSeconds <= window && now < i.ShutdownStartAt) is { } bound) return bound;
-        if (!world.Config.AbyssalDepthsShared) return null;
-        return live.Where(i => now < i.CloseAt && (world.Maps.Find(i.Id)?.Players.Count ?? 0) + i.Arriving.Count < i.Map.SoftLimit).OrderBy(i => i.Created).FirstOrDefault();
-    }
-
-    /// <summary>The build of floor <paramref name="level"/> of <paramref name="mode"/> for <paramref name="team"/>, started or the one under way; null when the data has no such map.</summary>
-    public Task<AbyssBuild>? Build(HellDungeonMode mode, int level, string team, out string key)
-    {
-        key = $"{mode.Name}|{level}|{team}";
-        if (_builds.TryGetValue(key, out var running)) return running;
-        if (world.Clusters is not { } store || Data is not { } data || data.MapAt(mode, level, Rng) is not { } map) return null;
-        var faction = HellDungeonGenerator.PickFaction(data, Rng);
-        var seed = Rng.Next();
-        var guid = Guid.NewGuid();
-        var task = Task.Run(() =>
-        {
-            var layout = HellDungeonGenerator.Build(store, data, mode, map, faction, HellDungeonIds.InstanceId(guid), new Random(seed));
-            var template = store.FromLayout(layout);
-            if (template.Problems.Count > 0) Log.Warn("data", $"abyssal depths {layout.Id}: {template.Problems[0]}");
-            return new AbyssBuild(guid, mode, map, faction, layout, layout.Write(), template);
-        });
-        _builds[key] = task;
-        Log.Info("world", $"abyssal depths: building {mode.Name} floor {level + 1} ({map.Id}) for {team}");
-        return task;
-    }
-
     /// <summary>A finished build registered as a live instance (once: a second call returns the same), its times counted from now.</summary>
     public AbyssInstance Register(AbyssBuild build, Arrival back)
     {
         if (_instances.TryGetValue(build.Id, out var known)) return known;
-        foreach (var k in _builds.Where(kv => kv.Value.IsCompletedSuccessfully && kv.Value.Result == build).Select(kv => kv.Key).ToList()) _builds.Remove(k);
         var now = world.Clock.Now;
         var game = world.GameNow;
         var map = build.Map;
         var instance = new AbyssInstance(build)
         {
             Back = back, Created = now,
+            SoftLimit = map.SoftLimitMin < map.SoftLimit ? Rng.Next(map.SoftLimitMin, map.SoftLimit + 1) : map.SoftLimit,
             CloseAt = now + TimeSpan.FromSeconds(map.CloseSeconds),
             ShutdownStartAt = now + TimeSpan.FromSeconds(map.ShutdownStartSeconds),
             ShutdownAt = now + TimeSpan.FromSeconds(Math.Max(60, map.ShutdownSeconds)),
@@ -276,13 +242,13 @@ public sealed partial class AbyssalDepths(World world)
     /// The arrival of <paramref name="team"/> in <paramref name="instance"/>: its own if it has one, else the next of the floor's HellDungeonPlayerSpawnpoint
     /// markers (bug static +0x10 names the marker; one per team in turn [infer]), else the cluster's default spawn.
     /// </summary>
-    public Arrival ArrivalFor(AbyssInstance instance, string team)
+    public Arrival ArrivalFor(AbyssInstance instance, AbyssTeam team)
     {
-        if (instance.Arrivals.TryGetValue(team, out var a)) return a;
+        if (team.Arrival is { } a) return a;
         var spawns = instance.Template.MistsSpots.Where(s => s.Kind == "HellDungeonPlayerSpawnpoint").Select(s => s.Position).Distinct().ToList();
-        var at = spawns.Count == 0 ? Transfers.DefaultSpawn(instance.Template) : spawns[instance.Arrivals.Count % spawns.Count];
+        var at = spawns.Count == 0 ? Transfers.DefaultSpawn(instance.Template) : spawns[instance.Arrivals++ % spawns.Count];
         var arrival = new Arrival(instance.Id, at, 0);
-        instance.Arrivals[team] = arrival;
+        team.Arrival = arrival;
         return arrival;
     }
 
@@ -291,10 +257,14 @@ public sealed partial class AbyssalDepths(World world)
     /// Join, the map made and filled; from the city also the way back (<paramref name="back"/>) and the blocker debuff (staticentranceblockerdebuff, or its
     /// long variant under feature switch 155 HellDungeonUseLongBlocker, off). Returns where it arrives; the caller sends it there.
     /// </summary>
-    public Arrival Admit(Player p, AbyssInstance instance, string team, Arrival? back)
+    public Arrival Admit(Player p, AbyssInstance instance, AbyssTeam team, Arrival? back)
     {
         var now = world.Clock.Now;
-        instance.Teams.TryAdd(team, now);
+        if (!instance.Teams.Contains(team)) instance.Teams.Add(team);
+        team.Instance = instance;
+        team.Since ??= now;
+        team.Members.Add(p.Character.Id);
+        if (!team.Entered.Exists(m => m.Id == p.Character.Id)) team.Entered.Add((p.Character.Id, p.Character.Name ?? ""));
         var at = ArrivalFor(instance, team);
         instance.Arriving[p.Character.Id] = now + TimeSpan.FromSeconds(world.DungeonSettings.ArrivalGraceSeconds);
         instance.Entered.Add(p.Character.Id);
@@ -306,28 +276,15 @@ public sealed partial class AbyssalDepths(World world)
             if (Data is { } data) Pvp.ApplySpell(p, data.BlockerDebuff, world.GameNow);
         }
         world.LoadTemplate(world.Maps.Get(instance.Id));
-        Log.Info("world", string.Create(CultureInfo.InvariantCulture, $"'{p.Character.Name}' goes into {instance} ({team}) at ({at.Position.X:0.##}, {at.Position.Y:0.##}); way back {instance.Back.Cluster}"));
+        Log.Info("world", string.Create(CultureInfo.InvariantCulture, $"'{p.Character.Name}' goes into {instance} (team of {team.Members.Count}/{team.Size}{(team.Party is { } party ? $", party {party}" : "")}) at ({at.Position.X:0.##}, {at.Position.Y:0.##}); way back {instance.Back.Cluster}"));
         return at;
     }
 
     /// <summary>Admit, then the push {0 id, 3 a9c, 4 the mode's clustertype, 5 the tier} (ciy.a_9's layout type 3 needs key 4 as the dragon areas' type 4).</summary>
-    public void Send(Player p, AbyssInstance instance, string team, Arrival? back)
+    public void Send(Player p, AbyssInstance instance, AbyssTeam team, Arrival? back)
     {
         var at = Admit(p, instance, team, back);
         p.Session.Teleport(at, $"abyss:{instance.Id}", type: instance.Mode.ClusterType, layout: instance.Bytes, tier: instance.Tier);
-    }
-
-    /// <summary>
-    /// A downward exit of <paramref name="from"/> taken by <paramref name="p"/> (SPEC §3.4): the next floor (difficulty level + 1 of the same map set): the
-    /// instance its team joins (<see cref="Joinable"/> with downwardpartyentrancetimer), else its build. Why not, when the map set has no deeper floor.
-    /// </summary>
-    public (AbyssInstance? Ready, Task<AbyssBuild>? Build, string Team, string? Why) NextFloor(Player p, AbyssInstance from)
-    {
-        var team = TeamOf(p);
-        var window = Data?.DownwardPartySeconds ?? 300;
-        if (Joinable(from.Mode, from.Level + 1, team, window) is { } ready) return (ready, null, team, null);
-        return Build(from.Mode, from.Level + 1, team, out _) is { } build ? (null, build, team, null)
-            : (null, null, team, $"{from.Mode.MapSet} has no floor {from.Level + 2}");
     }
 
     // ---- inside (SPEC §2.3, §2.4) ----
@@ -449,8 +406,8 @@ public sealed partial class AbyssalDepths(World world)
     // ---- the timers ----
 
     /// <summary>
-    /// Every tick: the entrances' cycle (639 at each change), the accepted uses at their time (into the joinable instance, else waiting for its build),
-    /// the finished builds (registered, their waiting players sent in), then each instance's shutdown warning, shutdown and empty close.
+    /// Every tick: the entrances' cycle (639 at each change), the accepted uses at their time (into their team's instance, matched or waiting for its build),
+    /// the finished builds, the entrances' party bindings, then each instance's shutdown warning, shutdown and empty close.
     /// </summary>
     public void Update()
     {
@@ -469,41 +426,44 @@ public sealed partial class AbyssalDepths(World world)
         }
         foreach (var (p, entry) in _entries.ToList())
         {
-            if (p.Session.Player != p || p.Map is null || p.Map != entry.Entrance.Map || p.Combat.Down is not null) { _entries.Remove(p); continue; }
-            if (now < entry.Due || p.Session.Status != Network.SessionStatus.InWorld) continue;
-            var team = TeamOf(p);
-            if (Joinable(entry.Mode, 0, team, data?.CityPartySeconds ?? 60) is { } joined)
+            if (p.Session.Player != p || p.Map is null || p.Map != entry.Entrance.Map || p.Combat.Down is not null)
             {
                 _entries.Remove(p);
-                Send(p, joined, team, entry.Back);
+                Withdraw(p, entry.Team);
                 continue;
             }
-            if (entry.BuildKey is null)
+            if (now < entry.Due || p.Session.Status != Network.SessionStatus.InWorld) continue;
+            var team = entry.Team;
+            if (team.Party != PartyOf(p) || team.Instance is { Closed: true })
             {
-                if (Build(entry.Mode, 0, team, out var key) is null)
+                // It left (or joined) a party since the accepted use, or the floor closed meanwhile: a team of what it is now.
+                Withdraw(p, team);
+                entry.Team = team = JoinTeam(p, entry.Entrance, entry.Mode);
+            }
+            if (team.Instance is null && team.Pending is null && !Assign(team, p, entry.Back))
+            {
+                _entries.Remove(p);
+                Withdraw(p, team);
+                Expeditions.Tell(p, $"The Depths cannot be built: {entry.Mode.MapSet} has no first floor.");
+                continue;
+            }
+            if (team.Instance is null && team.Pending is { } build)
+            {
+                if (!build.Task.IsCompleted) continue;
+                if (build.Failed)
                 {
                     _entries.Remove(p);
-                    Expeditions.Tell(p, $"The Depths cannot be built: {entry.Mode.MapSet} has no first floor.");
+                    Withdraw(p, team);
+                    Expeditions.Tell(p, "The Depths could not be built; try again.");
                     continue;
                 }
-                entry.BuildKey = key;
+                Complete(build);
             }
-            if (!_builds.TryGetValue(entry.BuildKey, out var build) || !build.IsCompleted) continue;
             _entries.Remove(p);
-            if (!build.IsCompletedSuccessfully)
-            {
-                _builds.Remove(entry.BuildKey);
-                Log.Warn("world", $"abyssal depths not built: {build.Exception?.InnerException?.Message}");
-                Expeditions.Tell(p, "The Depths could not be built; try again.");
-                continue;
-            }
-            Send(p, Register(build.Result, entry.Back), team, entry.Back);
+            Send(p, team.Instance!, team, entry.Back);
         }
-        foreach (var (key, build) in _builds.Where(kv => kv.Value.IsFaulted || kv.Value.IsCanceled).ToList())
-        {
-            Log.Warn("world", $"abyssal depths build {key} failed: {build.Exception?.InnerException?.Message}");
-            _builds.Remove(key);
-        }
+        UpdateBuilds();
+        UpdateBindings();
         UpdateChannels(); // AbyssalDepths.Loot.cs: the deliveries and chest exit channels due
         foreach (var instance in _instances.Values.ToList())
         {

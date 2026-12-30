@@ -62,9 +62,6 @@ public sealed partial class Guilds
         }
     }
 
-    /// <summary>Whether the member's role has any of <paramref name="mask"/> (the GM has all).</summary>
-    public static bool Has(GuildMember m, long mask) => (GuildRoles.Permissions(m.Role) & mask) != 0;
-
     // ---- recruitment info (SPEC §1.3) ----
 
     /// <summary>
@@ -73,7 +70,7 @@ public sealed partial class Guilds
     /// </summary>
     public bool SetRecruitment(Player p, GuildRecruitment info)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermDescription)) return false;
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermDescription)) return false;
         info.Description = Cut(info.Description, 512);
         info.Discord = Cut(info.Discord, 64);
         if (info.Join > JoinOpen) info.Join = JoinInvite;
@@ -271,7 +268,7 @@ public sealed partial class Guilds
     public short Answer(Player p, long mail, bool accept, out long cooldownEnd, out string? name)
     {
         (cooldownEnd, name) = (0, null);
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } me || (GuildRoles.Permissions(me.Role) & GuildRoles.Invite) == 0) return AnswerNoPermission;
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } me || !g.Has(me, GuildRoles.Invite)) return AnswerNoPermission;
         if (Board is not { } board || board.GuildApplication(mail) is not { } a || a.Guild != g.Id) return AnswerUnable;
         if (!accept)
         {
@@ -329,7 +326,7 @@ public sealed partial class Guilds
     /// <summary>Makes <paramref name="id"/> a member of <paramref name="g"/> (Guilds:JoinRole; checks are the caller's), saved, with the welcome mail.</summary>
     private void Admit(Guild g, Guid id, string name)
     {
-        g.Members.Add(new GuildMember(id, name, Config.GuildJoinRole, UtcNow));
+        g.Members.Add(new GuildMember(id, name, g.Available(Config.GuildJoinRole), UtcNow));
         _byMember[id] = g;
         _invites.Remove(id);
         Save(g);

@@ -37,6 +37,7 @@ public sealed partial class SqliteCharacterRepository : IGuildStore
                         {
                             LastSeen = new DateTime(r.GetInt64(5), DateTimeKind.Utc),
                         });
+            LoadGuildTags(guilds);
             return [.. guilds.Values];
         }
     }
@@ -67,6 +68,7 @@ public sealed partial class SqliteCharacterRepository : IGuildStore
                     ("$seen", m.LastSeen.Ticks), ("$position", i));
                 add.ExecuteNonQuery();
             }
+            SaveGuildTags(g, tx);
             tx.Commit();
         }
     }

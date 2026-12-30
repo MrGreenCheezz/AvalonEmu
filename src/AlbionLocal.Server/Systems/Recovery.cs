@@ -125,12 +125,15 @@ public static class Recovery
     /// zone of the roads (RecoveryType 5; hideouts.bin avalonroads names the five royal city banks) and when no city is reached the city of the
     /// character's last visit, else Thetford's [assume: the official choice among the cities is not known].
     /// </summary>
-    public static (string Target, byte Type) Destination(World world, Character c, string zone)
+    public static (string Target, byte Type) Destination(World world, Character c, string zone) => CityFor(world, c.LastCity, zone);
+
+    /// <summary><see cref="Destination"/> with the last city itself (null for a guild's vault: Thetford's when no city is reached).</summary>
+    public static (string Target, byte Type) CityFor(World world, string? lastCity, string zone)
     {
         var road = world.Roads.IsRoad(zone);
         var near = road ? zone : world.Hideouts.NearestCityVault(zone);
         if (near != zone) return (near, road ? TypeHideoutAvalonRoads : TypeHideout);
-        var city = string.IsNullOrEmpty(c.LastCity) ? AssetOverview.FallbackCluster : c.LastCity;
+        var city = string.IsNullOrEmpty(lastCity) ? AssetOverview.FallbackCluster : lastCity;
         return (world.Hideouts.NearestCityVault(city), road ? TypeHideoutAvalonRoads : TypeHideout);
     }
 

@@ -155,6 +155,7 @@ public sealed partial class Guilds
     /// <summary>The guild of <paramref name="character"/> changed (stageJ chat SPEC §2.2): its chat connection's Guild channel and its friends' entry follow.</summary>
     private void Changed(Guid character)
     {
+        world.GuildVaults.RightsChanged();
         world.Chat.GuildChanged(character);
         world.Social.Updated(character);
     }
@@ -217,24 +218,29 @@ public sealed partial class Guilds
     }
 
     /// <summary>
-    /// GuildFullAccessTagsUpdated (349, apu; SPEC §2.6): 0 the GM tag's id, per tag 1-9 (eight role tags, all arrays of one length;
-    /// empty rows where the capture has none), per member 10 its Guid and 11 the indices of its tags ([0xFF] = none, a RECRUIT).
+    /// GuildFullAccessTagsUpdated (349, apu; SPEC §2.6): 0 the GM tag's id, per tag 1-9 (the role tags, then the guild's own, all arrays of
+    /// one length; empty rows where the capture has none), per member 10 its Guid and 11 the indices of its tags ([0xFF] = none).
     /// </summary>
-    public static GuildFullAccessTagsUpdatedEvent Tags(Guild g) => new()
+    public static GuildFullAccessTagsUpdatedEvent Tags(Guild g)
     {
-        ceh = g.MasterTag,
-        cei = [.. g.Tags],
-        cej = [.. GuildRoles.Names],
-        cek = [.. GuildRoles.TagRoles.Select(_ => GuildRoles.TagColour)],
-        cel = [.. GuildRoles.TagRoles.Select(_ => "")],
-        cem = [.. GuildRoles.Masks],
-        cen = [.. GuildRoles.Second],
-        ceo = [.. GuildRoles.TagRoles.Select(_ => true)],
-        cep = [.. GuildRoles.Assigners.Select(r => r.ToArray())],
-        ceq = [.. GuildRoles.Editors.Select(r => r.ToArray())],
-        cer = [.. g.Members.Select(m => m.Id)],
-        ces = [.. g.Members.Select(m => GuildRoles.HeldTag(m.Role) is >= 0 and var t ? new[] { (byte)t } : new byte[] { 0xFF })],
-    };
+        var tags = g.AccessTags;
+        byte[] Indices(IEnumerable<Guid> ids) => [.. ids.Select(id => tags.FindIndex(t => t.Id == id)).Where(i => i >= 0).Select(i => (byte)i)];
+        return new()
+        {
+            ceh = g.MasterTag,
+            cei = [.. tags.Select(t => t.Id)],
+            cej = [.. tags.Select(t => t.Name)],
+            cek = [.. tags.Select(t => t.Colour)],
+            cel = [.. tags.Select(t => t.Icon)],
+            cem = [.. tags.Select(t => t.Mask)],
+            cen = [.. tags.Select(t => t.Second)],
+            ceo = [.. tags.Select(t => t.Public)],
+            cep = [.. tags.Select(t => Indices(t.Assigners))],
+            ceq = [.. tags.Select(t => Indices(t.Editors))],
+            cer = [.. g.Members.Select(m => m.Id)],
+            ces = [.. g.Members.Select(m => Indices(g.Held(m).Select(t => t.Id)) is { Length: > 0 } held ? held : [0xFF])],
+        };
+    }
 
     /// <summary>GuildPlayerUpdated (104, ap0; SPEC §2.1) of <paramref name="m"/>: 0 Guid, 1 name, 2 online, 3 last seen (now when online), 4 role, 5 avatar,
     /// 6 avatar ring, 7 flag, 8 body, 9 kind.</summary>
@@ -374,7 +380,7 @@ public sealed partial class Guilds
         (targetName, cooldownEnd) = (null, 0);
         if (Of(inviter.Character.Id) is not { } g) return NotInGuild;
         var me = g.Find(inviter.Character.Id)!;
-        if ((GuildRoles.Permissions(me.Role) & GuildRoles.Invite) == 0) return NoInviteRight;
+        if (!g.Has(me, GuildRoles.Invite)) return NoInviteRight;
         if (OnlineByName(name) is not { } to)
         {
             if (string.IsNullOrWhiteSpace(name) || world.Characters.Find(name.Trim()) is not { } offline) return PlayerDoesNotExist;
@@ -413,7 +419,7 @@ public sealed partial class Guilds
         if (g.Members.Count >= Config.GuildMaxMembers) return JoinGuildFull;
         if (!world.Alliances.Fits(g)) return JoinAllianceFull;
         if (CooldownEnd(me) is not null) return JoinCooldown;
-        var member = new GuildMember(me, p.Character.Name ?? "", Config.GuildJoinRole, UtcNow);
+        var member = new GuildMember(me, p.Character.Name ?? "", g.Available(Config.GuildJoinRole), UtcNow);
         g.Members.Add(member);
         _byMember[me] = g;
         Save(g);
@@ -489,6 +495,7 @@ public sealed partial class Guilds
         if (g.Members.Count == 0)
         {
             PayOutAccount(g, m, receiverDeleted: deleted);
+            world.GuildVaults.GuildDeleted(g, m, receiverDeleted: deleted);
             Delete(g);
             return;
         }
@@ -513,14 +520,14 @@ public sealed partial class Guilds
 
     /// <summary>
     /// Flow 3.3, KickFromGuild (108) of the member <paramref name="target"/> (the GUI's key 1; by name when empty): the client's own
-    /// rule (<see cref="GuildRoles.CanKick"/>), else rc 1. The kicked one, when it plays, gets 104 kind 3 with its own Guid (the
+    /// rule (<see cref="Guild.CanKick"/>), else rc 1. The kicked one, when it plays, gets 104 kind 3 with its own Guid (the
     /// only event that clears its guild) and its empty 106 goes to it and its observers; the others get kind 2.
     /// </summary>
     public short Kick(Player kicker, Guid target, string? name)
     {
         if (Of(kicker.Character.Id) is not { } g) return Refused;
         var me = g.Find(kicker.Character.Id)!;
-        if ((target != Guid.Empty ? g.Find(target) : g.Find(name)) is not { } m || m == me || !GuildRoles.CanKick(me.Role, m.Role)) return Refused;
+        if ((target != Guid.Empty ? g.Find(target) : g.Find(name)) is not { } m || m == me || !g.CanKick(me, m)) return Refused;
         var kicked = Online(m.Id);
         kicked?.Session.Send(PlayerUpdate(m, KindLeft, online: true));
         Remove(g, m, KindKicked, $"is kicked by '{me.Name}'");
@@ -530,24 +537,27 @@ public sealed partial class Guilds
     }
 
     /// <summary>
-    /// Flow 3.4, AssignGuildAccessTag (328) {0 member name, 1 tag}: the member gets the tag's role. The GM tag is the hand-over
-    /// (the GM only: the target GUILDMASTER, the old one THE_RIGHT_HAND); other tags as <see cref="GuildRoles.CanAssign"/>.
+    /// Flow 3.4, AssignGuildAccessTag (328) {0 member name, 1 tag}: the member gets the tag's role, or one of the guild's own tags beside its
+    /// role (<see cref="GiveTag"/>). The GM tag is the hand-over (the GM only: the target GUILDMASTER, the old one THE_RIGHT_HAND); other
+    /// tags as <see cref="Guild.CanAssign"/>.
     /// 104 kind 4 for each changed member to all, then the full 349. No response (the request has no response class); false = refused.
     /// </summary>
     public bool AssignTag(Player p, string? name, Guid tag)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(name) is not { } target || Array.IndexOf(g.Tags, tag) is not (>= 0 and var index)) return false;
-        return SetRole(g, g.Find(p.Character.Id)!, target, GuildRoles.TagRoles[index]);
+        if (Of(p.Character.Id) is not { } g || g.Find(name) is not { } target || g.Tag(tag) is not { } what) return false;
+        var me = g.Find(p.Character.Id)!;
+        return Array.IndexOf(g.Tags, tag) is >= 0 and var index ? SetRole(g, me, target, GuildRoles.TagRoles[index]) : GiveTag(g, me, target, what, give: true);
     }
 
     /// <summary>Flow 3.4, RemoveGuildAccessTagFromPlayer (329) {0 name, 1 tag}: a role tag the member holds is taken (it becomes a RECRUIT), by the same rule.</summary>
     public bool RemoveTag(Player p, string? name, Guid tag)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(name) is not { } target || Array.IndexOf(g.Tags, tag) is not (>= 0 and var index)) return false;
+        if (Of(p.Character.Id) is not { } g || g.Find(name) is not { } target || g.Tag(tag) is not { } what) return false;
+        var me = g.Find(p.Character.Id)!;
+        if (Array.IndexOf(g.Tags, tag) is not (>= 0 and var index)) return GiveTag(g, me, target, what, give: false);
         var role = GuildRoles.TagRoles[index];
         if (role != target.Role || role is GuildRole.Guildmaster or GuildRole.Recruit) return false;
-        var me = g.Find(p.Character.Id)!;
-        if (target == me || !GuildRoles.CanAssign(me.Role, role, target.Role)) return false;
+        if (target == me || !g.CanAssign(me, what, target)) return false;
         return SetRole(g, me, target, GuildRole.Recruit);
     }
 
@@ -557,27 +567,28 @@ public sealed partial class Guilds
     /// </summary>
     public bool SetRole(Guild g, GuildMember by, GuildMember target, GuildRole role)
     {
-        if (target == by || role == GuildRole.None) return false;
+        if (target == by || role == GuildRole.None || g.RoleTag(role) is null && role != GuildRole.Recruit) return false;
         if (role == GuildRole.Guildmaster)
         {
             if (by.Role != GuildRole.Guildmaster) return false;
             target.Role = GuildRole.Guildmaster;
-            by.Role = GuildRole.TheRightHand;
+            by.Role = g.Available(GuildRole.TheRightHand);
             SendTo(g, PlayerUpdate(target, KindRole));
             SendTo(g, PlayerUpdate(by, KindRole));
         }
         else
         {
             var check = role == GuildRole.Recruit ? target.Role : role; // taking a tag needs the right to give it
-            if (!GuildRoles.CanAssign(by.Role, check, target.Role)) return false;
+            if (g.RoleTag(check) is not { } tagOf || !g.CanAssign(by, tagOf, target)) return false;
             if (target.Role == role) return true;
             target.Role = role;
             SendTo(g, PlayerUpdate(target, KindRole));
         }
         SendTo(g, Tags(g));
         Save(g);
+        world.GuildVaults.RightsChanged();
         // stageR: GUILD_HISTORY_LOGS_PLAYER_ASSIGNED_ROLE "{0} to {1}", the parameter split at ';' [infer: target name;role tag loca key]
-        if (GuildRoles.HeldTag(target.Role) is >= 0 and var tag) AddLog(g, GuildLogType.Event, GuildLogReason.AssignedRole, by.Name, $"{target.Name};{GuildRoles.Names[tag]}");
+        if (GuildRoles.HeldTag(target.Role) is >= 0 and var tag) AddLog(g, GuildLogType.Event, GuildLogReason.AssignedRole, by.Name, $"{target.Name};{g.Tag(g.Tags[tag])?.Name}");
         Log.Info("guild", $"'{by.Name}' makes '{target.Name}' {target.Role} in guild '{g.Name}'");
         return true;
     }
@@ -625,6 +636,7 @@ public sealed partial class Guilds
             else _droppedAway.Add(m.Id);
         }
         PayOutAccount(g, g.Master ?? g.Members.FirstOrDefault());
+        world.GuildVaults.GuildDeleted(g, g.Master ?? g.Members.FirstOrDefault(), receiverDeleted: false);
         Delete(g);
         foreach (var m in g.Members) Changed(m.Id);
     }

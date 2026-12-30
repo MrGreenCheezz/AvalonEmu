@@ -124,7 +124,7 @@ public sealed partial class Alliances
 
     /// <summary>Whether the member <paramref name="character"/> of <paramref name="g"/> may act for it in alliances (GuildPermission ALLIANCE_MANAGEMENT).</summary>
     public static bool MayManage(Guild g, Guid character) =>
-        g.Find(character) is { } m && (GuildRoles.Permissions(m.Role) & GuildRoles.AllianceManagement) != 0;
+        g.Find(character) is { } m && g.Has(m, GuildRoles.AllianceManagement);
 
     private void Save(Alliance a) => store?.SaveAlliance(a);
 

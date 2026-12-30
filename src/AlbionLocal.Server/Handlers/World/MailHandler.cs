@@ -31,7 +31,7 @@ public sealed partial class WorldSession
     private (Guid Owner, bool Guild) MailBox(Character c, bool guild)
     {
         if (!guild) return (c.Id, false);
-        return world.Guilds.Of(c.Id) is { } g && g.Find(c.Id) is { } m && Mailer.CanReadGuildMail(m.Role) ? (g.Id, true) : (Guid.Empty, true);
+        return world.Guilds.Of(c.Id) is { } g && g.Find(c.Id) is { } m && Mailer.CanReadGuildMail(g, m) ? (g.Id, true) : (Guid.Empty, true);
     }
 
     /// <summary>
@@ -187,17 +187,13 @@ public sealed partial class WorldSession
         else if (req.acv)
         {
             if (world.Guilds.Of(c.Id) is not { } own) return Refuse(MailGuildNotFound, "the sender is in no guild");
-            if (!Mailer.CanReadGuildMail(own.Find(c.Id)!.Role)) return Refuse(MailRefused, "no ACCESS_GUILD_MAIL right in the guild");
-            GuildRole? rank = null;
-            if (req.acw != Guid.Empty)
-            {
-                if (Array.IndexOf(own.Tags, req.acw) is not (>= 0 and var tag)) return Refuse(MailRankNotFound, $"guild '{own.Name}' has no role tag {req.acw}");
-                rank = GuildRoles.TagRoles[tag];
-            }
-            recipients.AddRange(own.Members.Where(m => rank is null || m.Role == rank).Select(m => m.Id));
-            if (recipients.Count == 0) return Refuse(MailRankNotFound, $"no member of guild '{own.Name}' has role {rank}");
+            if (!Mailer.CanReadGuildMail(own, own.Find(c.Id)!)) return Refuse(MailRefused, "no ACCESS_GUILD_MAIL right in the guild");
+            var rank = own.Tag(req.acw);
+            if (rank is null && req.acw != Guid.Empty) return Refuse(MailRankNotFound, $"guild '{own.Name}' has no access tag {req.acw}");
+            recipients.AddRange((rank is null ? own.Members : own.Holders(rank)).Select(m => m.Id));
+            if (recipients.Count == 0) return Refuse(MailRankNotFound, $"no member of guild '{own.Name}' has role {rank?.Name}");
             guild = own;
-            to = $"the {(rank is null ? "" : rank + " ")}members of guild '{own.Name}'";
+            to = $"the {(rank is null ? "" : rank.Name + " ")}members of guild '{own.Name}'";
         }
         else
         {

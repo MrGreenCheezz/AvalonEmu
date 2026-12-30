@@ -162,8 +162,9 @@ error codes. Not checked in the client yet: the matchmaking window after 699, th
 638), Open 300 s and Closed 300 s in turns (UpdateHellDungeonStaticEntranceState 639 at each change). The window's Join (op 532 with the
 mode: Duo or Trio) is checked as the client does (the codes 21280-21287: not found, out of range, closed until, already entering, blocked
 by the 70 s debuff, disabled, unknown mode, item power below 900); accepted, the player goes in 3 s later: into floor 1 of the mode,
-the instance its party entered within 60 s, else an open one of the mode with room (before its 300 s close time, under the map's soft
-limit), else a new one built off the world thread (the a9c layout: HELLDNG_MASTER_01_LVL1 and its pool's templates with their rolled boss
+the instance its party entered through the same entrance within 60 s (at most the mode's team size; the party's other members see "Join" with
+the time left on the button and "You will join <name>": the party binding, events 534-536), else one the matchmaking finds, else a new one built off
+the world thread (the a9c layout: HELLDNG_MASTER_01_LVL1 and its pool's templates with their rolled boss
 layers; the client builds exactly these), pushed as ChangeCluster {0 "@HELLDUNGEON@guid", 3 a9c, 4 the mode's clustertype, 5 the tier},
 with the way back and the HELL_DUNGEON_JOINED_FROM_STATIC_ENTRANCE_DEBUFF. Inside: the templates' demons at the mode's difficulty level,
 HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den, 5-8 of
@@ -177,9 +178,13 @@ team's dead or knocked-down members and depletes the shrine; carried to a soul e
 Depths. Keys (floor 3): keys drop on the key markers 5, 8 and 10 min after the start; three delivered unlock the key chest, whose opening
 raises the chest exit (636, 60 s, a 2 s channel out). From the shutdown's damage start (15 min) everyone inside gets HELLDUNGEON_DAMAGE and
 a HELLDUNGEON_STACK each minute (up to 2). Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`, `CheckItemPower`,
-`BossChestRadius`, `ResurrectHealthShare` (world.jsonc). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den
-you stand in), `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the party binding of
-the entrance (534-536), the real matchmaking, the rankings. Not checked in the client yet: the entrance and its window, the floors as the
+`BossChestRadius`, `ResurrectHealthShare` (world.jsonc). The matchmaking (`SharedInstances`) takes the oldest floor of the mode and level before
+its 300 s close time with room for the whole team (the soft limit 16/24 plus the 2/3 places for members who follow), and keeps the data's
+instance pool open (one, or 5 % of the running floors). It never puts a team against its own party, the party one of its members left in the last hour
+or a guild mate; these are the client's feature switches and can be changed with `Client:FeatureSwitches`:
+`HellDungeonsMatchmakingPartyCheck`, `HellDungeonsMatchmakingLastPartyCheck`, `HellDungeonsMatchmakingGuildCheck` (all on),
+`HellDungeonsMatchmakingAllianceCheck` (off, as official). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den
+you stand in), `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the rankings. Not checked in the client yet: the entrance and its window, the floors as the
 client builds them, the exits, the 622 shutdown display, the souls, keys and chests.
 
 The character database gets new columns (schema v2: facing, previous cluster, pending transfer) the first time this
@@ -1743,8 +1748,8 @@ server build refuses the converted file).
   city's bank). That bank shows the recovery tab ("(Recovered)"); its items can be taken out after the data's wait (7 days) for
   the client's fee (item weight × fast travel factor × 450, whole silver per item); the Asset Overview lists it under that city
   with the recovery info, and its Recover button moves an existing hideout's vault there by hand. `AssetOverview:RecoveryCharge`
-  (true; false = free) and `AssetOverview:RecoveryWaitHours` (-1 = the data's 168 h). Schema v54. Not done: the recovery mail,
-  guild recovery vaults. Not checked in the client yet.
+  (true; false = free) and `AssetOverview:RecoveryWaitHours` (-1 = the data's 168 h). Schema v54. Not done: the recovery mail.
+  A hideout's guild vault: see Guilds. Not checked in the client yet.
 - **Marketplace:** sell orders and buy orders of the players, per city; buying from a sell order pays the seller at once
   (an offline seller at its next login), the bought items wait in the "Finished" tab to be collected; selling into a buy
   order pays from the order's escrow. Fees as the client shows them (gamedata.xml): a new order pays a 2.5 % setup fee (at
@@ -2811,7 +2816,7 @@ Guilds work through the game's own guild window (`../analysis/work/stageH/guilds
   line `[Guild] name: text` to the members without a chat connection.
 - Guilds, members, roles and crests are saved in `albionlocal.db` (schema v17); open invitations are not.
   `Guilds:Enabled false` turns guilds off (saved ones stay; a deleted character still leaves its guild, and a guild
-  left empty is removed at startup). Not there: the guild bank window, GvG, custom access tags (below); the guild keys of other messages (party invite key 6, Died 3/11, the
+  left empty is removed at startup). Not there: GvG; the guild keys of other messages (party invite key 6, Died 3/11, the
   player loot bag 20/21, a mob's owner guild, NewMountObject 9-17) stay empty for now.
 - Known limit: a member whose connection drops in the middle of a cluster change stays "online" for its guild mates
   until its next login or disconnect (the same holds for party members).
@@ -2872,8 +2877,20 @@ The guild window's other tabs (`../analysis/work/stageR/guild/SPEC.md`; saved in
   silver into the account, and there is no guild upkeep here).
 - **Logs**: the account log lists deposits, withdrawals and payouts; the member log lists invitations accepted,
   applications accepted, instant joins, leaves, kicks and rank changes (with the client's filters and text search, the
-  last 60 days, and its "copy all"). The chest and access-right logs are empty (no guild chests or access lists here).
-- Not done: custom access tags (create / rename / delete / permissions / public tags), guild currency (GvG tokens),
+  last 60 days, and its "copy all"). The chest and access-right logs are those of the guild vault tabs.
+- **Access tags** (`../analysis/work/guild-vault/SPEC.md` §3): beside the eight role tags a guild makes its own (up to 20 in all): name, icon, colour, public
+  or not, each permission with or without the right to pass it on, and which tags may edit and assign it. A member can hold any number of them beside its
+  role, and its rights are those of all its tags together. The role tags can be renamed and their rights changed too; the guild master's tag always has every right.
+  A public tag can be named in other guilds' access lists.
+- **Guild vault** (`Guilds:Vault`, true): the bank of a **guild island** and of a **hideout** shows the guild's vault beside the player's own (city banks have
+  none, as in the client; what lies in one stays in that place). A member with the MANAGE_BANKS right buys tabs out of the guild account: the first is free, the next
+  375,000 silver and up to 14,250,000, 15 at most, 500 slots and a weight limit of 1,000,000 each (gamedata GuildIslandVault). Everybody who has a tab open sees the
+  same items, and a change by one shows at once for the others. Access per tab: closed, private (the guild), public, or a list of players, guilds, alliances and tags as
+  co-owner, user, supplier (puts in, takes nothing) or blacklisted. The **chest log** (VIEW_CHEST_LOGS right; on for a new tab, switched off when a tab is made
+  private, as the client's window says) lists who put in or took out what, the access log who changed the rights; both keep 60 days. Only an empty tab can be deleted.
+  When a hideout goes, its guild tabs wait as **guild recovery vaults** at the nearest city bank for members with MANAGE_BANKS (the wait and fee of the personal ones, paid
+  by whoever takes the items); a disbanded guild's items go to its last master's personal recovery vault.
+- Not done: guild currency (GvG tokens),
   cluster tax of territories, the gold and siphoned-energy logs. Not checked in the client yet: all of the above.
 
 

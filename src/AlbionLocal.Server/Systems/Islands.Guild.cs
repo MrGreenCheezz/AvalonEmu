@@ -55,7 +55,7 @@ public sealed partial class Islands
         if (Data?.Types.FirstOrDefault(t => t.Kind == 1 && t.City == map.Cluster) is not { } type) return (null, null, $"{map.Cluster} has no guild island type");
         if (apText != $"{ap.Spawn.Guid:D}@{map.Cluster}") return (null, null, $"access point '{apText}' is not the merchant's {ap.Spawn.Guid:D}@{map.Cluster}");
         if (world.Guilds.Of(p.Character.Id) is not { } g) return (null, null, $"'{p.Character.Name}' is in no guild");
-        if ((GuildRoles.Permissions(g.Find(p.Character.Id)!.Role) & GuildRoles.IslandManagement) == 0)
+        if (!g.Has(g.Find(p.Character.Id)!, GuildRoles.IslandManagement))
             return (null, null, $"'{p.Character.Name}' ({g.Find(p.Character.Id)!.Role}) lacks ISLAND_MANAGEMENT in guild '{g.Name}'");
         return (g, type, "");
     }

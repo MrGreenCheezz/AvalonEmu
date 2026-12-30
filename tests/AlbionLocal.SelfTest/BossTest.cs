@@ -80,6 +80,7 @@ public static class BossTest
 
     private static void Live()
     {
+        _ = Store.Get("1007"); // loaded before the joins, whichever tests ran before
         var dir = NewDir();
         var characters = Repository(dir);
         var clock = new ManualClock();

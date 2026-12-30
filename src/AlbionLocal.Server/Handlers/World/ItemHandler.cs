@@ -227,7 +227,17 @@ public sealed partial class WorldSession
         }
         var moved = from[req.ru];
         var other = to[req.rx];
-        if (moved is null) return null;
+        if (moved is null)
+        {
+            ResyncShared(player, from, to); // another viewer of the guild vault took it first
+            return null;
+        }
+        if (from != to && (!world.GuildVaults.Allows(player, from, VaultRight.Remove) || !world.GuildVaults.Allows(player, to, VaultRight.Put)))
+        {
+            Log.Info(Name, $"'{moved.Template.Name}' from {req.rv} to {req.ry} refused: no right in the guild vault");
+            ResyncShared(player, from, to);
+            return null;
+        }
         var mountSlot = (from == inventory.Equipment && req.ru == Systems.Mounts.MountSlot) || (to == inventory.Equipment && req.rx == Systems.Mounts.MountSlot);
         if (mountSlot && player.Mount.State != MountState.None)
         {

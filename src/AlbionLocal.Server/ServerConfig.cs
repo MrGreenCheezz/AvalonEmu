@@ -397,8 +397,9 @@ public sealed record ServerConfig
     public bool AbyssalDepthsEnabled { get; init; } = true;
 
     /// <summary>
-    /// AbyssalDepths:SharedInstances (true in both presets): a team entering a floor joins an open instance of the same mode and floor that is before its
-    /// clusterclosetime and below its softplayerlimitmax (the data's matchmaking into one instance of up to 16/24 players [infer]); false = every team its own.
+    /// AbyssalDepths:SharedInstances (true in both presets): a team entering a floor is matched into an open instance of the same mode and floor (before its
+    /// clusterclosetime, room under its player limits, none of its own party, last party or guild inside: the matchmaking switches 132-136 and 153,
+    /// Client:FeatureSwitches; abyss SPEC §3b [infer]), else gets a new one; false = every team its own.
     /// </summary>
     public bool AbyssalDepthsShared { get; init; } = true;
 
@@ -872,6 +873,12 @@ public sealed record ServerConfig
     /// no guild key is sent; saved guilds stay, but a deleted character still leaves its guild and a guild left empty at startup goes.
     /// </summary>
     public bool GuildsEnabled { get; init; } = true;
+
+    /// <summary>
+    /// Guilds:Vault (true): the guild vault tabs in the banks of the guild islands and hideouts (<see cref="Systems.GuildVaults"/>). False: none is
+    /// shown and none can be bought; the bought ones and their items stay saved.
+    /// </summary>
+    public bool GuildVault { get; init; } = true;
 
     /// <summary>Guilds:CreateCost (1000000 silver, official; the pve preset 100000): what CreateGuild takes from the founder (SPEC §3.1).</summary>
     public long GuildCreateCost { get; init; } = 1_000_000;
@@ -1449,6 +1456,7 @@ public sealed record ServerConfig
                 : throw new InvalidDataException($"WorldBosses:Loot: '{bossLoot}' is not Killer, Shared, Personal or Content"),
             PartyMaxSize = Int("Party:MaxSize", 20, 2, 100),
             GuildsEnabled = Flag("Guilds:Enabled", true),
+            GuildVault = Flag("Guilds:Vault", true),
             GuildCreateCost = (long)Number("Guilds:CreateCost", d.GuildCreateCost, 0, 1e9),
             GuildMaxMembers = Int("Guilds:MaxMembers", 300, 1, 10_000),
             GuildInviteSeconds = Int("Guilds:InviteSeconds", 70, 5, 3600),

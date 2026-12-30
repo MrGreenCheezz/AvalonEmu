@@ -334,7 +334,7 @@ public static class HideoutTest
                 c.Open();
                 using var cmd = c.CreateCommand();
                 cmd.CommandText = "PRAGMA user_version";
-                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 56, "schema version 56");
+                Check(Convert.ToInt64(cmd.ExecuteScalar()) == 57, "schema version 57");
             }
         }
         finally { Directory.Delete(dir, true); }

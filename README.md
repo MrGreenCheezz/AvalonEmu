@@ -42,9 +42,10 @@ the `pve` preset turns the PvE-friendly additions on. What changed lately: [docs
 - **PvE content:** open-world camps and chests, elite mobs, world bosses, journals, expeditions,
   random dungeons with the client's own layout generator and shrines, static dungeons, corrupted dungeons, hellgates,
   Roads of Avalon, the Mists, the Adventurer's Challenge, smuggler's dens with their crates, the entrances and instances
-  of the dragon areas (no boss or rewards yet), the Abyssal Depths with their floors, exits, shrines, loot, souls,
-  keys and key chests, lore snippets; under `pve` also on-demand invasions, bounties and PvP goals.
-- **Social:** chat server (whispers, guild, party, world), friends, mail, trading, guilds with ranks, contracts and goals,
+  of the dragon areas (no boss or rewards yet), the Abyssal Depths with their floors, matchmaking, exits, shrines, loot,
+  souls, keys and key chests, lore snippets; under `pve` also on-demand invasions, bounties and PvP goals.
+- **Social:** chat server (whispers, guild, party, world), friends, mail, trading, guilds with ranks, their own access tags,
+  a shared vault with access rights and logs, contracts and goals,
   the guild finder and applications, the party finder, ready check and join requests, emotes, loadouts, map pings.
 - **Bots (optional, off under `official`):** player bots (city walkers, gatherers, patrols, hostile bots in red and
   black zones) with a switch per kind, a stable roster of names, population by hour of day, whispers and local chat,
@@ -134,7 +135,7 @@ folder yourself:
 dotnet run --project tests/AlbionLocal.SelfTest -- --client-gamedata="C:/Games/AlbionOnline/game/Albion-Online_Data/StreamingAssets/GameData"
 ```
 
-`--only=<text>` runs the tests whose names contain the text, `--report=<file>` writes a JSON report, `--sweep=<file>` casts
+`--only=<text>` runs the tests whose names contain the text, `--part=<i>/<n>` every n-th test (n processes share the suite), `--report=<file>` writes a JSON report, `--sweep=<file>` casts
 every item spell instead and writes what each did (with `--sweep-mobs` every mob spell), `--help` lists the options.
 
 Comparisons against generated "golden" data files are skipped, because those files are not published.

@@ -77,7 +77,7 @@ public sealed record GuildLogEntry(int Type, int Reason, string Actor, string Pa
 /// <summary>The bhv values the server writes (GuildHistoryLogEntry.GetLocalizedReasonLocaTag 0x18107c520).</summary>
 public static class GuildLogReason
 {
-    public const int Deposit = 2, Withdrawal = 3, Invited = 21, Accepted = 22, InstantJoined = 23, Left = 24, Kicked = 25, AssignedRole = 26;
+    public const int Deposit = 2, Withdrawal = 3, VaultPurchase = 14, Invited = 21, Accepted = 22, InstantJoined = 23, Left = 24, Kicked = 25, AssignedRole = 26;
 }
 
 /// <summary>The client's LogType (Albion.Common.GameData.TransactionLogs).</summary>

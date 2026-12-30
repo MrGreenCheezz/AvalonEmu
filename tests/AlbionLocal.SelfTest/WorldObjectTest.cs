@@ -451,6 +451,7 @@ public static class WorldObjectTest
         }
         try { Directory.Delete(dir, true); } catch (IOException) { }
 
+        _ = Store.Get("0000"); // loaded before the Join, whichever tests ran before
         var (world, characters, dir2) = NewWorld(new ServerConfig { AnnounceAll = true });
         var (session, peer) = JoinAt(world, characters, "0000", Vector2.Zero);
         var (a, b, c) = Phases(peer);

@@ -67,7 +67,7 @@ public static class AssetOverview
         var c = player.Character;
         var slots = new Dictionary<string, IReadOnlyList<InventoryItem?>>(StringComparer.Ordinal);
         foreach (var (key, items) in c.Vaults) slots[key] = items;
-        foreach (var vault in player.OpenVaults.Values) slots[vault.Key] = Inventory.Records(vault.Container, id => world.Spells?.Name(id));
+        foreach (var vault in player.OpenVaults.Values.Where(v => v.GuildTab is null)) slots[vault.Key] = Inventory.Records(vault.Container, id => world.Spells?.Name(id));
         var byLocation = new SortedDictionary<string, List<Tab>>(StringComparer.Ordinal);
         foreach (var (key, items) in slots)
         {

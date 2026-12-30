@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Xml.Linq;
 using AlbionLocal.Server;
+using AlbionLocal.Server.AI;
 using AlbionLocal.Server.Data;
 using AlbionLocal.Server.Entities;
 using AlbionLocal.Server.Game;
@@ -274,7 +275,13 @@ public static class EffectsBatch3Test
         var map = world.Maps.Find("0204")!;
         var image = T("AFTER_IMAGE");
         var back = T("AFTER_IMAGE_RETURN");
-        var home = me.PositionAt(DateTime.UtcNow);
+        // The stand lies within the tower's collider: an open spot of the map's own walk grid (whatever another test's world has built), else the
+        // way back lands beside it.
+        var grid = WalkGrid.Build(map.Template!);
+        MobNav.Use(map, grid);
+        var home = Enumerable.Range(4, 40).SelectMany(r => Enumerable.Range(0, 12).Select(k => arena.Stand + r * new Vector2(MathF.Cos(k * MathF.PI / 6), MathF.Sin(k * MathF.PI / 6))))
+            .First(at => grid.Open(at) && grid.ClearOpen(at, at + new Vector2(7, 0)));
+        lock (world.Sync) me.Teleport(home, 0, DateTime.UtcNow);
         lock (world.Sync) SpellCasts.Execute(new SpellCasts.SpellContext(me, map, image, 1, 100, null, home + new Vector2(5, 0), world.GameNow), image);
         var stored = me.Combat.Stored.SingleOrDefault();
         Check(stored is { Tag: "IMAGE", Unit: null } && Vector2.Distance(stored.Point, home) < 0.1f && back.StoredTargetTag == "IMAGE",

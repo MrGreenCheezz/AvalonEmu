@@ -103,6 +103,14 @@ public sealed record EconomySettings
     public int BankSlots { get; init; } = 128;
     public double BankWeightLimit { get; init; } = 100000;
 
+    /// <summary>gamedata GuildIslandVault size and weightlimit: the slots and the limit of a guild vault tab (analysis/work/guild-vault/SPEC.md §1).</summary>
+    public int GuildVaultSlots { get; init; } = 500;
+    public double GuildVaultWeightLimit { get; init; } = 1_000_000;
+
+    /// <summary>GuildIslandVault TabCost: the silver of the first, second … tab of a guild vault; as many tabs as rows.</summary>
+    public IReadOnlyList<long> GuildVaultTabCosts { get; init; } =
+        [0, 375_000, 750_000, 1_125_000, 1_875_000, 3_750_000, 6_000_000, 9_000_000, 12_000_000, 14_250_000, 14_250_000, 14_250_000, 14_250_000, 14_250_000, 14_250_000];
+
     /// <summary>CityBank DefaultTab Name (@BUILDINGS_T1_BANK): the default vault tab's name, as the Asset Overview lists it (stageR assets SPEC §3).</summary>
     public string BankTabName { get; init; } = "@BUILDINGS_T1_BANK";
 
@@ -155,6 +163,8 @@ public sealed record EconomySettings
         var rerollCost = gamedata.Descendants("RerollQuality").FirstOrDefault()?.Element("Items")?.Elements("CostModifier")
             .OrderBy(c => Num(c, "level", 0)).Select(c => Num(c, "silver", 0)).ToList();
         var bank = gamedata.Descendants("CityBank").FirstOrDefault();
+        var guildVault = gamedata.Descendants("GuildIslandVault").FirstOrDefault();
+        var tabCosts = guildVault?.Elements("TabCost").Select(t => (long)Num(t, "cost", 0)).ToList();
         var fame = gamedata.Descendants("FameGainFactors").FirstOrDefault();
         // gamedata.xml has an empty <MarketPlace/> elsewhere too: the one with TaxValues counts.
         var market = gamedata.Descendants("MarketPlace").FirstOrDefault(m => m.Element("TaxValues") is not null);
@@ -193,6 +203,9 @@ public sealed record EconomySettings
             RespecMaxLevelDecay = Num(gamedata.Descendants("AchievementProgressConversion").FirstOrDefault(), "fameDecayOnMaxLevel", d.RespecMaxLevelDecay),
             BankSlots = (int)Num(bank, "size", d.BankSlots),
             BankWeightLimit = Num(bank, "weightlimit", d.BankWeightLimit),
+            GuildVaultSlots = (int)Num(guildVault, "size", d.GuildVaultSlots),
+            GuildVaultWeightLimit = Num(guildVault, "weightlimit", d.GuildVaultWeightLimit),
+            GuildVaultTabCosts = tabCosts is { Count: > 0 } ? tabCosts : d.GuildVaultTabCosts,
             BankTabName = (string?)bank?.Element("DefaultTab")?.Attribute("Name") ?? d.BankTabName,
             BankTabIcon = (string?)bank?.Element("DefaultTab")?.Attribute("Icon") ?? d.BankTabIcon,
             BankTabColor = uint.TryParse((string?)bank?.Element("DefaultTab")?.Attribute("IconColorBg"), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var color)

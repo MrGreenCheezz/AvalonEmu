@@ -117,6 +117,35 @@ public sealed class SaveScheduler : IDisposable
         if (Store(snapshots) is { } error) Log.Error("store", $"saving {Names(snapshots)} after shutdown failed: {error}; their changes are lost");
     }
 
+    /// <summary>Under World.Sync: whether a change of <paramref name="id"/> (<see cref="MarkChanged"/>) is not written yet.</summary>
+    public bool Pending(Guid id) => _dirty.TryGetValue(id, out var d) && d.Due != TimeSpan.MaxValue || Queued(id) is not null;
+
+    /// <summary>
+    /// Under World.Sync: <see cref="SaveTogether"/> for <paramref name="c"/> and those of <paramref name="others"/> whose change is not written
+    /// yet (<see cref="Pending"/>; one that left has its last snapshot in the queue): a guild vault tab several characters moved items of. With
+    /// none pending nothing happens, and <paramref name="c"/> is saved when it is due.
+    /// </summary>
+    public void SaveWith(Character c, IReadOnlyCollection<Guid> others)
+    {
+        if (c.Transient) return;
+        var live = new List<Character> { c };
+        lock (_gate)
+        {
+            var group = new HashSet<Guid> { c.Id };
+            foreach (var id in others)
+            {
+                if (id == c.Id) continue;
+                if (_dirty.TryGetValue(id, out var d) && d.Due != TimeSpan.MaxValue) live.Add(d.Live);
+                else if (!_queued.ContainsKey(id)) continue;
+                group.Add(id);
+            }
+            if (group.Count == 1) return;
+            foreach (var id in group.ToList()) group.UnionWith(_links.GetValueOrDefault(id) ?? []);
+            foreach (var id in group) _links[id] = group;
+            SaveTogether([.. live]); // under _gate (re-entered): the writer cannot pick one before all are queued
+        }
+    }
+
     /// <summary>Under World.Sync: <see cref="SaveNow"/> for every character with unsaved changes.</summary>
     public void SaveAll()
     {

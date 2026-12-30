@@ -385,8 +385,12 @@ public sealed class Player(WorldSession session, World world, long id, Character
     public void SaveItems()
     {
         Inventory.SaveTo(Character, id => World.Spells?.Name(id));
-        foreach (var vault in OpenVaults.Values) Character.Vaults[vault.Key] = Inventory.Records(vault.Container, id => World.Spells?.Name(id));
+        List<Game.GuildVaultTab>? guild = null;
+        foreach (var vault in OpenVaults.Values)
+            if (vault.GuildTab is not { } tab) Character.Vaults[vault.Key] = Inventory.Records(vault.Container, id => World.Spells?.Name(id));
+            else if (World.GuildVaults.Moved(this, tab)) (guild ??= []).Add(tab);
         World.Saves.MarkChanged(Character);
+        if (guild is not null) foreach (var tab in guild) World.GuildVaults.Link(this, tab);
     }
 
     /// <summary>

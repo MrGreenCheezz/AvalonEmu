@@ -581,6 +581,7 @@ a run are often the tests provoking errors on purpose; what counts is that summa
 |---|---|
 | `--client-gamedata=<folder>` | The GameData folder |
 | `--only=<text>` | Run only tests whose names contain the text |
+| `--part=<i>/<n>` | Run every n-th test from the i-th on: start n processes, 1/n to n/n, to run the whole suite side by side |
 | `--report=<file.json>` | Also write a JSON report |
 | `--lab=all\|serialization\|transport\|session\|messages` | The protocol lab runs |
 | `--protocol-trace`, `-v` | More output |

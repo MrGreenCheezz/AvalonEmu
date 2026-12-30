@@ -117,13 +117,13 @@ public sealed partial class Guilds
     };
 
     /// <summary>
-    /// .guild payout: <paramref name="by"/> (MASTER_OF_COIN or higher) pays <paramref name="silver"/> whole silver of its guild's account
+    /// .guild payout: <paramref name="by"/> (the right to withdraw silver: by default MASTER_OF_COIN or higher) pays <paramref name="silver"/> whole silver of its guild's account
     /// to the member <paramref name="name"/>, who must be in game. Returns the error text; null = paid (saved at once on both sides).
     /// </summary>
     public string? Payout(Player by, string? name, long silver)
     {
         if (Of(by.Character.Id) is not { } g) return "you are in no guild";
-        if (g.Find(by.Character.Id)!.Role < GuildRole.MasterOfCoin) return "only a Master of Coin, The Right Hand or the guild master pays out";
+        if (!g.Has(g.Find(by.Character.Id)!, GuildRoles.WithdrawSilver)) return "you lack the guild right to withdraw silver";
         if (g.Find(name) is not { } m) return $"no member '{name}'";
         if (Online(m.Id) is not { } to) return $"'{m.Name}' is not in game";
         if (silver <= 0) return "give an amount of silver";
@@ -175,7 +175,7 @@ public sealed partial class Guilds
     {
         guild = Of(p.Character.Id);
         if (guild is not { } g || gold || a7m <= 0 || g.SilverA7m < a7m || p.Character.Silver > long.MaxValue - a7m) return AccountRefused;
-        if ((GuildRoles.Permissions(g.Find(p.Character.Id)!.Role) & GuildRoles.WithdrawSilver) == 0) return AccountRefused;
+        if (!g.Has(g.Find(p.Character.Id)!, GuildRoles.WithdrawSilver)) return AccountRefused;
         if (!MoveAccount(g, -a7m, $"withdrawal by '{p.Character.Name}'")) return AccountRefused;
         Wallet.Credit(p, a7m, $"withdrawal from the account of guild '{g.Name}'");
         world.Saves.SaveNow(p.Character);

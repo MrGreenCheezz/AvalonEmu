@@ -728,6 +728,46 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         """
         ALTER TABLE characters ADD COLUMN townportal_block INTEGER NOT NULL DEFAULT 0;
         """,
+        // v57 (analysis/work/guild-vault/SPEC.md §3-§5): the guilds' access tags, vault tabs, chest logs and access-right logs, all going with
+        // their guild; no row in guild_tags = the default role tags. IF NOT EXISTS: safe at whichever position a merge gives it.
+        """
+        CREATE TABLE IF NOT EXISTS guild_tags (
+            guild       TEXT PRIMARY KEY REFERENCES guilds (id) ON DELETE CASCADE,
+            data        TEXT NOT NULL                        -- JSON: the GuildTag list and each member's own tags
+        );
+        CREATE TABLE IF NOT EXISTS guild_vault_tabs (
+            id          TEXT PRIMARY KEY,                    -- the tab's Guid (GuildVaultInfo 412 key 2, made by the client)
+            guild       TEXT NOT NULL REFERENCES guilds (id) ON DELETE CASCADE,
+            position    INTEGER NOT NULL,                    -- its place at its location
+            data        TEXT NOT NULL,                       -- JSON GuildVaultTab: location, look, access, log flag, recovery
+            items       TEXT NOT NULL,                       -- JSON InventoryItem?[] by slot, written with the character that moved them
+            revision    INTEGER NOT NULL                     -- counts the changes of items
+        );
+        CREATE INDEX IF NOT EXISTS guild_vault_tabs_guild ON guild_vault_tabs (guild, position);
+        CREATE TABLE IF NOT EXISTS guild_chest_logs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            tab         TEXT NOT NULL REFERENCES guild_vault_tabs (id) ON DELETE CASCADE,
+            player      TEXT NOT NULL,
+            item        TEXT NOT NULL,                       -- uniquename
+            quality     INTEGER NOT NULL,
+            amount      INTEGER NOT NULL,                    -- positive = put in, negative = taken out
+            at          INTEGER NOT NULL                     -- UTC ticks
+        );
+        CREATE INDEX IF NOT EXISTS guild_chest_logs_tab ON guild_chest_logs (tab, at);
+        CREATE TABLE IF NOT EXISTS guild_access_logs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            tab         TEXT NOT NULL REFERENCES guild_vault_tabs (id) ON DELETE CASCADE,
+            player      TEXT NOT NULL,                       -- who changed the rights
+            target      TEXT NOT NULL,                       -- the group key, '' for a change of the mode
+            name        TEXT NOT NULL,
+            old_role    TEXT NOT NULL,
+            new_role    TEXT NOT NULL,
+            old_preset  INTEGER NOT NULL,
+            new_preset  INTEGER NOT NULL,
+            at          INTEGER NOT NULL                     -- UTC ticks
+        );
+        CREATE INDEX IF NOT EXISTS guild_access_logs_tab ON guild_access_logs (tab, at);
+        """,
     ];
 
     private const string AccountColumns = "id, level, name, display_name, password, failed_logins, locked_until, banned_until, ban_reason, created";
@@ -1160,6 +1200,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         using (var progression = Command("DELETE FROM progression WHERE character = $id", tx, ("$id", c.Id.ToString()))) progression.ExecuteNonQuery();
         using (var bank = Command("DELETE FROM bank_items WHERE character = $id", tx, ("$id", c.Id.ToString()))) bank.ExecuteNonQuery();
         WriteContents(c, tx);
+        if (c.GuildVaults.Count > 0) WriteGuildVaults(c, tx);
         return true;
     }
 

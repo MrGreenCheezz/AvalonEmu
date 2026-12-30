@@ -15,7 +15,7 @@ try { options = TestRunOptions.Parse(args); }
 catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
 if (options.Help)
 {
-    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db] [--sweep=<file.jsonl> [--sweep-only=<text>]]");
+    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--part=<i>/<n>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db] [--sweep=<file.jsonl> [--sweep-only=<text>]]");
     return 0;
 }
 AlbionTests.ClientGameDataOverride = options.ClientGameData;
@@ -156,6 +156,7 @@ tests.AddRange(GoldRewardsTest.All);
 tests.AddRange(TerritoryClaimTest.All);
 tests.AddRange(CastleTest.All);
 tests.AddRange(HideoutTest.All);
+tests.AddRange(GuildVaultTest.All);
 tests.AddRange(ModuleTest.All);
 tests.AddRange(ModuleHooksTest.All);
 tests.AddRange(CompanionTest.All);
@@ -177,6 +178,9 @@ if (options.Lab is { } lab)
     tests = [.. tests.Where(t => LabExercises.InStage(t.Name, lab))];
 if (options.Only is { } only)
     tests = [.. tests.Where(t => t.Name.Contains(only, StringComparison.OrdinalIgnoreCase))];
+// --part=<i>/<n>: every n-th test from the i-th on, so n processes run the whole suite side by side.
+if (options.Part is { } part)
+    tests = [.. tests.Where((_, i) => i % part.Of == part.Index - 1)];
 var results = new List<TestResult>();
 var failed = 0;
 var skipped = 0;

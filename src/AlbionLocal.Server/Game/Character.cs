@@ -124,6 +124,12 @@ public sealed class Character
     /// </summary>
     public List<RecoveryTab> Recoveries { get; set; } = [];
 
+    /// <summary>
+    /// The guild vault tabs this character moved items of since it was loaded, as they were after its last move (Systems.GuildVaults): written
+    /// with it in one transaction, each only over an older revision (schema v57 guild_vault_tabs).
+    /// </summary>
+    public Dictionary<Guid, GuildVaultItems> GuildVaults { get; init; } = [];
+
     /// <summary>Destiny board state; null = everything unlocked (<see cref="Progression.UnlockAll"/>).</summary>
     public Progression? Progression { get; set; }
 
@@ -311,6 +317,7 @@ public sealed class Character
         PortalBinding = PortalBinding,
         SafePortal = SafePortal,
         Overcharge = [.. Overcharge], FameCredits = [.. FameCredits], TownPortalBlock = TownPortalBlock,
+        GuildVaults = new(GuildVaults),
     };
 
 }

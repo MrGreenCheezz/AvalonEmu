@@ -43,6 +43,7 @@ public sealed class World : IDisposable
         MobAi = config.MobAi;
         Parties = new Systems.Parties(this);
         Guilds = new Systems.Guilds(this, characters as IGuildStore);
+        GuildVaults = new Systems.GuildVaults(this, characters as IGuildVaultStore);
         Alliances = new Systems.Alliances(this, characters as IAllianceStore);
         GuildGoals = new Systems.GuildGoals(this);
         Duels = new Systems.Duels(this);
@@ -184,6 +185,9 @@ public sealed class World : IDisposable
 
     /// <summary>The guilds and open guild invitations (stageH guilds SPEC), loaded from the character database's guild tables.</summary>
     public Systems.Guilds Guilds { get; }
+
+    /// <summary>The guild vaults of the guild islands and hideouts (analysis/work/guild-vault/SPEC.md), loaded from the character database.</summary>
+    public Systems.GuildVaults GuildVaults { get; }
 
     /// <summary>StageP: the alliances of guilds and their open invitations (analysis/work/stageP/hideouts/SPEC.md), loaded from the character database.</summary>
     public Systems.Alliances Alliances { get; }

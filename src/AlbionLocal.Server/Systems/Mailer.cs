@@ -64,15 +64,15 @@ public static class Mailer
         if (world.Guilds.ById(owner) is not { } g) return;
         var e = Unread(world, owner, guild: true);
         foreach (var m in g.Members)
-            if (CanReadGuildMail(m.Role) && world.Parties.Online(m.Id) is { } p) p.Session.Send(e);
+            if (CanReadGuildMail(g, m) && world.Parties.Online(m.Id) is { } p) p.Session.Send(e);
     }
 
     /// <summary>NewUnreadMails of a mailbox (key 1 left out when 0, as the official Join's {2: 0}).</summary>
     public static NewUnreadMailsEvent Unread(World world, Guid owner, bool guild) =>
         new() { dcy = guild, dcz = world.Mail?.UnreadMails(owner, guild) ?? 0, dc0 = 0 };
 
-    /// <summary>Whether a member of <paramref name="role"/> may read and write the guild's mail (GuildPermission ACCESS_GUILD_MAIL, SPEC §1.5).</summary>
-    public static bool CanReadGuildMail(GuildRole role) => (GuildRoles.Permissions(role) & GuildRoles.AccessGuildMail) != 0;
+    /// <summary>Whether the member <paramref name="m"/> of <paramref name="g"/> may read and write the guild's mail (GuildPermission ACCESS_GUILD_MAIL, SPEC §1.5).</summary>
+    public static bool CanReadGuildMail(Guild g, GuildMember m) => g.Has(m, GuildRoles.AccessGuildMail);
 
     /// <summary>
     /// After the JoinFinished of <paramref name="p"/> (SPEC §1.3): NewUnreadMails {1: unread} of its own mailbox at every Join, the guild's to a
@@ -85,7 +85,7 @@ public static class Mailer
         if (!On(world)) return;
         var id = p.Character.Id;
         p.Session.Send(Unread(world, id, guild: false));
-        if (world.Guilds.Of(id) is { } g && g.Find(id) is { } m && CanReadGuildMail(m.Role)) p.Session.Send(Unread(world, g.Id, guild: true));
+        if (world.Guilds.Of(id) is { } g && g.Find(id) is { } m && CanReadGuildMail(g, m)) p.Session.Send(Unread(world, g.Id, guild: true));
         if (login) p.Session.Send(new MailOperationPossibleEvent { cof = true });
     }
 

@@ -85,30 +85,31 @@ public sealed partial class WorldSession
             response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, $"the {exit.ExitKind} is not open");
             return true;
         }
-        var (ready, build, team, why) = abyss.NextFloor(player, from);
-        if (ready is not null)
+        if (abyss.NextFloor(player, from) is not { } team)
+        {
+            response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, $"{from.Mode.MapSet} has no floor {from.Level + 2}");
+            return true;
+        }
+        if (team.Instance is { } ready)
         {
             response = Down(player, ready, team);
             return true;
         }
-        if (build is null)
-        {
-            response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, why ?? "no deeper floor");
-            return true;
-        }
+        var build = team.Pending!;
         var pending = new PendingChange(player, map, exit.Id, RequestId, RequestEncrypted);
         _changing = pending;
         Log.Info(Name, $"'{player.Character.Name}' takes a downward exit of {from}: building the next floor, the answer follows");
-        build.ContinueWith(t => world.Post(() =>
+        build.Task.ContinueWith(t => world.Post(() =>
         {
             if (_changing != pending || _closed || Status != SessionStatus.InWorld || Player != pending.Player || pending.Player.Map != pending.Map)
             {
                 if (_changing == pending) _changing = null;
-                if (t.IsCompletedSuccessfully) abyss.Register(t.Result, from.Back); // the floor stands for the rest of the team
+                abyss.Withdraw(player, team); // the floor stands for the rest of the teams, if any (Abyss.Update)
                 return;
             }
             _changing = null;
-            var resp = t.IsCompletedSuccessfully ? Down(player, abyss.Register(t.Result, from.Back), team)
+            if (!t.IsCompletedSuccessfully) abyss.Withdraw(player, team);
+            var resp = t.IsCompletedSuccessfully ? Down(player, team.Instance ?? abyss.Complete(build), team)
                 : Refuse(player, pending.ExitId, ChangeClusterRefusal.ExitNotConnected, $"the next floor was not built: {t.Exception?.InnerException?.Message}");
             SendResponse(OperationCodes.ChangeCluster, resp, pending.RequestId, pending.Encrypted);
         }), TaskScheduler.Default);
@@ -116,7 +117,7 @@ public sealed partial class WorldSession
     }
 
     /// <summary>Into the next floor: admitted (its team counted in, the way back kept), committed, answered {0 id, 3 a9c, 4 clustertype, 5 tier}.</summary>
-    private ChangeClusterResponse Down(Player player, AbyssInstance next, string team)
+    private ChangeClusterResponse Down(Player player, AbyssInstance next, AbyssTeam team)
     {
         var to = world.Abyss.Admit(player, next, team, back: null);
         Commit(player, to, $"abyss:{next.Id}:down");

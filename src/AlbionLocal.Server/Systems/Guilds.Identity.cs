@@ -32,7 +32,7 @@ public sealed partial class Guilds
     /// </summary>
     public string? ChangeLogo(Player p, GuildLogo logo)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermLogo)) return "no CHANGE_GUILD_LOGO right";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermLogo)) return "no CHANGE_GUILD_LOGO right";
         var now = UtcNow;
         if (Config.GuildLogoChangeCooldownMinutes > 0 && g.Profile.LogoChanged > 0
             && new DateTime(g.Profile.LogoChanged, DateTimeKind.Utc).AddMinutes(Config.GuildLogoChangeCooldownMinutes) > now)
@@ -53,7 +53,7 @@ public sealed partial class Guilds
     /// <summary>GuildBannerChange (483, vk {0 the banner's uniquename}; no response class): CHANGE_GUILD_LOGO [assume]; kind 0 to the members (key 28).</summary>
     public string? ChangeBanner(Player p, string? banner)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermLogo)) return "no CHANGE_GUILD_LOGO right";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermLogo)) return "no CHANGE_GUILD_LOGO right";
         g.Banner = Cut(banner, 128);
         Save(g);
         Refresh(g);
@@ -68,7 +68,7 @@ public sealed partial class Guilds
     /// </summary>
     public string? SetCodex(Player p, string? text)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermLogo | PermDescription)) return "no right to edit the codex";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermLogo | PermDescription)) return "no right to edit the codex";
         if ((text ?? "").Length > TextMax) return $"longer than {TextMax} characters";
         (g.Profile.Codex, g.Profile.CodexBy, g.Profile.CodexByName, g.Profile.CodexAt) = (text ?? "", m.Id, m.Name, world.GameNow);
         SaveProfile(g);
@@ -98,7 +98,7 @@ public sealed partial class Guilds
     /// <summary>GuildSetOptionalStats (485, vm {0 the stats per slot}): 19401 without the right, 19400 for an unknown stat; stored.</summary>
     public short SetOptionalStats(Player p, int[]? stats)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermLogo | PermDescription)) return StatsNoPermission;
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermLogo | PermDescription)) return StatsNoPermission;
         if (stats is null || stats.Length > 8 || stats.Any(s => s is < 0 or > LastOptionalStat)) return StatsInternal;
         g.Profile.OptionalStats = stats;
         SaveProfile(g);
@@ -109,7 +109,7 @@ public sealed partial class Guilds
     /// <summary>ChangeNewGuildMemberMail (479, qi {0 text}; no response class): EDIT_GUILD_DESCRIPTION [assume], at most 512 characters; "" = no welcome mail.</summary>
     public string? SetWelcomeMail(Player p, string? text)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermDescription)) return "no EDIT_GUILD_DESCRIPTION right";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermDescription)) return "no EDIT_GUILD_DESCRIPTION right";
         g.Profile.WelcomeMail = Cut(text, TextMax);
         SaveProfile(g);
         Log.Info("guild", $"'{p.Character.Name}' sets the welcome mail of guild '{g.Name}' ({g.Profile.WelcomeMail.Length} characters)");
@@ -140,7 +140,7 @@ public sealed partial class Guilds
     /// </summary>
     public string? ChangeTax(Player p, long a7m)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermTax)) return "no CHANGE_GUILD_TAX right";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermTax)) return "no CHANGE_GUILD_TAX right";
         if (a7m is < 0 or > 10000) return "outside 0-100 %";
         g.TaxA7m = a7m;
         Save(g);
@@ -152,7 +152,7 @@ public sealed partial class Guilds
     /// <summary>ChangeGuildPayUpkeepFlag (136, qg {0 bool}; no response class): CHANGE_PAYUPKEEPFLAG; stored and sent as GuildUpdate kind 3 (key 13). No upkeep is charged here.</summary>
     public string? ChangePayUpkeep(Player p, bool pay)
     {
-        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !Has(m, PermUpkeep)) return "no CHANGE_PAYUPKEEPFLAG right";
+        if (Of(p.Character.Id) is not { } g || g.Find(p.Character.Id) is not { } m || !g.Has(m, PermUpkeep)) return "no CHANGE_PAYUPKEEPFLAG right";
         g.Profile.PayUpkeep = pay;
         SaveProfile(g);
         SendTo(g, new GuildUpdateEvent { cf1 = g.Id, cgb = 3, cge = pay, cgg = g.Name, cgh = "", cgt = "", cgx = "", cgz = "", cg1 = "" });

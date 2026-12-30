@@ -16,6 +16,9 @@ public sealed record Vault(string Key, Container Container, long Building, Guid 
     /// <summary>A recovery vault tab (Systems.Recovery): its items leave only by InventoryRecoverItem / InventoryRecoverAllItems (31/32, with
     /// the fee), so <see cref="Player.FindContainer"/> does not give it to the ordinary moves.</summary>
     public bool Recovery { get; init; }
+
+    /// <summary>A tab of a guild's vault (Systems.GuildVaults): its container is shared by everybody who has it open and not saved in <see cref="Game.Character.Vaults"/>.</summary>
+    public Game.GuildVaultTab? GuildTab { get; init; }
 }
 
 /// <summary>

@@ -54,6 +54,7 @@
   //   (src/AlbionLocal.Protocol/FeatureSwitches.cs, any case) or index 0..226; 112 DynamicTemplates cannot be changed; wins over Party:Finder for 171
   // "Guilds": { "Enabled": true, "CreateCost": 1000000, "MaxMembers": 300, "InviteSeconds": 70, "JoinRole": "Recruit", "RejoinCooldownMinutes": 4320, "CreateCooldownMinutes": 0, // guilds (pve: CreateCost 100000, JoinRole "Member", RejoinCooldownMinutes 0)
   //   "LogoChangeGold": 3000, "LogoChangeCooldownMinutes": 2880, // a crest change (guild window): its gold price and cooldown (gamedata values)
+  //   "Vault": true, // the guild vault tabs in the banks of guild islands and hideouts; false: none is shown or sold (bought ones and their items stay saved)
   //   the PvE guild (README Guilds), off officially (pve: NoFriendlyFire true, XpShare 0.1, ClearXp 2000, ShareWithoutParty true, SilverTax 0.05, Contracts true):
   //   "NoFriendlyFire": false, "XpShare": 0, "ClearXp": 0, "Levels": [0, 50000, 250000, 1000000, 5000000], "FamePerLevel": 0.02, "SilverPerLevel": 0.02, "GatheringPerLevel": 0.01, "RepairPerLevel": 0.05,
   //   "ShareWithoutParty": false, "SilverTax": 0, "Contracts": false, "ContractCount": 3, "ContractPeriod": "Weekly", "ContractXp": 20000, "ContractSilver": 100000,
@@ -141,7 +142,9 @@
   // "LoreSnippets": { "Enabled": true }, // the lore snippets in the world (README "Lore snippets"), both presets: false = none placed, claims refused, all unclaimed
   // "Spells": { "SilverSpawnDecaySeconds": 300 }, // both presets: how long the silver of the noble robes' "Make it Rain" lies for anyone (an estimate, the mobs' piles' 300 s)
   // "AbyssalDepths": { "Enabled": true, "SharedInstances": true, "EnterDelaySeconds": 3, "CheckItemPower": true, "BossChestRadius": 20, "ResurrectHealthShare": 1 }, // the Abyssal Depths (README "Abyssal Depths"), both presets: Enabled
-  //   false = the Hell Dens' entrances refuse ("disabled"); SharedInstances true = teams of one mode and floor share an open instance (up to the map's soft limit),
+  //   false = the Hell Dens' entrances refuse ("disabled"); SharedInstances true = the matchmaking puts teams of one mode and floor into an open instance (up to the map's
+  //   player limits; not against their own party, last party or guild: "Client": { "FeatureSwitches": { "HellDungeonsMatchmakingGuildCheck": false } } lets guild mates meet,
+  //   likewise ...PartyCheck, ...LastPartyCheck and ...AllianceCheck, the last off by default),
   //   false = each team its own; EnterDelaySeconds = the wait between the accepted use and the way in (the official matchmaking time is not known);
   //   CheckItemPower false = no item power requirement (official: the mode's 900); BossChestRadius = how near a standing boss/miniboss keeps a floor's boss
   //   chest locked (m, a guess); ResurrectHealthShare = the health a team member raised by a soul at a resurrection shrine gets up with (a guess)

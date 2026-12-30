@@ -151,7 +151,8 @@ public sealed partial class WorldSession
     /// <summary>
     /// AccessRightsChangeSettings (op 198, od {0 object, 1 bool, 2 Guid, 3 preset, 4 groups, 5 roles}): on a hideout's surface object or
     /// management the preset (<see cref="Systems.Hideouts.SetAccess"/>), on a player's station its preset (<see cref="Systems.OwnedBuildings.SetAccess"/>),
-    /// RC 0, refused RC 1 with a line. Other objects: no answer, as before (no other access rights are kept).
+    /// RC 0, refused RC 1 with a line; on a bank with a guild vault tab the tab's preset and list (<see cref="Systems.GuildVaults.SetAccess"/>, refused
+    /// 7921). Other objects: no answer, as before (no other access rights are kept).
     /// </summary>
     [Handles(OperationCodes.AccessRightsChangeSettings, Status = SessionStatus.InWorld)]
     private AlbionResponse? AccessRightsChangeSettings(AccessRightsChangeSettingsRequest req)
@@ -162,7 +163,11 @@ public sealed partial class WorldSession
         {
             // StageR buildings SPEC §2: a player's station (who may use it: the preset).
             why = world.OwnedBuildings.SetAccess(p, req.d, req.g, req.h, req.i, out mine);
-            if (!mine) return null;
+            if (!mine)
+            {
+                if (p.Map?.Objects.GetValueOrDefault(req.d) is not Building { Template.Kind: "bankbuilding" } bank) return null;
+                return new GenericResponse { ReturnCode = BankUnusable(p, bank) is null ? world.GuildVaults.SetAccess(p, req.f, req.g, req.h, req.i) : Systems.GuildVaults.RightsDenied };
+            }
         }
         if (why is null) return new GenericResponse();
         Log.Info(Name, $"'{p.Character.Name}' access change of object {req.d} refused: {why}");

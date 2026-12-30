@@ -25,6 +25,7 @@ public static class AbyssTest
         ("abyss: helldungeons.xml, the a9c layout of floor 1 (tail, name, client reader) and its cluster (spawns, exits, shrines, mobs)", Layout),
         ("abyss: a Hell Den's entrance (638 keys) and its Open/Closed cycle (639)", Entrance),
         ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622, exits), down to floor 2, up to the Hell Den", Enter),
+        ("abyss: the party binding (534-536) leads a member into the same instance; the matchmaking joins strangers, not a guild, a party or a full floor", Matchmaking),
         ("abyss shrine: soul drops, the unified three-slot shrine delivery and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Shrine),
         ("abyss: floor 3's loot (boss chests, treasures, mob camp nodes), a boss's soul, the soul exit, the keys and key chest, the shutdown damage, the chest exit", Loot),
     ];
@@ -39,7 +40,7 @@ public static class AbyssTest
         var characters = Repository(dir);
         var clock = new ManualClock();
         var anchor = DateTime.UtcNow.Ticks;
-        var world = new World(new ServerConfig { JoinByCharacterId = true, AbyssalDepthsCheckItemPower = false }, characters, Client.Items, Client.GameData, Client.Spells)
+        var world = new World(new ServerConfig { JoinByCharacterId = true, AbyssalDepthsCheckItemPower = false, GuildCreateCost = 0 }, characters, Client.Items, Client.GameData, Client.Spells)
         {
             Sync = new object(), Clock = clock, Clusters = Store, MapSeed = seed, GameTicks = () => anchor + clock.Now.Ticks,
         };
@@ -160,7 +161,7 @@ public static class AbyssTest
         var deeper = peer2.Responses.Skip(before).LastOrDefault(r => Convert.ToInt32(r.Parameters.GetValueOrDefault(ReservedKeys.OperationCode)) == (int)OperationCodes.ChangeCluster) ?? peer2.Responses[^1];
         var floor2 = world.Abyss.Instances.SingleOrDefault(i => i.Level == 1);
         Check(floor2 is not null && deeper.ReturnCode == 0 && deeper.Parameters[0] is string id2 && id2 == floor2.Id && deeper.Parameters[3] is byte[] b2 && HellDungeonLayout.Read(b2).Level == 1
-              && floor2.Teams.ContainsKey(hero.Id.ToString()),
+              && floor2.Teams.Single().Members.Contains(hero.Id),
               $"a downward exit: built floor 2 ({floor2?.Map.Id}) and the answer {{0 its id, 3 a9c of level 1}} (got RC {deeper.ReturnCode}, {deeper.Parameters.GetValueOrDefault((byte)0)})");
 
         var (s3, _, join3) = MistsTest.Join(world, hero.Id);
@@ -174,6 +175,91 @@ public static class AbyssTest
 
         MistsTest.Tick(world, clock, 1100);
         Check(world.Abyss.Find(floor.Id) is null && world.Abyss.Find(floor2.Id) is null, "the floors close at their shutdown time (1020 s) or empty");
+        world.Dispose();
+        characters.Dispose();
+        try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+    private static void Matchmaking()
+    {
+        var spot = EntranceSpot();
+        var (world, clock, dir, characters) = NewWorld(13);
+        (WorldSession S, FakePeer Peer, Guid Id) Player(int i)
+        {
+            var hero = MistsTest.Hero(characters, Den, spot + new Vector2(i % 5 - 2, 3));
+            var (s, peer, _) = MistsTest.Join(world, hero.Id);
+            return (s, peer, hero.Id);
+        }
+        var (a, b, c, d, e, f, g, h, k) = (Player(0), Player(1), Player(2), Player(3), Player(4), Player(5), Player(6), Player(7), Player(8));
+        var entrance = world.Abyss.Entrances.Single();
+        List<EventData> Of(FakePeer on, EventCodes code) => [.. on.Events.Where(x => MistsTest.Code(x) == (int)code)];
+        void Use((WorldSession S, FakePeer Peer, Guid Id) p, int mode)
+        {
+            lock (world.Sync) p.S.OnRequest(Request(new HellDungeonUseStaticEntranceRequest { wf = world.GameNow, pz = entrance.Id, p0 = mode }, 2), encrypted: false);
+            Check(p.Peer.Responses[^1].ReturnCode == 0, $"the use is accepted (got {p.Peer.Responses[^1].ReturnCode})");
+        }
+        void Go()
+        {
+            MistsTest.Tick(world, clock, 3.1);
+            world.Abyss.Building().Wait(TimeSpan.FromSeconds(120));
+            MistsTest.Tick(world, clock, 0.1);
+        }
+        AbyssInstance? At((WorldSession S, FakePeer Peer, Guid Id) p) => world.Abyss.Instances.SingleOrDefault(i => i.Entered.Contains(p.Id));
+        lock (world.Sync)
+        {
+            foreach (var m in new[] { b, c })
+                Check(world.Parties.Invite(a.S.Player!, m.Id, null, out _) == 0 && world.Parties.AnswerInvitation(m.S.Player!, true, false, Parties.NoReason) == 0, "a party of three");
+            Check(world.Guilds.Create(d.S.Player!, "Depth Seekers", GuildLogo.Default, "", out _) == 0
+                  && world.Guilds.Invite(d.S.Player!, e.S.Player!.Character.Name, out _, out _) == 0 && world.Guilds.Accept(e.S.Player!, out _) == 0, "D and E in one guild");
+        }
+        var party = world.Parties.Of(a.Id)!.Id;
+
+        Use(a, 0);
+        Go();
+        var floor = At(a)!;
+        var created = Of(b.Peer, EventCodes.EntrancePartyBindingCreated).SingleOrDefault();
+        Check(created is not null && Convert.ToInt64(created.Parameters[0]) == entrance.Id && created.Parameters[3] is string id && id == floor.Id && Convert.ToInt32(created.Parameters[5]) == party
+              && Convert.ToInt64(created.Parameters[6]) > world.GameNow && Of(c.Peer, EventCodes.EntrancePartyBindingCreated).Count == 1 && Of(d.Peer, EventCodes.EntrancePartyBindingCreated).Count == 0,
+              "A of the party went in (duo): its members at the entrance get 534 {0 entrance, 1 A, 2 name, 3 the instance, 5 party, 6 end}, a stranger does not");
+        var (s2, peer2, _) = MistsTest.Join(world, b.Id);
+        b = (s2, peer2, b.Id);
+        var infos = Of(b.Peer, EventCodes.EntrancePartyBindingInfos).SingleOrDefault();
+        Check(infos is not null && infos.Parameters[5] is string[] ids && ids.SequenceEqual([floor.Id]) && Convert.ToInt32(infos.Parameters[1]) == party, "a member who comes in again gets it as 536 after the 638");
+        Use(b, 0);
+        MistsTest.Tick(world, clock, 0.1);
+        var cleared = Of(c.Peer, EventCodes.EntrancePartyBindingCleared).SingleOrDefault();
+        Check(cleared?.Parameters[1] is string gone && gone == floor.Id && Convert.ToInt32(cleared.Parameters[3]) == party, "B took the duo's last place: the third member gets 535 {1 the instance, 3 party}");
+        Go();
+        Check(At(b) == floor && floor.Teams.Single().Entered.Count == 2, "B lands in A's instance, in A's team");
+
+        Use(c, 0); // the party's third: not against its own party
+        Use(d, 0);
+        Go();
+        Check(At(d) == floor && At(c) is { } own && own != floor, "a stranger is matched into the open instance; the party's third member gets a floor without its party");
+        Use(e, 0);
+        Go();
+        Check(At(e) is { } other && other == At(c) && other != floor, "E is not matched against its guild mate D: into the other open floor");
+        var crowd = world.Abyss.NewTeam(f.S.Player!, floor.Mode, 0);
+        crowd.Members.Clear();
+        for (var i = 0; i < floor.SoftLimit; i++) crowd.Members.Add(Guid.NewGuid());
+        lock (world.Sync)
+        {
+            floor.Teams.Add(crowd);
+            At(e)!.Teams.Add(crowd);
+        }
+        Use(f, 0);
+        Go();
+        Check(At(f) is { } fresh && fresh != floor && fresh != At(e), "both floors at the soft limit: a new one");
+        MistsTest.Tick(world, clock, 301); // past clusterclosetime (and the entrance's Closed half)
+        lock (world.Sync) world.Abyss.Force(entrance, AbyssEntranceState.Open, 600);
+        lock (world.Sync)
+            Check(world.Parties.Invite(g.S.Player!, h.Id, null, out _) == 0 && world.Parties.AnswerInvitation(h.S.Player!, true, false, Parties.NoReason) == 0, "a party of two");
+        Use(g, 0);
+        Use(h, 0);
+        Use(k, 0);
+        Go();
+        Check(At(g) is { } late && late != floor && late != At(e) && late != At(f) && At(h) == late && At(k) == late && late.Teams.Count == 2,
+              "past clusterclosetime the old floors take nobody; two party members and a stranger who press Join together share the one new floor, as two teams");
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }
@@ -204,10 +290,10 @@ public static class AbyssTest
         var (world, clock, dir, characters) = NewWorld(71);
         var hero = MistsTest.Hero(characters, Den, spot + new Vector2(0, 3));
         var (entrySession, _, _) = MistsTest.Join(world, hero.Id);
-        var build = world.Abyss.Build(mode, 2, "day7", out _) ?? throw new InvalidOperationException("floor 3 cannot be built");
-        build.Wait(TimeSpan.FromSeconds(120));
-        var floor = world.Abyss.Register(build.Result, new Arrival(Den, spot, 0));
-        world.Abyss.Send(entrySession.Player!, floor, "day7", new Arrival(Den, spot, 0));
+        var build = world.Abyss.Build(mode, 2, new Arrival(Den, spot, 0)) ?? throw new InvalidOperationException("floor 3 cannot be built");
+        build.Task.Wait(TimeSpan.FromSeconds(120));
+        var floor = world.Abyss.Complete(build);
+        world.Abyss.Send(entrySession.Player!, floor, world.Abyss.NewTeam(entrySession.Player!, mode, 2), new Arrival(Den, spot, 0));
         var (s, peer, join) = MistsTest.Join(world, hero.Id);
         var me = s.Player!;
         var map = me.Map!;
@@ -324,9 +410,10 @@ public static class AbyssTest
         AbyssInstance floor;
         lock (world.Sync)
         {
-            var team = world.Abyss.TeamOf(s.Player!);
-            floor = world.Abyss.Register(world.Abyss.Build(mode, 2, team, out _)!.Result, back);
-            world.Abyss.Send(s.Player!, floor, team, back);
+            var build = world.Abyss.Build(mode, 2, back)!;
+            build.Task.Wait();
+            floor = world.Abyss.Complete(build);
+            world.Abyss.Send(s.Player!, floor, world.Abyss.NewTeam(s.Player!, mode, 2), back);
         }
         var (s2, peer, _) = MistsTest.Join(world, hero.Id);
         var p = s2.Player!;

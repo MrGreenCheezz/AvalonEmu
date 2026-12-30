@@ -46,6 +46,7 @@ public sealed class AbyssEntrance(long id, CriticalMember spawn) : WorldObject(i
             d93 = (byte)State,                  // [4]
             d94 = NextChange,                   // [5]
         };
+        if (viewer.World.Abyss.Bindings(this, viewer) is { } bindings) yield return bindings; // 536: the party's bindings, after the entrance itself
     }
 
     public UpdateHellDungeonStaticEntranceStateEvent Update() => new() { ddn = Id, d3x = (byte)State, d3y = NextChange };

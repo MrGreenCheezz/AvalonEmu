@@ -113,9 +113,11 @@ public sealed class HellDungeonData
         {
             var treasures = new List<HellDungeonTreasure>();
             var keys = new List<HellDungeonKeySpawn>();
+            var pools = new Dictionary<int, (int, double)>();
             foreach (var level in m.Elements("difficultylevel"))
             {
                 var difficulty = (int)D(level, "level", 0);
+                pools[difficulty] = (Math.Clamp((int)D(level, "minimuminstancepool", 0), 0, 1000), Math.Clamp(D(level, "flexibleinstancepool", 0.3), 0, 0.8));
                 foreach (var k in level.Elements("keyspawn"))
                     keys.Add(new HellDungeonKeySpawn(difficulty, Math.Max(0, D(k, "keyspawndelayinseconds", 0)),
                         Math.Max(0, D(k, "spawnminimumdistance", 0)), Math.Max(1, (int)D(k, "keyamount", 1))));
@@ -129,7 +131,7 @@ public sealed class HellDungeonData
                 S(m, "mapset"), D(m, "soulexitopenduration", 0), D(m, "itempowerrequirement", 0))
             {
                 DifficultyGroup = (string?)m.Attribute("instancerandomdungeondifficultygroup"),
-                Treasures = treasures, KeySpawns = keys,
+                Treasures = treasures, KeySpawns = keys, InstancePools = pools,
             };
         }).ToList();
         var soulDrops = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
@@ -141,7 +143,8 @@ public sealed class HellDungeonData
                 sets[name] = [.. s.Elements("map").Select(m => new HellDungeonMap(S(m, "id"), (int)D(m, "difficultylevel", 0), S(m, "mastertemplate"), S(m, "templatepool"),
                     (int)D(m, "clustertier", 0), S(m, "subbiome"))
                 {
-                    Weight = D(m, "weight", 1), SoftLimit = (int)D(m, "softplayerlimitmax", 16), DownwardOpenMin = (int)D(m, "downwardexitsopenmin", 0),
+                    Weight = D(m, "weight", 1), SoftLimit = (int)D(m, "softplayerlimitmax", 16), SoftLimitMin = (int)D(m, "softplayerlimitmin", D(m, "softplayerlimitmax", 16)),
+                    HardCapSpace = Math.Max(0, (int)D(m, "hardplayercapspace", 0)), MaxStartOffsetSeconds = D(m, "clustermaximumstarttimeoffset", 300), DownwardOpenMin = (int)D(m, "downwardexitsopenmin", 0),
                     DownwardOpenMax = (int)D(m, "downwardexitsopenmax", 0), CloseSeconds = D(m, "clusterclosetime", 300), ShutdownStartSeconds = D(m, "clustershutdownstart", 720),
                     ShutdownDamageSeconds = D(m, "clustershutdowndamagestart", 900), ShutdownSeconds = D(m, "clustershutdowntime", 1020),
                     SoulDropSetup = (string?)m.Attribute("souldropsetup"),
@@ -209,6 +212,14 @@ public sealed record HellDungeonMode(int Id, string Name, string ClusterType, st
 {
     public string? DifficultyGroup { get; init; }
 
+    /// <summary>
+    /// &lt;difficultylevel&gt; minimuminstancepool (1) and flexibleinstancepool (0.05) by level; the bounds 0-1000 and at most 0.8 and the defaults 0 and 0.3 are
+    /// the client's (bui.f 0x18078DD90). Their use: AbyssalDepths.Matchmaking.cs.
+    /// </summary>
+    public IReadOnlyDictionary<int, (int Minimum, double Flexible)> InstancePools { get; init; } = new Dictionary<int, (int, double)>();
+
+    public (int Minimum, double Flexible) PoolAt(int level) => InstancePools.TryGetValue(level, out var pool) ? pool : (0, 0.3);
+
     /// <summary>The &lt;keyspawn&gt;s of its &lt;difficultylevel&gt;s (only level 2 has them: 3+1+1 keys duo, 5+1+1+1 trio).</summary>
     public IReadOnlyList<HellDungeonKeySpawn> KeySpawns { get; init; } = [];
 
@@ -234,6 +245,14 @@ public sealed record HellDungeonMap(string Id, int Level, string Master, string 
 {
     public double Weight { get; init; } = 1;
     public int SoftLimit { get; init; } = 16;
+    public int SoftLimitMin { get; init; } = 16;
+
+    /// <summary>hardplayercapspace: the places above the soft limit, for the party members who follow [infer] (2 duo, 3 trio).</summary>
+    public int HardCapSpace { get; init; }
+
+    /// <summary>clustermaximumstarttimeoffset (360; 300 without it: bul.a.k7 0x180787B10).</summary>
+    public double MaxStartOffsetSeconds { get; init; } = 300;
+
     public int DownwardOpenMin { get; init; }
     public int DownwardOpenMax { get; init; }
     public double CloseSeconds { get; init; } = 300;

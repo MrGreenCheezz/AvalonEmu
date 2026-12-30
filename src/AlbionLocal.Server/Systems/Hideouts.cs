@@ -211,7 +211,7 @@ public sealed partial class Hideouts
 
     /// <summary>Whether <paramref name="character"/> is the master of <paramref name="g"/> or holds MANAGE_HIDEOUTS there.</summary>
     public static bool Manages(Guild g, Guid character) =>
-        g.Find(character) is { } m && (m.Role == GuildRole.Guildmaster || (GuildRoles.Permissions(m.Role) & ManageHideouts) != 0);
+        g.Find(character) is { } m && g.Has(m, ManageHideouts);
 
     /// <summary>
     /// A new hideout of <paramref name="p"/>'s guild at <paramref name="at"/> on its map (the checks passed and the kit taken by the caller):
@@ -347,6 +347,7 @@ public sealed partial class Hideouts
     public void Remove(Hideout h, string why)
     {
         Recovery.HideoutRemoved(world, h); // stageR assets: its vaults go into recovery at a city bank (before the eviction saves those inside)
+        world.GuildVaults.HideoutRemoved(h); // and its guild's
         Evict(h, why, "The hideout is gone.");
         _hideouts.Remove(h.Id);
         foreach (var c in _homes.Where(kv => kv.Value == h.Id).Select(kv => kv.Key).ToList()) _homes.Remove(c);

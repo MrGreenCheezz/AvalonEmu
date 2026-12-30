@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-31 — Guild vault, the guild's own access tags, Join and matchmaking in the Abyssal Depths
+
+The database goes to **schema v57** (new tables only, upgraded at the first start; back it up first, an older server cannot open it afterwards). Not checked with the real client yet: the messages are read from the client's code and data, no recording of them exists. Reports are welcome.
+
+- **Guild vault**: the bank of a guild island and of a hideout shows the guild's vault beside the player's own (city banks have none, as in the client). Up to 15 tabs of 500 slots, paid from the guild account: the first is free, the second 375,000 silver. Everybody who has a tab open sees the same items, and a change by one shows at once for the others. `Guilds:Vault` false switches it off.
+- **Access per tab**: closed, private, public, or a list of players, guilds, alliances and tags as co-owner, user, supplier (puts in, takes nothing) or blacklisted.
+- **Chest log and access log**: who put in or took out what, and who changed the rights, for 60 days. The windows were always empty before.
+- **When a vault goes**: the tabs of a hideout that is gone wait for the guild at the nearest city bank as guild recovery vaults; a disbanded guild's items go to its last master's recovery vault. Both are our choice where the official behaviour is not known.
+- **Access tags**: a guild makes its own tags beside the eight role tags (name, icon, colour, permissions, who may edit and give them, public or not), up to 20 in all. A member can hold several, and its rights are those of all of them together. Every guild right on the server is checked this way now, and a role tag's rights can be changed.
+- **Abyssal Depths, Join**: when a party member has gone in, the others see "Join" with the time left (60 seconds) at the same entrance and arrive on the same floor, up to the mode's team size.
+- **Abyssal Depths, matchmaking**: a team goes into an open floor that has room for all of it, and never against its own party, its last party or its guild mates. The client's own feature switches control that (`Client:FeatureSwitches`, for example `HellDungeonsMatchmakingGuildCheck`): on a server with one guild, switch the guild check off, else its teams never meet.
+- **Self-test**: `--part=<i>/<n>` runs every n-th test, so several processes share the suite; three tests no longer depend on the ones before them.
+
 ## 2026-12-17 (night) — Community pull requests: attack range, arena registration, farm cancels, account administration
 
 Ten pull requests by JumpingY. Five are merged, each with a change by the maintainers on top where its line says so. The other five met the spell check of the same day: the server already did what they ask for, and their test scenarios are in the self-test now. No schema change, no new configuration keys. Not checked in the game client.

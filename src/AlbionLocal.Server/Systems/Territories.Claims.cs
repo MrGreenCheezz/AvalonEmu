@@ -329,9 +329,9 @@ public sealed partial class Territories
         return string.Create(CultureInfo.InvariantCulture, $"{start:hh\\:mm}-{end:hh\\:mm}");
     }
 
-    /// <summary>Whether <paramref name="character"/> is <paramref name="g"/>'s master or holds <paramref name="right"/> by its role.</summary>
+    /// <summary>Whether <paramref name="character"/> is <paramref name="g"/>'s master or holds <paramref name="right"/> by one of its tags.</summary>
     private static bool HasRight(Guild g, Guid character, long right) =>
-        g.Find(character) is { } m && (m.Role == GuildRole.Guildmaster || (GuildRoles.Permissions(m.Role) & right) != 0);
+        g.Find(character) is { } m && g.Has(m, right);
 
     /// <summary>The monolith <paramref name="objectId"/> on <paramref name="p"/>'s map, else that of territory <paramref name="territory"/> there.</summary>
     private MonolithObject? MonolithFor(Player p, long objectId, string? territory)

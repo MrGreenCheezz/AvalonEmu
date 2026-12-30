@@ -10,8 +10,8 @@ namespace AlbionLocal.Server.Network;
 
 /// <summary>
 /// The bank (stage 6 SPEC §6b): a city bank's vault per character and city (one for all cities under Bank:Shared, <see
-/// cref="MergeVaults"/>), the default tab only (tab purchase and guild
-/// vaults are not made). The client builds the default tab itself, with the Guid bgf.u0[0] (<see cref="DefaultTab"/>), so
+/// cref="MergeVaults"/>), the default tab only (the official
+/// client sells no other); beside it the guild vault of a guild island or hideout (Systems/GuildVaults.cs). The client builds the default tab itself, with the Guid bgf.u0[0] (<see cref="DefaultTab"/>), so
 /// no BankVaultInfo (413) is sent: a tab missing from its key 2 would be deleted. The main view's tab is attached on the
 /// RegisterToObject of the bank (<see cref="PushBankVault"/>), another view on ContainerOpen. Moving items in and out is the
 /// ordinary InventoryMoveItem with the vault's container Guid (<see cref="Player.FindContainer"/>) or InventoryMoveGivenItems
@@ -77,6 +77,13 @@ public sealed partial class WorldSession
             return Refuse("not a bank on the player's map");
         if (player.RegisteredTo != req.hi) return Refuse("the client did not register to the bank (RegisterToObject)");
         if (BankUnusable(player, bank) is { } unusable) return Refuse(unusable);
+        if (world.GuildVaults.Find(req.hk) is { } guildTab)
+        {
+            if (!world.GuildVaults.Offers(player, guildTab, BankLocation(player))) return Refuse("a guild vault tab of another place");
+            if (!world.GuildVaults.May(player, guildTab, VaultRight.Inspect)) return Refuse($"no right to look into the guild vault tab '{guildTab.Name}'");
+            AttachGuildTab(player, bank, req.hj, guildTab);
+            return answer;
+        }
         if (req.hk != DefaultTab)
         {
             // StageR assets: a recovery vault tab of this bank (RecoveryVaultPlayerInfo 414; the client's ck9.y1 0x180B32D50 asks for it so).
@@ -120,6 +127,57 @@ public sealed partial class WorldSession
         var location = BankLocation(player);
         if (player.Character.Recoveries.Count > 0)
             SendEvent(Systems.Recovery.Info(world, bank.Id, location, Systems.Recovery.At(world, player.Character, location)));
+        world.GuildVaults.Tell(player, bank.Id, location);
+    }
+
+    /// <summary>
+    /// Attaches the guild vault tab <paramref name="tab"/> into view <paramref name="view"/>, as <see cref="AttachVault"/> a tab of the player's
+    /// own: the container is the one everybody has (<see cref="Systems.GuildVaults.Open"/>), so the item objects are the same for all viewers.
+    /// </summary>
+    private void AttachGuildTab(Player player, Building bank, int view, GuildVaultTab tab)
+    {
+        var container = world.GuildVaults.Open(tab, (type, entry) => MakeItem(type, entry, _ => true));
+        if (!player.OpenVaults.TryGetValue(container.Id, out var vault))
+            player.OpenVaults[container.Id] = vault = new Vault($"guild:{tab.Location}|{tab.Id}", container, bank.Id, tab.Id, world.Economy.GuildVaultWeightLimit)
+            {
+                GuildTab = tab, Recovery = tab.Recovery is not null,
+            };
+        vault.Views.Add(view);
+        foreach (var item in container.Items) SendItem(item);
+        SendEvent(new AttachItemContainerEvent
+        {
+            bst = bank.Id, bsu = container.Id, bsv = tab.Id, bsw = container.ObjectIds(), bsy = container.Size,
+            Extra = new() { [6] = false },
+        });
+        Log.Info(Name, $"'{player.Character.Name}' opened the guild vault tab '{tab.Name}' in view {view} ({container.Count} item(s))");
+    }
+
+    /// <summary>The player's view of <paramref name="tab"/> closes (the right to it is lost, or the tab goes).</summary>
+    internal void CloseGuildTab(GuildVaultTab tab)
+    {
+        if (Player is { } player) DetachVaults(player, v => v.GuildTab == tab);
+    }
+
+    /// <summary>
+    /// ContainerManageSubContainer (op 100, sq {0 the bank, 1 location, 2 action, 3 tab, 4 price a7m, 5 name, 6 icon, 7 int, 8 colour}): a guild
+    /// vault tab bought, deleted or changed (<see cref="Systems.GuildVaults.Manage"/>). The client changes its own list at once, so a refusal
+    /// sends the tabs again.
+    /// </summary>
+    [Handles(OperationCodes.ContainerManageSubContainer, Status = SessionStatus.InWorld)]
+    private AlbionResponse? ContainerManageSubContainer(ContainerManageSubContainerRequest req)
+    {
+        if (Player is not { Map: { } map } player) return null;
+        string? why;
+        short code;
+        if (map.Objects.GetValueOrDefault(req.g9) is not Building { Template.Kind: "bankbuilding" } bank || BankUnusable(player, bank) is not null)
+            (code, why) = (Systems.GuildVaults.OutOfRange, "no bank in reach");
+        else code = world.GuildVaults.Manage(player, req.hb, req.hc, req.hd, req.he, req.hf, req.hh, out why);
+        if (code != 0)
+        {
+            Log.Info(Name, $"'{player.Character.Name}' ContainerManageSubContainer {req.hb} of {req.hc} refused ({code}): {why}");
+            if (player.RegisteredTo == req.g9) world.GuildVaults.Tell(player, req.g9, BankLocation(player));
+        }
+        return new GenericResponse { ReturnCode = code };
     }
 
     /// <summary>The vault location the bank of the player's map opens: the shared vault (Bank:Shared), a hideout's own, an island's home city's,
@@ -275,6 +333,7 @@ public sealed partial class WorldSession
         {
             player.OpenVaults.Remove(vault.Container.Id);
             SendEvent(new DetachItemContainerEvent { b20 = vault.Container.Id });
+            if (vault.GuildTab is { } tab) world.GuildVaults.Closed(tab);
             Log.Info(Name, $"'{player.Character.Name}' closed the vault {vault.Key}");
         }
     }
@@ -284,6 +343,8 @@ public sealed partial class WorldSession
     {
         if (player.OpenVaults.Count == 0) return;
         player.SaveItems();
+        var tabs = player.OpenVaults.Values.Select(v => v.GuildTab).OfType<GuildVaultTab>().ToList();
         player.OpenVaults.Clear();
+        foreach (var tab in tabs) player.World.GuildVaults.Closed(tab);
     }
 }

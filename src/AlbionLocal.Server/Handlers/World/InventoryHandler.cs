@@ -179,6 +179,13 @@ public sealed partial class WorldSession
             Log.Info(Name, $"destroy of unknown item object {req.ri}");
             return null;
         }
+        if (!world.GuildVaults.Allows(player, container, VaultRight.Remove))
+        {
+            Log.Info(Name, $"'{player.Character.Name}' may not take {item} out of the guild vault: not destroyed");
+            SendItem(item);
+            SendEvent(new InventoryStateEvent { ck0 = container.ObjectIds(), ck2 = container.Id });
+            return null;
+        }
         var mountSlot = container == inventory.Equipment && container.IndexOf(item) == Systems.Mounts.MountSlot;
         container.Take(container.IndexOf(item));
         SendEvent(new InventoryDeleteItemEvent { ckr = item.Id, cks = req.rj });
@@ -237,6 +244,7 @@ public sealed partial class WorldSession
         {
             Log.Info(Name, $"split of {req.si}#{req.sh} into {req.sj}#{req.sk} ({req.sn}) refused");
             if (from is null) ResyncTarget(player, to); // e.g. a loot bag gone meanwhile
+            else ResyncShared(player, from, to);
             return null;
         }
         source.Count -= req.sn;
@@ -281,6 +289,12 @@ public sealed partial class WorldSession
     {
         if (Player is not { } player || player.FindContainer(req.re) is not { } from || player.FindContainer(req.rg) is not { } to
             || from == to || from == player.Inventory.Equipment || to == player.Inventory.Equipment) return null;
+        if (!world.GuildVaults.Allows(player, from, VaultRight.Remove) || !world.GuildVaults.Allows(player, to, VaultRight.Put))
+        {
+            Log.Info(Name, $"'{player.Character.Name}' stacks from {req.re} to {req.rg} refused: no right in the guild vault");
+            ResyncShared(player, from, to);
+            return null;
+        }
         var merged = Merge(from, to, req.rf, player, req.rh);
         if (merged > 0) Systems.TownPortals.StorageWithdrawal(player, from, to);
         if (merged > 0) player.SaveItems();
@@ -361,11 +375,24 @@ public sealed partial class WorldSession
     /// <summary>
     /// Whether <paramref name="to"/> may take <paramref name="count"/> × <paramref name="type"/> more: always unless it is an
     /// open vault tab, whose weight limit (gamedata CityBank 100000) counts what lies there already (an item coming from the
-    /// same vault does not add).
+    /// same vault does not add). A guild vault tab also asks for the right to put in, and one the item comes from for the right to take out.
     /// </summary>
     internal static bool VaultTakes(Player player, Container to, ItemTemplate type, int count, Container from)
     {
-        if (to == from || player.OpenVaults.Values.FirstOrDefault(v => v.Container == to) is not { } vault) return true;
-        return Weight(to) + Weight(type) * count <= vault.WeightLimit;
+        if (to == from) return true;
+        if (!player.World.GuildVaults.Allows(player, from, VaultRight.Remove) || !player.World.GuildVaults.Allows(player, to, VaultRight.Put)) return false;
+        return player.OpenVaults.Values.FirstOrDefault(v => v.Container == to) is not { } vault || Weight(to) + Weight(type) * count <= vault.WeightLimit;
+    }
+
+    /// <summary>
+    /// A refused move that touches a guild vault tab: both containers' InventoryState without a revision, since the client may have predicted it
+    /// from what another viewer changed meanwhile. Other containers: nothing, as before.
+    /// </summary>
+    private void ResyncShared(Player player, Container from, Container? to)
+    {
+        bool Shared(Container c) => player.OpenVaults.GetValueOrDefault(c.Id)?.GuildTab is not null;
+        if (!Shared(from) && (to is null || !Shared(to))) return;
+        SendEvent(new InventoryStateEvent { ck0 = from.ObjectIds(), ck2 = from.Id });
+        if (to is not null && from != to) SendEvent(new InventoryStateEvent { ck0 = to.ObjectIds(), ck2 = to.Id });
     }
 }

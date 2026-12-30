@@ -30,6 +30,36 @@ public sealed class GuildMember(Guid id, string name, GuildRole role, DateTime j
 
     /// <summary>GuildUpdate key 4 / GuildPlayerUpdated key 3 of an offline member (an online one is sent "now").</summary>
     public DateTime LastSeen { get; set; } = joined;
+
+    /// <summary>The guild's own access tags the member holds beside its role's (<see cref="Guild.AccessTags"/>; ids of role tags never stand here).</summary>
+    public List<Guid> OwnTags { get; set; } = [];
+}
+
+/// <summary>
+/// One access tag of a guild (analysis/work/guild-vault/SPEC.md §3; the row of GuildFullAccessTagsUpdated 349): a role's tag (its name the
+/// localisation key) or one the guild made itself (CreateGuildAccessTag). <see cref="Mask"/> = the GuildPermission bits its holders have,
+/// <see cref="Second"/> = the bits they may switch on other tags, <see cref="Assigners"/> and <see cref="Editors"/> = the tags whose holders
+/// may give it to a member and change it (the guild master always may), <see cref="Public"/> = other guilds see it for their access rights.
+/// </summary>
+public sealed class GuildTag
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public string Icon { get; set; } = "";
+
+    public int Colour { get; set; } = GuildRoles.TagColour;
+
+    public bool Public { get; set; } = true;
+
+    public long Mask { get; set; }
+
+    public long Second { get; set; }
+
+    public List<Guid> Assigners { get; set; } = [];
+
+    public List<Guid> Editors { get; set; } = [];
 }
 
 /// <summary>
@@ -71,8 +101,11 @@ public sealed class Guild(Guid id, string name, DateTime created, GuildLogo logo
     /// <summary>Recruitment info, codex, welcome mail, optional stats, upkeep flag (stageR guild SPEC; the guild_profiles row).</summary>
     public GuildProfile Profile { get; set; } = new();
 
-    /// <summary>The ids of the eight role tags in <see cref="GuildRoles.TagRoles"/> order (GuildFullAccessTagsUpdated key 1).</summary>
+    /// <summary>The ids of the eight role tags in <see cref="GuildRoles.TagRoles"/> order; a deleted one keeps its place here only.</summary>
     public Guid[] Tags { get; } = tags;
+
+    /// <summary>The guild's access tags in the client's order (GuildFullAccessTagsUpdated keys 1-9): the role tags, then its own.</summary>
+    public List<GuildTag> AccessTags { get; set; } = GuildRoles.DefaultTags(tags);
 
     public List<GuildMember> Members { get; } = [];
 
@@ -86,6 +119,62 @@ public sealed class Guild(Guid id, string name, DateTime created, GuildLogo logo
 
     /// <summary>The guild master (one per guild; null only while a load repairs a guild).</summary>
     public GuildMember? Master => Members.FirstOrDefault(m => m.Role == GuildRole.Guildmaster);
+
+    /// <summary>The access tag <paramref name="id"/>; null when the guild has none (deleted, another guild's).</summary>
+    public GuildTag? Tag(Guid id) => AccessTags.Find(t => t.Id == id);
+
+    /// <summary>The tag of <paramref name="role"/>; null when the guild deleted it (nobody can get that role then).</summary>
+    public GuildTag? RoleTag(GuildRole role) => role == GuildRole.None ? null : Tag(Tags[GuildRoles.TagIndex(role)]);
+
+    /// <summary><paramref name="role"/>, or RECRUIT when its tag was deleted.</summary>
+    public GuildRole Available(GuildRole role) => RoleTag(role) is null ? GuildRole.Recruit : role;
+
+    /// <summary>The tags <paramref name="m"/> holds: its role's (a RECRUIT none, as captured) and the guild's own ones given to it.</summary>
+    public IEnumerable<GuildTag> Held(GuildMember m)
+    {
+        if (GuildRoles.HeldTag(m.Role) >= 0 && RoleTag(m.Role) is { } role) yield return role;
+        foreach (var id in m.OwnTags)
+            if (Tag(id) is { } own) yield return own;
+    }
+
+    /// <summary>The members a tag means: its holders; the RECRUIT tag, which nobody holds, the RECRUITs.</summary>
+    public IEnumerable<GuildMember> Holders(GuildTag tag) =>
+        tag.Id == Tags[GuildRoles.TagIndex(GuildRole.Recruit)] ? Members.Where(m => m.Role == GuildRole.Recruit) : Members.Where(m => Held(m).Contains(tag));
+
+    /// <summary>The GuildPermission bits of <paramref name="m"/>: every one for the guild master, else those of all the tags it holds together [infer].</summary>
+    public long Permissions(GuildMember m) => m.Role == GuildRole.Guildmaster ? GuildRoles.All : Held(m).Aggregate(0L, (mask, t) => mask | t.Mask);
+
+    /// <summary>Whether <paramref name="m"/> has any of the bits <paramref name="mask"/>.</summary>
+    public bool Has(GuildMember m, long mask) => (Permissions(m) & mask) != 0;
+
+    /// <summary>The bits <paramref name="m"/> may switch on the tags it may edit (<see cref="GuildTag.Second"/>).</summary>
+    public long PassOn(GuildMember m) => m.Role == GuildRole.Guildmaster ? GuildRoles.All : Held(m).Aggregate(0L, (mask, t) => mask | t.Second);
+
+    /// <summary>Whether <paramref name="m"/> may change <paramref name="tag"/>: the guild master, or a holder of one of its editor tags (TagEditMatrixButton 0x180f20ca0).</summary>
+    public bool MayEdit(GuildMember m, GuildTag tag) => m.Role == GuildRole.Guildmaster || Held(m).Any(t => tag.Editors.Contains(t.Id));
+
+    /// <summary>
+    /// The client's CanKick (c2p.k(c2p) 0x180a44690, stageH SPEC §0): never the guild master; the guild master anyone else; others need
+    /// KICK_FROM_GUILD and every tag the target holds.
+    /// </summary>
+    public bool CanKick(GuildMember kicker, GuildMember target) =>
+        target.Role != GuildRole.Guildmaster
+        && (kicker.Role == GuildRole.Guildmaster || Has(kicker, GuildRoles.Kick) && !Held(target).Except(Held(kicker)).Any());
+
+    /// <summary>
+    /// Whether <paramref name="by"/> may give <paramref name="tag"/> to a member or take it (TagEditMatrixButton 0x180f20980): the guild
+    /// master, or a holder of one of its assigner tags. A role's tag by the assigner's own role only goes to members ranking below it
+    /// (stageH SPEC §3.4 [choice]); the GUILDMASTER tag is the hand-over, the guild master's only.
+    /// </summary>
+    public bool CanAssign(GuildMember by, GuildTag tag, GuildMember target)
+    {
+        var index = Array.IndexOf(Tags, tag.Id);
+        if (index >= 0 && (tag.Id == MasterTag || target.Role == GuildRole.Guildmaster)) return by.Role == GuildRole.Guildmaster;
+        if (by.Role == GuildRole.Guildmaster) return true;
+        if (by.OwnTags.Any(t => tag.Assigners.Contains(t) && Tag(t) is not null)) return true;
+        return GuildRoles.HeldTag(by.Role) >= 0 && RoleTag(by.Role) is { } own && tag.Assigners.Contains(own.Id)
+            && (index < 0 || target.Role < by.Role && GuildRoles.TagRoles[index] < by.Role);
+    }
 }
 
 /// <summary>
@@ -125,13 +214,20 @@ public sealed class GuildContracts
 
 /// <summary>
 /// The role tags of a guild (SPEC §2.6, the official 002835 table without its custom tag): the localisation key (key 2), the
-/// permission mask (key 5), key 6 and the roles whose tag may assign it (key 8, as tag indices). RECRUIT members hold no tag (the
-/// capture's 0xFF row), every other member exactly the tag of its role, so a member's rights are its role's mask (§5).
+/// permission mask (key 5), key 6 and the roles whose tag may assign it (key 8, as tag indices): what a new guild starts with; it may
+/// change its tags later (<see cref="Guild.AccessTags"/>). RECRUIT members hold no role tag (the capture's 0xFF row), every other member
+/// the tag of its role.
 /// </summary>
 public static class GuildRoles
 {
     /// <summary>GuildPermission KICK_FROM_GUILD and INVITE (SPEC §0).</summary>
     public const long Kick = 4, Invite = 8;
+
+    /// <summary>GuildPermission CREATE_ACCESSTAGS, MANAGE_BANKS and VIEW_CHEST_LOGS (guild-vault SPEC §1, §3, §4).</summary>
+    public const long CreateTags = 524288, ManageBanks = 4194304, ViewChestLogs = 33554432;
+
+    /// <summary>The access tags a guild may have, the role tags included (CREATEACCESTAG_ERROR_LIMIT: the client's own check).</summary>
+    public const int MaxTags = 20;
 
     /// <summary>
     /// GuildPermission WITHDRAWAL_FROM_SILVER_ACCOUNT: the guild window's withdraw buttons (GuildAccountView.OnGuildDataChanged
@@ -185,29 +281,16 @@ public static class GuildRoles
 
     public static int TagIndex(GuildRole role) => Array.IndexOf(TagRoles, role);
 
-    /// <summary>The rights of a member of <paramref name="role"/>: its tag's mask (a RECRUIT holds none: 0).</summary>
-    public static long Permissions(GuildRole role) => role is GuildRole.Recruit or GuildRole.None ? 0 : Masks[TagIndex(role)];
+    /// <summary>The role tags of a new guild with the ids <paramref name="ids"/>, as captured.</summary>
+    public static List<GuildTag> DefaultTags(Guid[] ids) =>
+    [
+        .. ids.Select((id, i) => new GuildTag
+        {
+            Id = id, Name = Names[i], Mask = Masks[i], Second = Second[i],
+            Assigners = [.. Assigners[i].Select(a => ids[a])], Editors = [.. Editors[i].Select(e => ids[e])],
+        }),
+    ];
 
     /// <summary>The tag a member of <paramref name="role"/> holds; -1 = none (RECRUIT).</summary>
     public static int HeldTag(GuildRole role) => role is GuildRole.Recruit or GuildRole.None ? -1 : TagIndex(role);
-
-    /// <summary>
-    /// The client's CanKick (c2p.k(c2p) 0x180a44690, SPEC §0): never the guild master; the guild master anyone else; others need
-    /// KICK_FROM_GUILD and every tag the target holds (with role tags only: the target is a RECRUIT or of the kicker's role).
-    /// </summary>
-    public static bool CanKick(GuildRole kicker, GuildRole target) =>
-        target != GuildRole.Guildmaster
-        && (kicker == GuildRole.Guildmaster || (Permissions(kicker) & Kick) != 0 && (HeldTag(target) < 0 || HeldTag(target) == HeldTag(kicker)));
-
-    /// <summary>
-    /// Whether a member of <paramref name="assigner"/> may give or take the tag of <paramref name="role"/> to a member of
-    /// <paramref name="target"/> (SPEC §3.4): the GM always (not its own tag: that is the hand-over); others when their tag is in
-    /// the tag's key-8 list and the target ranks below them [choice]. The GM tag is the GM's only.
-    /// </summary>
-    public static bool CanAssign(GuildRole assigner, GuildRole role, GuildRole target)
-    {
-        if (role == GuildRole.Guildmaster || target == GuildRole.Guildmaster) return assigner == GuildRole.Guildmaster;
-        if (assigner == GuildRole.Guildmaster) return true;
-        return HeldTag(assigner) is >= 0 and var held && Assigners[TagIndex(role)].Contains((byte)held) && target < assigner && role < assigner;
-    }
 }

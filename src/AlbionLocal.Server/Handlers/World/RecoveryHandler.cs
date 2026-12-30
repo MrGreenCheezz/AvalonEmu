@@ -14,6 +14,10 @@ namespace AlbionLocal.Server.Network;
 /// </summary>
 public sealed partial class WorldSession
 {
+    /// <summary>The recovery data of an open recovery tab: the guild's own (its bank managers only), else the character's; null = none, or no right.</summary>
+    private RecoveryTab? TabOf(Player player, Vault source) => source.GuildTab is not { } guild ? Recovery.Find(player.Character, source.Tab)
+        : world.GuildVaults.May(player, guild, VaultRight.Remove) ? guild.Recovery : null;
+
     /// <summary>
     /// InventoryRecoverItem (op 31, wl; c13.b 0x180A2DA80): 0 the recovery slot, 1 the recovery tab's container, 2 its revision, 3 the target
     /// slot, 4 the target container (the inventory or an open bank tab), 5 its revision, 6 the fee the client showed (a7m, after the global
@@ -33,7 +37,7 @@ public sealed partial class WorldSession
             if (back is not null) SendEvent(new InventoryPutItemEvent { ckw = back.Id, ckx = req.r3, cky = req.r4, ckz = req.r5 });
             return new GenericResponse { ReturnCode = code };
         }
-        if (!player.OpenVaults.TryGetValue(req.r4, out var source) || !source.Recovery || Recovery.Find(player.Character, source.Tab) is not { } tab)
+        if (!player.OpenVaults.TryGetValue(req.r4, out var source) || !source.Recovery || TabOf(player, source) is not { } tab)
             return Refuse(Recovery.Refused, "not an open recovery tab");
         if (req.r3 < 0 || req.r3 >= source.Container.Size || source.Container[req.r3] is not { } item) return Refuse(Recovery.Refused, "no item there");
         back = item;
@@ -69,10 +73,11 @@ public sealed partial class WorldSession
             Log.Info(Name, $"'{player.Character.Name}' InventoryRecoverAllItems {req.r0} → {req.r1} refused: {why}");
             return new GenericResponse { ReturnCode = code };
         }
-        if (!player.OpenVaults.TryGetValue(req.r0, out var source) || !source.Recovery || Recovery.Find(player.Character, source.Tab) is not { } tab)
+        if (!player.OpenVaults.TryGetValue(req.r0, out var source) || !source.Recovery || TabOf(player, source) is not { } tab)
             return Refuse(Recovery.Refused, "not an open recovery tab");
         var to = player.FindContainer(req.r1);
         if (to is null || to == player.Inventory.Equipment) return Refuse(Recovery.Refused, "not the inventory or an open bank tab");
+        if (!world.GuildVaults.Allows(player, to, VaultRight.Put)) return Refuse(Recovery.Refused, "no right to put into the guild vault");
         if (!Recovery.Claimable(world, tab)) return Refuse(Recovery.Refused, $"the wait is not over ({Recovery.Wait(world).TotalHours:0.#} h)");
         var items = Enumerable.Range(0, source.Container.Size).Where(s => source.Container[s] is not null).Select(s => (Slot: s, Item: source.Container[s]!)).ToList();
         if (items.Count == 0) return Refuse(Recovery.Refused, "the tab is empty");
