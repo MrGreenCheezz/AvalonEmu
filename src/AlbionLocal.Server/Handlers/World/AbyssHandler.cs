@@ -27,9 +27,12 @@ public sealed partial class WorldSession
         return new HellDungeonUseStaticEntranceResponse { ReturnCode = code, bnm = blocked, bnn = closed };
     }
 
+    /// <summary>How early an upward exit is taken: the client opens it at the stamp by its own estimate of the server's clock [assume].</summary>
+    private static readonly TimeSpan ExitClockTolerance = TimeSpan.FromSeconds(1);
+
     /// <summary>
-    /// ChangeCluster {0: an Abyssal Depths exit} (the views' EnterExit, SPEC §2.3): in its square and up, then the upward exit out to the way back
-    /// ({0: the Hell Den}), an Open downward exit into the next floor ({0 id, 3 a9c, 4 clustertype, 5 tier}; a floor not built yet is answered once
+    /// ChangeCluster {0: an Abyssal Depths exit} (the views' EnterExit, SPEC §2.3): in its square and up, then the upward exit (from the floor's
+    /// ExitsOpenAt on) out to the way back ({0: the Hell Den}), an Open downward exit into the next floor ({0 id, 3 a9c, 4 clustertype, 5 tier}; a floor not built yet is answered once
     /// it is, with the kept request id). False = not such an exit.
     /// </summary>
     private bool AbyssChange(Player player, ChangeClusterRequest req, out ChangeClusterResponse? response)
@@ -61,6 +64,11 @@ public sealed partial class WorldSession
         }
         var abyss = world.Abyss;
         var from = abyss.Find(map.Cluster);
+        if (exit.Upward && from is not null && world.Clock.Now + ExitClockTolerance < from.ExitsOpenAt)
+        {
+            response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, $"the exits open in {(from.ExitsOpenAt - world.Clock.Now).TotalSeconds:0} s");
+            return true;
+        }
         if (exit.Upward || from is null || exit.ExitKind == AbyssExit.SoulExitKind && exit.State == 0) // stageR abyss: a soul exit a soul opened leads out too
         {
             var to = abyss.Out(player, from);
@@ -82,7 +90,7 @@ public sealed partial class WorldSession
         }
         if (!exit.Downward || exit.State != (int)AbyssDownwardState.Open)
         {
-            response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, $"the {exit.ExitKind} is not open");
+            response = Refuse(player, req.ee, ChangeClusterRefusal.ExitNotConnected, $"the {exit.ExitKind} is {(AbyssDownwardState)exit.State}");
             return true;
         }
         if (abyss.NextFloor(player, from) is not { } team)

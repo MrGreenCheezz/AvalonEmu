@@ -167,9 +167,11 @@ the time left on the button and "You will join <name>": the party binding, event
 the world thread (the a9c layout: HELLDNG_MASTER_01_LVL1 and its pool's templates with their rolled boss
 layers; the client builds exactly these), pushed as ChangeCluster {0 "@HELLDUNGEON@guid", 3 a9c, 4 the mode's clustertype, 5 the tier},
 with the way back and the HELL_DUNGEON_JOINED_FROM_STATIC_ENTRANCE_DEBUFF. Inside: the templates' demons at the mode's difficulty level,
-HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den, 5-8 of
-the downward exits (635) open into the next floor (floor 2 and 3, the same team rules with 300 s), the soul exits (634) closed, the
-resurrection shrines (627) standing; at 720 s a warning, at 1020 s everyone out to the Hell Den; an empty floor closes after 300 s; a relog
+HellDungeonsPlayerJoinedInfo 622 (the shutdown's stamps) and a chat line at each Join, the upward exits (633) out to the Hell Den and 5-8 of
+the downward exits (635) into the next floor (floor 2 and 3, the same team rules with 300 s), both closed until the shutdown begins 720 s
+after the floor's start (their tooltip counts down: "Opens in"; `ExitOpenDelaySeconds`, `.abyss exits` opens them now), the other downward
+exits broken for good, the soul exits (634) closed, the resurrection shrines (627) standing; at 720 s a warning, at 1020 s everyone out to
+the Hell Den; an empty floor closes after 300 s; a relog
 keeps the layout, a floor that is gone sends the character back. Loot: the mobs' own loot; the boss and miniboss layers' demon chests
 (locked until no boss or miniboss stands within `BossChestRadius`); the mode's treasures (3 coffers, from floor 2 a chest, each appearing
 3-9 min after the start with a PvP circle); the floors' mob camp nodes (the HellDungeon resource presets). Souls: a killed mob drops a
@@ -177,14 +179,15 @@ HELL_DUNGEON_SOUL on the ground by the map's chance (bosses and minibosses alway
 team's dead or knocked-down members and depletes the shrine; carried to a soul exit it opens it for 30 s, and whoever steps in leaves the
 Depths. Keys (floor 3): keys drop on the key markers 5, 8 and 10 min after the start; three delivered unlock the key chest, whose opening
 raises the chest exit (636, 60 s, a 2 s channel out). From the shutdown's damage start (15 min) everyone inside gets HELLDUNGEON_DAMAGE and
-a HELLDUNGEON_STACK each minute (up to 2). Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`, `CheckItemPower`,
+a HELLDUNGEON_STACK each minute (up to 2). Keys: `AbyssalDepths:Enabled`, `SharedInstances`, `EnterDelaySeconds`,
+`ExitOpenDelaySeconds`, `CheckItemPower`,
 `BossChestRadius`, `ResurrectHealthShare` (world.jsonc). The matchmaking (`SharedInstances`) takes the oldest floor of the mode and level before
 its 300 s close time with room for the whole team (the soft limit 16/24 plus the 2/3 places for members who follow), and keeps the data's
 instance pool open (one, or 5 % of the running floors). It never puts a team against its own party, the party one of its members left in the last hour
 or a guild mate; these are the client's feature switches and can be changed with `Client:FeatureSwitches`:
 `HellDungeonsMatchmakingPartyCheck`, `HellDungeonsMatchmakingLastPartyCheck`, `HellDungeonsMatchmakingGuildCheck` (all on),
 `HellDungeonsMatchmakingAllianceCheck` (off, as official). GM: `.abyss list`, `.abyss open|close [seconds]` (the entrance of the Hell Den
-you stand in), `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the rankings. Not checked in the client yet: the entrance and its window, the floors as the
+you stand in), `.abyss exits` and `.abyss shut` (the floor you are in). Not done: soul and room shrines (no floor template places one), the rankings. Not checked in the client yet: the entrance and its window, the floors as the
 client builds them, the exits, the 622 shutdown display, the souls, keys and chests.
 
 The character database gets new columns (schema v2: facing, previous cluster, pending transfer) the first time this

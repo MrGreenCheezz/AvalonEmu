@@ -141,11 +141,12 @@
   //   tracking spots; RedrawMinutes 0 = each event draws once per map fill (the data's neverreschedule), n = again n minutes after its entrance is gone (a server choice)
   // "LoreSnippets": { "Enabled": true }, // the lore snippets in the world (README "Lore snippets"), both presets: false = none placed, claims refused, all unclaimed
   // "Spells": { "SilverSpawnDecaySeconds": 300 }, // both presets: how long the silver of the noble robes' "Make it Rain" lies for anyone (an estimate, the mobs' piles' 300 s)
-  // "AbyssalDepths": { "Enabled": true, "SharedInstances": true, "EnterDelaySeconds": 3, "CheckItemPower": true, "BossChestRadius": 20, "ResurrectHealthShare": 1 }, // the Abyssal Depths (README "Abyssal Depths"), both presets: Enabled
+  // "AbyssalDepths": { "Enabled": true, "SharedInstances": true, "EnterDelaySeconds": 3, "ExitOpenDelaySeconds": -1, "CheckItemPower": true, "BossChestRadius": 20, "ResurrectHealthShare": 1 }, // the Abyssal Depths (README "Abyssal Depths"), both presets: Enabled
   //   false = the Hell Dens' entrances refuse ("disabled"); SharedInstances true = the matchmaking puts teams of one mode and floor into an open instance (up to the map's
   //   player limits; not against their own party, last party or guild: "Client": { "FeatureSwitches": { "HellDungeonsMatchmakingGuildCheck": false } } lets guild mates meet,
   //   likewise ...PartyCheck, ...LastPartyCheck and ...AllianceCheck, the last off by default),
   //   false = each team its own; EnterDelaySeconds = the wait between the accepted use and the way in (the official matchmaking time is not known);
+  //   ExitOpenDelaySeconds = how long after a floor's start its exits up and down open: -1 = the data's clustershutdownstart (720 s, official), 0 = at once;
   //   CheckItemPower false = no item power requirement (official: the mode's 900); BossChestRadius = how near a standing boss/miniboss keeps a floor's boss
   //   chest locked (m, a guess); ResurrectHealthShare = the health a team member raised by a soul at a resurrection shrine gets up with (a guess)
   // "Bank": { "Shared": false }, // false = one bank vault per city (both presets); true = one for every city, the other vaults' items move in when a bank opens

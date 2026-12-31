@@ -16,7 +16,7 @@ namespace AlbionLocal.SelfTest;
 /// <summary>
 /// The Abyssal Depths (analysis/work/stageR/abyss/SPEC.md): helldungeons.xml and the a9c layout of a floor and its cluster; a Hell Den's entrance (638)
 /// and its Open/Closed cycle (639); op 532 refused and accepted, the push into floor 1 (622, the exits), a downward exit into floor 2 and an upward
-/// exit back to the Hell Den.
+/// exit back to the Hell Den, both only from the floor's opening time on.
 /// </summary>
 public static class AbyssTest
 {
@@ -24,7 +24,7 @@ public static class AbyssTest
     [
         ("abyss: helldungeons.xml, the a9c layout of floor 1 (tail, name, client reader) and its cluster (spawns, exits, shrines, mobs)", Layout),
         ("abyss: a Hell Den's entrance (638 keys) and its Open/Closed cycle (639)", Entrance),
-        ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622, exits), down to floor 2, up to the Hell Den", Enter),
+        ("abyss: op 532 refused (closed, mode) and accepted, the push into floor 1 (622), its exits closed until 720 s, down to floor 2, up to the Hell Den", Enter),
         ("abyss: the party binding (534-536) leads a member into the same instance; the matchmaking joins strangers, not a guild, a party or a full floor", Matchmaking),
         ("abyss shrine: soul drops, the unified three-slot shrine delivery and rewards, timed treasures, scheduled keys, the key vault and chest exit, and the soul exit", Shrine),
         ("abyss: floor 3's loot (boss chests, treasures, mob camp nodes), a boss's soul, the soul exit, the keys and key chest, the shutdown damage, the chest exit", Loot),
@@ -34,13 +34,13 @@ public static class AbyssTest
 
     private static ClusterStore Store => Client.Clusters!;
 
-    private static (World World, ManualClock Clock, string Dir, SqliteCharacterRepository Characters) NewWorld(int seed)
+    private static (World World, ManualClock Clock, string Dir, SqliteCharacterRepository Characters) NewWorld(int seed, double exitDelay = -1)
     {
         var dir = NewDir();
         var characters = Repository(dir);
         var clock = new ManualClock();
         var anchor = DateTime.UtcNow.Ticks;
-        var world = new World(new ServerConfig { JoinByCharacterId = true, AbyssalDepthsCheckItemPower = false, GuildCreateCost = 0 }, characters, Client.Items, Client.GameData, Client.Spells)
+        var world = new World(new ServerConfig { JoinByCharacterId = true, AbyssalDepthsCheckItemPower = false, GuildCreateCost = 0, AbyssalDepthsExitDelay = exitDelay }, characters, Client.Items, Client.GameData, Client.Spells)
         {
             Sync = new object(), Clock = clock, Clusters = Store, MapSeed = seed, GameTicks = () => anchor + clock.Now.Ticks,
         };
@@ -143,13 +143,36 @@ public static class AbyssTest
         var downs = inside.Objects.Values.OfType<AbyssExit>().Where(e => e.Downward).ToList();
         var mobs = inside.Objects.Values.OfType<Mob>().Count();
         Check(join.a8i == floor!.Id && info is not null && Convert.ToInt64(info.Parameters[0]) > Convert.ToInt64(info.Parameters[1]) && Convert.ToInt64(info.Parameters[1]) > world.GameNow
-              && inside.Objects.Values.OfType<AbyssExit>().Count(e => e.Upward) >= 2 && downs.Count(d => d.State == 0) is >= 5 and <= 8 && mobs > 20
+              && inside.Objects.Values.OfType<AbyssExit>().Count(e => e.Upward) >= 2 && downs.Count(d => d.State == 1) is >= 5 and <= 8 && downs.All(d => d.State != 0) && mobs > 20
               && s2.Player.Character.DungeonReturn?.Cluster == Den,
-              $"the Join in floor 1: 622 {{0 end, 1 start of the shutdown}}, {ups.Count} upward exit(s) in view, {downs.Count(d => d.State == 0)}/{downs.Count} downward open, {mobs} mobs, the way back {Den}");
+              $"the Join in floor 1: 622 {{0 end, 1 start of the shutdown}}, {ups.Count} upward exit(s) in view, {downs.Count(d => d.State == 1)}/{downs.Count} downward Closed and the rest Broken, {mobs} mobs, the way back {Den}");
 
-        var down = downs.First(d => d.State == 0);
+        // The exits: closed until clustershutdownstart, the stamp their tooltip counts down to.
+        var start = Convert.ToInt64(info!.Parameters[1]);
+        ChangeClusterRefusal Take(WorldSession on, FakePeer to, AbyssExit exit, int rid)
+        {
+            lock (world.Sync) on.OnRequest(Request(new ChangeClusterRequest { ee = exit.Id }, rid), encrypted: false);
+            return (ChangeClusterRefusal)to.Responses[^1].ReturnCode;
+        }
+        var way = inside.Objects.Values.OfType<AbyssExit>().First(e => e.Upward);
+        MistsTest.Move(world, s2, way.Position);
+        MistsTest.Tick(world, clock, 30); // past the exit cooldown
+        var early = Take(s2, peer2, way, 50);
+        var down = downs.First(d => d.State == (int)AbyssDownwardState.Closed);
         MistsTest.Move(world, s2, down.Position);
-        clock.Advance(TimeSpan.FromSeconds(30)); // past the exit cooldown
+        MistsTest.Tick(world, clock, (floor.Created + TimeSpan.FromSeconds(718) - world.Now).TotalSeconds);
+        var early2 = Take(s2, peer2, down, 51);
+        List<EventData> Shown(AbyssExit exit, FakePeer on) => [.. Of(on, exit.Upward ? EventCodes.NewHellDungeonUpwardExit : EventCodes.NewHellDungeonDownwardExit).Where(e => Convert.ToInt64(e.Parameters[0]) == exit.Id)];
+        var shownClosed = Shown(down, peer2);
+        Check(early == ChangeClusterRefusal.ExitNotConnected && early2 == ChangeClusterRefusal.ExitNotConnected && s2.Status == SessionStatus.InWorld && s2.Player.Map == inside
+              && Shown(way, peer2).All(e => Convert.ToInt64(e.Parameters[3]) == start) && Shown(way, peer2).Count > 0
+              && shownClosed.Count > 0 && shownClosed.All(e => Convert.ToInt64(e.Parameters[4]) == start && Convert.ToInt32(e.Parameters[5]) == 1),
+              $"before 720 s: the upward exit (633 key 3) and the downward one (635 key 4, 5 Closed) carry the shutdown's start and refuse (got {early}, {early2})");
+        MistsTest.Tick(world, clock, 2.5);
+        var shownOpen = Shown(down, peer2);
+        Check(shownOpen.Count == shownClosed.Count + 1 && Convert.ToInt32(shownOpen[^1].Parameters.GetValueOrDefault((byte)5) ?? 0) == 0
+              && downs.Count(d => d.State == 0) is >= 5 and <= 8 && downs.All(d => d.State != 1) && way.Stamp <= world.GameNow,
+              $"at 720 s: 635 again with Open for the one in view, {downs.Count(d => d.State == 0)} open, the others stay Broken");
         var before = peer2.Responses.Count;
         lock (world.Sync) s2.OnRequest(Request(new ChangeClusterRequest { ee = down.Id }, 5), encrypted: false);
         world.Abyss.Building().Wait(TimeSpan.FromSeconds(120));
@@ -164,10 +187,15 @@ public static class AbyssTest
               && floor2.Teams.Single().Members.Contains(hero.Id),
               $"a downward exit: built floor 2 ({floor2?.Map.Id}) and the answer {{0 its id, 3 a9c of level 1}} (got RC {deeper.ReturnCode}, {deeper.Parameters.GetValueOrDefault((byte)0)})");
 
-        var (s3, _, join3) = MistsTest.Join(world, hero.Id);
+        var (s3, peer3, join3) = MistsTest.Join(world, hero.Id);
         var up = s3.Player!.Map!.Objects.Values.OfType<AbyssExit>().Where(e => e.Upward).MinBy(e => Vector2.Distance(e.Position, s3.Player.PositionAt(DateTime.UtcNow)))!;
         MistsTest.Move(world, s3, up.Position);
-        clock.Advance(TimeSpan.FromSeconds(30));
+        MistsTest.Tick(world, clock, 30);
+        var early3 = Take(s3, peer3, up, 52);
+        var shownUp = Shown(up, peer3).Count;
+        lock (world.Sync) world.Abyss.OpenExits(floor2!);
+        Check(early3 == ChangeClusterRefusal.ExitNotConnected && Shown(up, peer3) is var moved && moved.Count == shownUp + 1 && Convert.ToInt64(moved[^1].Parameters[3]) <= world.GameNow,
+              $"floor 2 has its own 720 s (got {early3}); .abyss exits opens them early: 633 again with the new time");
         lock (world.Sync) s3.OnRequest(Request(new ChangeClusterRequest { ee = up.Id }, 6), encrypted: false);
         var (s4, _, home) = MistsTest.Join(world, hero.Id);
         Check(join3.a8i == floor2!.Id && home.a8i == Den && Vector2.Distance(home.a8j, spot) < 8 && s4.Player!.Character.DungeonReturn is null,
@@ -178,6 +206,20 @@ public static class AbyssTest
         world.Dispose();
         characters.Dispose();
         try { Directory.Delete(dir, true); } catch (IOException) { }
+
+        var (atOnce, _, dir2, characters2) = NewWorld(7, exitDelay: 0);
+        var build = atOnce.Abyss.Build(Store.HellDungeons.ModeById(0)!, 0, new Arrival(Den, spot, 0))!;
+        build.Task.Wait(TimeSpan.FromSeconds(120));
+        lock (atOnce.Sync)
+        {
+            var map = atOnce.Maps.Get(atOnce.Abyss.Complete(build).Id);
+            atOnce.LoadTemplate(map);
+            var exits = map.Objects.Values.OfType<AbyssExit>().ToList();
+            Check(exits.Count(e => e is { Downward: true, State: 0 }) is >= 5 and <= 8 && exits.Where(e => e.Upward).All(e => e.Stamp <= atOnce.GameNow), "ExitOpenDelaySeconds 0: the exits are open from the start");
+        }
+        atOnce.Dispose();
+        characters2.Dispose();
+        try { Directory.Delete(dir2, true); } catch (IOException) { }
     }
 
     private static void Matchmaking()

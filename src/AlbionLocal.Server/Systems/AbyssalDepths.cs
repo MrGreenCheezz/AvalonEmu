@@ -16,8 +16,8 @@ public sealed record AbyssBuild(Guid Guid, HellDungeonMode Mode, HellDungeonMap 
 
 /// <summary>
 /// One Abyssal Depths floor instance ("@HELLDUNGEON@&lt;guid&gt;"): its build, the way back (the Hell Den it was entered from), its times from the
-/// map (clusterclosetime: no new team after it; clustershutdownstart, clustershutdowndamagestart, clustershutdowntime: the client's shutdown and
-/// everyone out), the teams inside with the time each came in and the arrival each shares.
+/// map (clusterclosetime: no new team after it; clustershutdownstart: the exits open and the client's shutdown begins; clustershutdowndamagestart;
+/// clustershutdowntime: everyone out), the teams inside with the time each came in and the arrival each shares.
 /// </summary>
 public sealed class AbyssInstance(AbyssBuild build)
 {
@@ -57,6 +57,16 @@ public sealed class AbyssInstance(AbyssBuild build)
     public bool Closed { get; set; }
     public bool WarnedShutdown { get; set; }
 
+    /// <summary>
+    /// When the upward and downward exits open (SPEC §2.3): clustershutdownstart, or AbyssalDepths:ExitOpenDelaySeconds after the start; the same as the
+    /// GameTimeStamp both kinds carry (the exits' tooltip counts down to it: "Opens in").
+    /// </summary>
+    public required TimeSpan ExitsOpenAt { get; set; }
+    public required long ExitsOpenStamp { get; set; }
+
+    /// <summary><see cref="AbyssalDepths.OpenExits"/> ran.</summary>
+    public bool ExitsOpened { get; set; }
+
     /// <summary>The floor's loot, souls, keys and shutdown damage (AbyssalDepths.Loot.cs).</summary>
     public AbyssFloor Floor { get; } = new();
 
@@ -69,7 +79,8 @@ public sealed class AbyssInstance(AbyssBuild build)
 /// the way in after AbyssalDepths:EnterDelaySeconds (the team's floor-1 instance of the mode: its party's within citypartyentrancetimer, else one the
 /// matchmaking finds, else a new one built off the world thread: AbyssalDepths.Matchmaking.cs, with the entrance's party binding 534-536; the push
 /// {0 id, 3 a9c, 4 clustertype, 5 tier}; the blocker debuff), the floors'
-/// exits (upward: out to the Hell Den; downward: into the next floor's instance, the same team rules with downwardpartyentrancetimer), the
+/// exits, which open at clustershutdownstart (upward: out to the Hell Den; downward: into the next floor's instance, the same team rules with
+/// downwardpartyentrancetimer), the
 /// resurrection shrines (standing only), the join info (622) and the shutdown (clustershutdowntime: everyone out), a relog and a dead instance.
 /// Not run: souls, soul shrines and soul exits' use, keys and key chests, the chest exit, the treasures, the shutdown damage (SPEC §6).
 /// Under <see cref="World.Sync"/>, except the builds.
@@ -221,16 +232,20 @@ public sealed partial class AbyssalDepths(World world)
         var now = world.Clock.Now;
         var game = world.GameNow;
         var map = build.Map;
+        var end = Math.Max(60, map.ShutdownSeconds);
+        var exits = Math.Min(end, world.Config.AbyssalDepthsExitDelay is >= 0 and var set ? set : map.ShutdownStartSeconds);
         var instance = new AbyssInstance(build)
         {
+            ExitsOpenAt = now + TimeSpan.FromSeconds(exits),
+            ExitsOpenStamp = game + TimeSpan.FromSeconds(exits).Ticks,
             Back = back, Created = now,
             SoftLimit = map.SoftLimitMin < map.SoftLimit ? Rng.Next(map.SoftLimitMin, map.SoftLimit + 1) : map.SoftLimit,
             CloseAt = now + TimeSpan.FromSeconds(map.CloseSeconds),
             ShutdownStartAt = now + TimeSpan.FromSeconds(map.ShutdownStartSeconds),
-            ShutdownAt = now + TimeSpan.FromSeconds(Math.Max(60, map.ShutdownSeconds)),
+            ShutdownAt = now + TimeSpan.FromSeconds(end),
             ShutdownStartStamp = game + TimeSpan.FromSeconds(map.ShutdownStartSeconds).Ticks,
             ShutdownDamageStamp = game + TimeSpan.FromSeconds(map.ShutdownDamageSeconds).Ticks,
-            ShutdownEndStamp = game + TimeSpan.FromSeconds(Math.Max(60, map.ShutdownSeconds)).Ticks,
+            ShutdownEndStamp = game + TimeSpan.FromSeconds(end).Ticks,
         };
         _instances[instance.Id] = instance;
         Log.Info("world", string.Create(CultureInfo.InvariantCulture,
@@ -290,9 +305,10 @@ public sealed partial class AbyssalDepths(World world)
     // ---- inside (SPEC §2.3, §2.4) ----
 
     /// <summary>
-    /// A floor's objects at its fill: its upward exits (633, usable at once [assume]: key 3 now), its downward exits (635: downwardexitsopenmin-max of them
-    /// Open, the rest Closed, drawn per instance [infer: the map's attributes]), its soul exits (634, Closed: their use is not traced), its resurrection
-    /// shrines (627) and the mob level of the mode's randomdungeons.xml difficulty group at the map's difficultylevel.
+    /// A floor's objects at its fill: its upward exits (633, usable from key 3, <see cref="AbyssInstance.ExitsOpenStamp"/>), its downward exits (635:
+    /// downwardexitsopenmin-max of them Closed until that time (key 4) and Open from then on, the rest Broken for good, since the client counts down to the
+    /// opening on every Closed one; drawn per instance [infer: the map's attributes]), its soul exits (634, Closed until a soul opens them), its
+    /// resurrection shrines (627) and the mob level of the mode's randomdungeons.xml difficulty group at the map's difficultylevel.
     /// </summary>
     private List<WorldObject> Inside(Map map, AbyssInstance instance, ClusterTemplate template)
     {
@@ -302,14 +318,15 @@ public sealed partial class AbyssalDepths(World world)
         var downs = spots.Where(s => s.Kind == "helldungeondownwardexit").ToList();
         var open = downs.Count == 0 ? 0 : Math.Clamp(Rng.Next(instance.Map.DownwardOpenMin, Math.Max(instance.Map.DownwardOpenMin, instance.Map.DownwardOpenMax) + 1), 0, downs.Count);
         var opened = downs.OrderBy(_ => Rng.Next()).Take(open).ToHashSet();
+        var leads = world.Clock.Now >= instance.ExitsOpenAt ? AbyssDownwardState.Open : AbyssDownwardState.Closed;
         foreach (var s in spots)
             switch (s.Kind)
             {
                 case "helldungeonupwardexit":
-                    objects.Add(new AbyssExit(world.ObjectIds.Next(), s, instance.Back.Cluster) { Stamp = now });
+                    objects.Add(new AbyssExit(world.ObjectIds.Next(), s, instance.Back.Cluster) { Stamp = instance.ExitsOpenStamp });
                     break;
                 case "helldungeondownwardexit":
-                    objects.Add(new AbyssExit(world.ObjectIds.Next(), s, "") { Stamp = now, State = (int)(opened.Contains(s) ? AbyssDownwardState.Open : AbyssDownwardState.Closed) });
+                    objects.Add(new AbyssExit(world.ObjectIds.Next(), s, "") { Stamp = instance.ExitsOpenStamp, State = (int)(opened.Contains(s) ? leads : AbyssDownwardState.Broken) });
                     break;
                 case "helldungeosoulexit":
                     objects.Add(new AbyssExit(world.ObjectIds.Next(), s, instance.Back.Cluster) { Stamp = now, State = 1 });
@@ -322,7 +339,7 @@ public sealed partial class AbyssalDepths(World world)
         if (instance.Mode.DifficultyGroup is { } g && world.Clusters?.DungeonsIfLoaded?.DifficultyGroups.GetValueOrDefault(g) is { } group)
             map.Difficulty = group.GetValueOrDefault(instance.Level);
         objects.AddRange(FillLoot(map, instance, template)); // AbyssalDepths.Loot.cs: the chests, the treasures and keys planned
-        Log.Info("world", $"{instance}: {objects.OfType<AbyssExit>().Count(e => e.Upward)} upward, {open}/{downs.Count} downward open, "
+        Log.Info("world", $"{instance}: {objects.OfType<AbyssExit>().Count(e => e.Upward)} upward, {open}/{downs.Count} downward leading on, open in {Math.Max(0, (instance.ExitsOpenAt - world.Clock.Now).TotalSeconds):0} s, "
             + $"{objects.OfType<AbyssResurrectionShrine>().Count()} shrine(s), {template.MobSpawnPoints.Count} mob spawn point(s)");
         return objects;
     }
@@ -340,8 +357,43 @@ public sealed partial class AbyssalDepths(World world)
         instance.EmptySince = null;
         p.Session.Send(JoinedInfo(instance));
         ShutdownSpellsOn(p, instance); // a relog after the damage start: the fire again
+        var now = world.Clock.Now;
+        var exits = now < instance.ExitsOpenAt ? $"the exits open in {Math.Ceiling((instance.ExitsOpenAt - now).TotalMinutes):0} minutes" : "the exits are open";
         Expeditions.Tell(p, string.Create(CultureInfo.InvariantCulture,
-            $"The Depths ({instance.Mode.Name}, floor {instance.Level + 1}, T{instance.Tier}): the shutdown begins in {Math.Max(0, (instance.ShutdownStartAt - world.Clock.Now).TotalMinutes):0} minutes."));
+            $"The Depths ({instance.Mode.Name}, floor {instance.Level + 1}, T{instance.Tier}): {exits}, the shutdown begins in {Math.Max(0, Math.Ceiling((instance.ShutdownStartAt - now).TotalMinutes)):0} minutes."));
+    }
+
+    /// <summary>
+    /// The upward and downward exits open (at <see cref="AbyssInstance.ExitsOpenAt"/>, or by .abyss exits before it): 635 again with Open for the downward ones
+    /// that lead on (cjb.e updates a known one, cnu.af(a2s) firing its state event). The upward ones open by themselves at their stamp (cn0.af(a2w) sets a
+    /// timer for it), so 633 goes out again only when that time was moved.
+    /// </summary>
+    public void OpenExits(AbyssInstance instance)
+    {
+        if (instance.ExitsOpened) return;
+        instance.ExitsOpened = true;
+        var early = world.Clock.Now < instance.ExitsOpenAt;
+        if (early) (instance.ExitsOpenAt, instance.ExitsOpenStamp) = (world.Clock.Now, world.GameNow);
+        if (world.Maps.Find(instance.Id) is not { } map) return; // its fill makes them open
+        var (opened, deeper) = (0, false);
+        foreach (var exit in map.Objects.Values.OfType<AbyssExit>().ToList())
+        {
+            if (exit.Soul || exit.Downward && exit.State != (int)AbyssDownwardState.Closed) continue;
+            exit.Stamp = instance.ExitsOpenStamp;
+            if (exit.Downward) (exit.State, deeper) = ((int)AbyssDownwardState.Open, true);
+            else if (!early) continue;
+            opened++;
+            Resend(map, exit);
+        }
+        foreach (var p in map.Players.Values) Expeditions.Tell(p, deeper ? "The exits of this floor are open: out of the Depths, or deeper into them." : "The exits of this floor are open.");
+        Log.Info("world", $"{instance}: the exits open{(early ? " early" : "")} ({opened} sent again)");
+    }
+
+    /// <summary>An exit's create event again to its observers: the client updates the one it knows.</summary>
+    private static void Resend(Map map, AbyssExit exit)
+    {
+        foreach (var o in map.ObserversOf(exit))
+            foreach (var e in exit.BuildCreate(o)) o.Session.Send(e);
     }
 
     /// <summary>
@@ -407,7 +459,7 @@ public sealed partial class AbyssalDepths(World world)
 
     /// <summary>
     /// Every tick: the entrances' cycle (639 at each change), the accepted uses at their time (into their team's instance, matched or waiting for its build),
-    /// the finished builds, the entrances' party bindings, then each instance's shutdown warning, shutdown and empty close.
+    /// the finished builds, the entrances' party bindings, then each instance's exits, shutdown warning, shutdown and empty close.
     /// </summary>
     public void Update()
     {
@@ -478,6 +530,7 @@ public sealed partial class AbyssalDepths(World world)
                 UpdateSoulShrines(instance, map);
                 UpdateFloor(instance, map, now); // AbyssalDepths.Loot.cs: treasures, keys, deliveries, soul exits, chest exit, shutdown damage
             }
+            if (!instance.ExitsOpened && now >= instance.ExitsOpenAt) OpenExits(instance);
             if (!instance.WarnedShutdown && now >= instance.ShutdownStartAt)
             {
                 instance.WarnedShutdown = true;
@@ -499,6 +552,6 @@ public sealed partial class AbyssalDepths(World world)
             yield return string.Create(CultureInfo.InvariantCulture, $"  entrance {e.Id} on {e.Map?.Cluster}: {e.State}, changes in {Math.Max(0, (e.ChangeAt - now).TotalSeconds):0} s");
         foreach (var i in _instances.Values)
             yield return string.Create(CultureInfo.InvariantCulture,
-                $"  {i.Id} {i.Mode.Name} {i.Map.Id} (floor {i.Level + 1}) T{i.Tier}: {world.Maps.Find(i.Id)?.Players.Count ?? 0} inside, {i.Teams.Count} team(s), shuts down in {Math.Max(0, (i.ShutdownAt - now).TotalMinutes):0} min, back to {i.Back.Cluster}");
+                $"  {i.Id} {i.Mode.Name} {i.Map.Id} (floor {i.Level + 1}) T{i.Tier}: {world.Maps.Find(i.Id)?.Players.Count ?? 0} inside, {i.Teams.Count} team(s), exits {(now < i.ExitsOpenAt ? $"open in {(i.ExitsOpenAt - now).TotalSeconds:0} s" : "open")}, shuts down in {Math.Max(0, (i.ShutdownAt - now).TotalMinutes):0} min, back to {i.Back.Cluster}");
     }
 }

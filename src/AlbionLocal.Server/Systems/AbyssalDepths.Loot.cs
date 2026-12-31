@@ -366,8 +366,7 @@ public sealed partial class AbyssalDepths
     {
         exit.State = open ? 0 : 1;
         exit.Stamp = stamp;
-        foreach (var o in map.ObserversOf(exit))
-            foreach (var e in exit.BuildCreate(o)) o.Session.Send(e);
+        Resend(map, exit);
     }
 
     // ---- the chest exit (ExitEnterStart 237 / 238) ----

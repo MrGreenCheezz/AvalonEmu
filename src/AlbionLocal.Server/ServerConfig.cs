@@ -410,6 +410,13 @@ public sealed record ServerConfig
     public double AbyssalDepthsEnterDelay { get; init; } = 3;
 
     /// <summary>
+    /// AbyssalDepths:ExitOpenDelaySeconds (-1 in both presets): how long after a floor's start its upward and downward exits open. -1 = the map's
+    /// clustershutdownstart (720 s; the client's own name for it is the "exit open delay", and its exit tooltips count down to it); 0 = open at once;
+    /// at most the floor's shutdown time. The soul exits and the chest exit are not affected.
+    /// </summary>
+    public double AbyssalDepthsExitDelay { get; init; } = -1;
+
+    /// <summary>
     /// AbyssalDepths:CheckItemPower (true in both presets): op 532 is refused (21287) below the mode's itempowerrequirement (900) by the average item power
     /// of the equipment (the client's window checks its adjusted item power, which is never above it); false = no check.
     /// </summary>
@@ -1402,6 +1409,7 @@ public sealed record ServerConfig
             AbyssalDepthsEnabled = Flag("AbyssalDepths:Enabled", d.AbyssalDepthsEnabled),
             AbyssalDepthsShared = Flag("AbyssalDepths:SharedInstances", d.AbyssalDepthsShared),
             AbyssalDepthsEnterDelay = Number("AbyssalDepths:EnterDelaySeconds", d.AbyssalDepthsEnterDelay, 0, 600),
+            AbyssalDepthsExitDelay = Number("AbyssalDepths:ExitOpenDelaySeconds", d.AbyssalDepthsExitDelay, -1, 3600),
             AbyssalDepthsCheckItemPower = Flag("AbyssalDepths:CheckItemPower", d.AbyssalDepthsCheckItemPower),
             AbyssalDepthsBossChestRadius = Number("AbyssalDepths:BossChestRadius", d.AbyssalDepthsBossChestRadius, 0, 500),
             AbyssalDepthsResurrectHealth = Number("AbyssalDepths:ResurrectHealthShare", d.AbyssalDepthsResurrectHealth, 0.01, 1),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-31 (later) — The exits of the Abyssal Depths open after 12 minutes
+
+No schema change. Not checked with the real client yet: the rule comes from the client's code and data.
+
+- **Exits up and down** stay closed until a floor's shutdown begins, 720 seconds after its start, and then open by themselves; every floor counts for itself. They used to be open from the first second. The client's tooltip shows the time left ("Opens in"). Before that a team leaves by a soul exit, or on floor 3 by the chest exit.
+- **Downward exits that lead nowhere** (all but 5 to 8 of a floor) are shown as broken instead of closed, since the client would count down to an opening that never comes. That they are broken from the start is inferred.
+- **New setting** `AbyssalDepths:ExitOpenDelaySeconds` (`world.jsonc`): -1 is the data's 720 seconds, the default of both presets; 0 opens the exits at once, as before; any other number is a time in seconds.
+- **New GM command** `.abyss exits` opens the exits of the floor you are in now.
+
 ## 2026-12-31 — Guild vault, the guild's own access tags, Join and matchmaking in the Abyssal Depths
 
 The database goes to **schema v57** (new tables only, upgraded at the first start; back it up first, an older server cannot open it afterwards). Not checked with the real client yet: the messages are read from the client's code and data, no recording of them exists. Reports are welcome.

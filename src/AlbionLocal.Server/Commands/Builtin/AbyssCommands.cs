@@ -3,7 +3,7 @@ using AlbionLocal.Server.Persistence;
 
 namespace AlbionLocal.Server.Commands.Builtin;
 
-/// <summary>The Abyssal Depths (analysis/work/stageR/abyss/SPEC.md): .abyss list, .abyss open / close (the Hell Den's entrance), .abyss shut (a floor).</summary>
+/// <summary>The Abyssal Depths (analysis/work/stageR/abyss/SPEC.md): .abyss list, .abyss open / close (the Hell Den's entrance), .abyss exits / shut (a floor).</summary>
 public static class AbyssCommands
 {
     /// <summary>.abyss list: the Hell Dens' entrances and the live floors.</summary>
@@ -28,6 +28,17 @@ public static class AbyssCommands
         var entrance = ctx.World.Abyss.Entrances.FirstOrDefault(e => e.Map == player.Map) ?? throw new CommandError("no Abyssal Depths entrance on this map (a Hell Den has one)");
         ctx.World.Abyss.Force(entrance, state, Math.Clamp(seconds, 1, 86400));
         ctx.Reply($"{entrance} for {seconds:0} s");
+    }
+
+    /// <summary>.abyss exits: the upward and downward exits of the floor the GM stands in open now instead of at the shutdown's start.</summary>
+    [Command("abyss exits", Level = AccountLevel.GameMaster, Help = "opens the exits of the Abyssal Depths floor you are in now")]
+    public static void Exits(CommandContext ctx)
+    {
+        var player = ctx.RequirePlayer();
+        if (ctx.World.Abyss.Find(player.Map?.Cluster) is not { } instance) throw new CommandError("you are in no Abyssal Depths floor");
+        if (instance.ExitsOpened) throw new CommandError("the exits of this floor are open already");
+        ctx.World.Abyss.OpenExits(instance);
+        ctx.Reply($"{instance}: exits open");
     }
 
     /// <summary>.abyss shut: closes the floor the GM stands in (everyone out to the Hell Den).</summary>

@@ -52,7 +52,10 @@ public sealed class AbyssEntrance(long id, CriticalMember spawn) : WorldObject(i
     public UpdateHellDungeonStaticEntranceStateEvent Update() => new() { ddn = Id, d3x = (byte)State, d3y = NextChange };
 }
 
-/// <summary>HellDungeonDownwardExitState: Open, Closed, Broken.</summary>
+/// <summary>
+/// HellDungeonDownwardExitState: Open (usable, cnu.abn 0x180B84770), Closed (its tooltip counts down to key 4, "Opens in": HellDungeonExitTooltip.UpdateExit
+/// 0x18108C5B0), Broken (the exit is disabled for good, cnu.abp 0x180B84780 → HellDungeonExitObjectViewBase.IsExitDisabled 0x181A51BC0).
+/// </summary>
 public enum AbyssDownwardState
 {
     Open = 0,
@@ -65,8 +68,10 @@ public enum AbyssDownwardState
 /// with that component at key 1's position (cjb.a 0x180A9FB60, else no object): {0 id, 1 position, 2 the target cluster (cnw.af(string) 0x180B851D0:
 /// a world.xml cluster id it looks up for its tooltip; an instance id finds nothing and leaves the target empty)} and per kind:
 /// <list type="bullet">
-/// <item>Upward (633, a2w → cn0; cjb.f): 3 GameTimeStamp from which it can be used (cn0.abn 0x180B7A620: usable while it is in the past).</item>
-/// <item>Downward (635, a2s → cnu; cjb.e): 3 float rotation (cnu's ctor), 4 GameTimeStamp, 5 HellDungeonDownwardExitState.</item>
+/// <item>Upward (633, a2w → cn0; cjb.f): 3 GameTimeStamp from which it can be used (cn0.abn 0x180B7A620: usable while it is in the past; before it the tooltip counts
+/// down to it, and the client opens the exit by itself).</item>
+/// <item>Downward (635, a2s → cnu; cjb.e): 3 float rotation (cnu's ctor), 4 GameTimeStamp of its opening (only shown), 5
+/// HellDungeonDownwardExitState (this alone makes it usable: 635 goes out again when it opens).</item>
 /// <item>Soul (634, a2u → cnx; cjb.c, the component "helldungeosoulexit" as tiles.xml spells it): 3 GameTimeStamp, 4 HellDungeonSoulExitState.</item>
 /// </list>
 /// The upward and downward views' EnterExit (0x181A536C0, 0x18128B370) send ChangeCluster {0: this id} (cyd.u with HandleChangeClusterResponse),
@@ -90,10 +95,10 @@ public sealed class AbyssExit(long id, MistsSpot spawn, string target) : WorldOb
     /// <summary>Key 2: the world.xml cluster the floor was entered from.</summary>
     public string Target { get; } = target;
 
-    /// <summary>A downward exit's state (Open, Closed); a soul exit's (0 Open, 1 Closed).</summary>
+    /// <summary>A downward exit's state (<see cref="AbyssDownwardState"/>); a soul exit's (0 Open, 1 Closed).</summary>
     public int State { get; set; }
 
-    /// <summary>GameTimeStamp key 3 (upward, soul) / 4 (downward).</summary>
+    /// <summary>GameTimeStamp key 3 (upward: its opening; soul: its close) / 4 (downward: its opening).</summary>
     public long Stamp { get; set; }
 
     /// <summary>The trigger square (the component's size: 8 × 8 up, 7 × 7 down and soul).</summary>
